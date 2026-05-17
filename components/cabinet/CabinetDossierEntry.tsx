@@ -40,41 +40,46 @@ export function CabinetDossierEntry({ companyId }: { companyId: string }) {
     void (async () => {
       const uid = firebaseAuth.currentUser?.uid;
 
-      // Auto-activation source : si users/{uid}/settings/dataSources_{companyId}
-      // n'a pas d'activeAccountingSource, déduit du provider de l'analyse
-      // la plus récente du dossier (Pennylane / MyU / Odoo / FEC).
+      // Auto-activation source : déduit du provider de l'analyse la plus
+      // récente du dossier. Override la source précédente si elle ne
+      // correspond pas (cas : user a accidentellement cliqué une tuile
+      // d'une autre source dans /documents — on remet en cohérence avec
+      // ce que le dossier a réellement comme données).
       if (uid) {
         try {
-          const dsRef = doc(
-            firestoreDb,
-            "users",
-            uid,
-            "settings",
-            `dataSources_${companyId}`
-          );
-          const dsSnap = await getDoc(dsRef);
-          const existing = dsSnap.data()?.activeAccountingSource as
-            | AccountingSource
-            | null
-            | undefined;
-          if (!existing) {
-            const analyses = await listUserAnalyses(uid, undefined, companyId);
-            if (analyses.length > 0) {
-              const latest = analyses[0]!;
-              const provider = latest.sourceMetadata?.provider ?? null;
-              let inferred: AccountingSource | null = null;
-              let folder: string | null = null;
-              if (
-                provider === "pennylane" ||
-                provider === "myunisoft" ||
-                provider === "odoo"
-              ) {
-                inferred = provider;
-              } else if (provider === "fec" || provider === "upload") {
-                inferred = "fec";
-                folder = latest.folderName?.trim() || null;
-              }
-              if (inferred) {
+          const analyses = await listUserAnalyses(uid, undefined, companyId);
+          if (analyses.length > 0) {
+            const latest = analyses[0]!;
+            const provider = latest.sourceMetadata?.provider ?? null;
+            let inferred: AccountingSource | null = null;
+            let folder: string | null = null;
+            if (
+              provider === "pennylane" ||
+              provider === "myunisoft" ||
+              provider === "odoo"
+            ) {
+              inferred = provider;
+            } else if (provider === "fec" || provider === "upload") {
+              inferred = "fec";
+              folder = latest.folderName?.trim() || null;
+            }
+
+            if (inferred) {
+              // Lit la source actuelle pour ne pas écrire inutilement si
+              // déjà cohérente avec la dernière analyse.
+              const dsRef = doc(
+                firestoreDb,
+                "users",
+                uid,
+                "settings",
+                `dataSources_${companyId}`
+              );
+              const dsSnap = await getDoc(dsRef);
+              const existing = dsSnap.data()?.activeAccountingSource as
+                | AccountingSource
+                | null
+                | undefined;
+              if (existing !== inferred) {
                 await writeActiveAccountingSource(uid, inferred, folder, companyId);
               }
             }

@@ -14,6 +14,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Mail, Search } from "lucide-react";
 import { ROUTES } from "@/lib/config/routes";
+import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
 
 export interface PortfolioCompany {
   companyId: string;
@@ -76,6 +77,15 @@ export function PortfolioTable({
   onInvite?: (company: PortfolioCompany) => void;
 }) {
   const router = useRouter();
+  const { setActiveCompanyId } = useActiveCompany();
+
+  function openDossier(companyId: string): void {
+    // Set le store global AVANT la navigation : sinon /synthese
+    // monte avec l'ancien activeCompanyId pendant que CabinetDossierEntry
+    // fait son setActiveCompanyId au mount → race condition.
+    setActiveCompanyId(companyId);
+    router.push(ROUTES.CABINET_DOSSIER(encodeURIComponent(companyId)));
+  }
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
@@ -190,11 +200,11 @@ export function PortfolioTable({
               return (
                 <li key={c.companyId}>
                   <div
-                    onClick={() => router.push(ROUTES.CABINET_DOSSIER(encodeURIComponent(c.companyId)))}
+                    onClick={() => openDossier(c.companyId)}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") router.push(ROUTES.CABINET_DOSSIER(encodeURIComponent(c.companyId)));
+                      if (e.key === "Enter") openDossier(c.companyId);
                     }}
                     className="grid w-full cursor-pointer items-center gap-3 px-5 py-3.5 text-left transition"
                     style={{ gridTemplateColumns: "2.2fr 1fr 1fr 1fr 0.4fr", borderBottom: "1px solid var(--app-border)" }}
