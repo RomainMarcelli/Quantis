@@ -20,6 +20,9 @@ function PennylaneFirmDebugInner() {
   const [testCompanyId, setTestCompanyId] = useState(
     searchParams.get("testCompanyId") ?? ""
   );
+  const [testFirmId, setTestFirmId] = useState(
+    searchParams.get("testFirmId") ?? ""
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [payload, setPayload] = useState<unknown | null>(null);
@@ -33,6 +36,7 @@ function PennylaneFirmDebugInner() {
       if (!idToken) throw new Error("Session expirée — reconnectez-vous.");
       const qs = new URLSearchParams({ connectionId: connectionId.trim() });
       if (testCompanyId.trim()) qs.set("testCompanyId", testCompanyId.trim());
+      if (testFirmId.trim()) qs.set("testFirmId", testFirmId.trim());
       const res = await fetch(`/api/debug/pennylane-raw?${qs.toString()}`, {
         headers: { Authorization: `Bearer ${idToken}` },
       });
@@ -75,6 +79,9 @@ function PennylaneFirmDebugInner() {
           test_with_company_id: (payload as {
             samples?: { test_with_company_id?: unknown };
           }).samples?.test_with_company_id,
+          test_with_firm_id: (payload as {
+            samples?: { test_with_firm_id?: unknown };
+          }).samples?.test_with_firm_id,
         },
       }
     : null;
@@ -99,6 +106,21 @@ function PennylaneFirmDebugInner() {
           value={connectionId}
           onChange={(e) => setConnectionId(e.target.value)}
           placeholder="ALfkxozr6tAPkU2xzKPf"
+          className="rounded-lg px-3 py-2 text-sm font-mono"
+          style={{
+            backgroundColor: "var(--app-surface-soft)",
+            border: "1px solid var(--app-border)",
+            color: "var(--app-text-primary)",
+          }}
+        />
+        <label className="text-xs font-medium uppercase tracking-wider" style={{ color: "var(--app-text-tertiary)" }}>
+          firm_id à tester (optionnel)
+        </label>
+        <input
+          type="text"
+          value={testFirmId}
+          onChange={(e) => setTestFirmId(e.target.value)}
+          placeholder="78443 (depuis /crm/firms/{id}/portfolio)"
           className="rounded-lg px-3 py-2 text-sm font-mono"
           style={{
             backgroundColor: "var(--app-surface-soft)",

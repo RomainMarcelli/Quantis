@@ -46,6 +46,11 @@ export async function GET(request: NextRequest) {
   // Pennylane, on offre la possibilité de tester avec un X-Company-Id
   // récupéré manuellement depuis l'URL Pennylane UI.
   const testCompanyId = url.searchParams.get("testCompanyId")?.trim() || null;
+  // 17/05/2026 piste cabinet : l'URL Pennylane UI cabinet a la forme
+  //   /crm/firms/{firm_id}/portfolio
+  // Le firm_id correspond au cabinet (pas à une company). On teste donc
+  // des endpoints qui prennent ce firm_id comme path/header.
+  const testFirmId = url.searchParams.get("testFirmId")?.trim() || null;
 
   if (!connectionId) {
     return NextResponse.json(
@@ -162,6 +167,54 @@ export async function GET(request: NextRequest) {
     { "X-Company-Id": "1" }
   );
 
+  // ─── Test avec un firm_id explicite (?testFirmId=XXX) ────────────────
+  // L'URL Pennylane UI cabinet est /crm/firms/{id}/portfolio. On essaie
+  // toutes les variantes d'endpoint qui prennent ce firm_id en path ou en
+  // header pour identifier comment Pennylane expose l'API Firm.
+  const testWithFirmId = testFirmId
+    ? {
+        firm_id: testFirmId,
+        // Variantes path /firms/{id}/...
+        firms_id_companies: await rawProbe(
+          accessToken,
+          `https://app.pennylane.com/api/external/v2/firms/${encodeURIComponent(testFirmId)}/companies?per_page=100`
+        ),
+        firms_id: await rawProbe(
+          accessToken,
+          `https://app.pennylane.com/api/external/v2/firms/${encodeURIComponent(testFirmId)}`
+        ),
+        firms_id_portfolio: await rawProbe(
+          accessToken,
+          `https://app.pennylane.com/api/external/v2/firms/${encodeURIComponent(testFirmId)}/portfolio`
+        ),
+        // Variantes via /crm/ (matche l'URL UI Pennylane)
+        crm_firms_id_companies: await rawProbe(
+          accessToken,
+          `https://app.pennylane.com/api/external/v2/crm/firms/${encodeURIComponent(testFirmId)}/companies?per_page=100`
+        ),
+        // Variantes via /accountants/
+        accountants_firms_id_companies: await rawProbe(
+          accessToken,
+          `https://app.pennylane.com/api/external/v2/accountants/firms/${encodeURIComponent(testFirmId)}/companies?per_page=100`
+        ),
+        accountants_companies: await rawProbe(
+          accessToken,
+          `https://app.pennylane.com/api/external/v2/accountants/companies?per_page=100`
+        ),
+        // Variantes via header X-Firm-Id
+        me_with_firm_header: await rawProbe(
+          accessToken,
+          "https://app.pennylane.com/api/external/v2/me",
+          { "X-Firm-Id": testFirmId }
+        ),
+        companies_with_firm_header: await rawProbe(
+          accessToken,
+          "https://app.pennylane.com/api/external/v2/companies?per_page=100",
+          { "X-Firm-Id": testFirmId }
+        ),
+      }
+    : null;
+
   // ─── Test avec un X-Company-Id explicite ────────────────────────────
   // Si ?testCompanyId=XXX est fourni dans l'URL, on probe /me + plusieurs
   // endpoints data avec ce header. Permet de valider que le token marche
@@ -257,6 +310,10 @@ export async function GET(request: NextRequest) {
       // cette company → on peut faire un fallback "OAuth → sync via header
       // X-Company-Id" en attendant que Pennylane active le mode Firm.
       test_with_company_id: testWithCompanyId,
+      // Test avec un firm_id manuel (?testFirmId=XXX). 8 variantes de
+      // path/header testées pour identifier comment Pennylane expose
+      // l'API Firm (cf. /crm/firms/78443/portfolio dans l'UI).
+      test_with_firm_id: testWithFirmId,
     },
   });
 }
