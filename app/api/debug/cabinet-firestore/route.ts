@@ -85,6 +85,42 @@ export async function GET(request: NextRequest) {
     ...(d.data() as Record<string, unknown>),
   }));
 
+  // 6. analyses du user (pour diagnostic Excel/cockpit) — on retourne
+  //    uniquement les champs identifiants (pas les KPIs/raw data) pour
+  //    pouvoir voir d'un coup d'œil si chaque analyse a son companyId set.
+  const analysesSnap = await db
+    .collection("analyses")
+    .where("userId", "==", userId)
+    .get();
+  const analyses = analysesSnap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      companyId: data.companyId,
+      folderName: data.folderName,
+      createdAt: data.createdAt,
+      fiscalYear: data.fiscalYear,
+      // Source de l'analyse (upload / FEC / pennylane / etc.)
+      provider: data.sourceMetadata?.provider ?? null,
+    };
+  });
+
+  // Diagnostic spécifique Excel/cockpit : pour chaque company, on liste
+  // les analyses qui l'ont en companyId, et celles "orphelines" (sans
+  // companyId) qui ne s'afficheront jamais dans le cockpit du dossier.
+  const companiesWithAnalyses = companies.map((c) => {
+    const linked = analyses.filter((a) => a.companyId === c.id);
+    return {
+      companyId: c.id,
+      companyName: (c as { name?: string }).name,
+      analysesCount: linked.length,
+      analysisIds: linked.map((a) => a.id),
+    };
+  });
+  const orphanAnalyses = analyses.filter(
+    (a) => !a.companyId || typeof a.companyId !== "string" || a.companyId.length === 0
+  );
+
   return NextResponse.json({
     userId,
     user: userData,
@@ -102,9 +138,16 @@ export async function GET(request: NextRequest) {
       mappingsActiveCount: mappings.filter((m) => (m as { isActive?: boolean }).isActive === true)
         .length,
       companiesCount: companies.length,
+      analysesCount: analyses.length,
+      orphanAnalysesCount: orphanAnalyses.length,
     },
     connections,
     mappings,
     companies,
+    analyses,
+    // Vue agrégée company → analyses (pour identifier les Excel companies
+    // sans analyse rattachée).
+    companies_analyses: companiesWithAnalyses,
+    orphan_analyses: orphanAnalyses,
   });
 }
