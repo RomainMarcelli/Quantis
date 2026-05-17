@@ -70,7 +70,13 @@ export async function createMappingsForFirmCallback(
   userId: string,
   connectionId: string,
   source: CompanySource,
-  companies: ProviderCompanyDescriptor[]
+  companies: ProviderCompanyDescriptor[],
+  /**
+   * Brief 17/05/2026 : firmId du cabinet du user. Propagé à chaque
+   * Company créée pour qu'elle apparaisse dans /api/cabinet/portefeuille
+   * (qui filtre sur firmId).
+   */
+  firmId?: string
 ): Promise<FirmCallbackMappingResult[]> {
   const results: FirmCallbackMappingResult[] = [];
 
@@ -91,6 +97,7 @@ export async function createMappingsForFirmCallback(
       source,
       externalCompanyId,
       companyMetadata: { name: desc.name, siren: desc.siren },
+      firmId,
     });
 
     // 2. Cherche un mapping existant (cas reconnexion / retry).

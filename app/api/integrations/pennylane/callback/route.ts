@@ -178,6 +178,9 @@ export async function GET(request: NextRequest) {
           name: companies[0]?.name,
           siren: companies[0]?.siren ?? undefined,
         },
+        // Propagation du firmId du cabinet → la Company sera visible
+        // dans /api/cabinet/portefeuille qui filtre sur firmId.
+        firmId: firmId ?? undefined,
       });
 
       // 3. Crée la Connection Firm.
@@ -202,7 +205,10 @@ export async function GET(request: NextRequest) {
               externalCompanyId: c.id,
               name: c.name,
               siren: c.siren ?? undefined,
-            }))
+            })),
+            // Propagation du firmId → toutes les Companies créées par ce
+            // callback auront le bon firmId et apparaîtront dans le portefeuille.
+            firmId ?? undefined
           );
         } catch (err) {
           console.warn("[pennylane-callback] createMappings failed (non-blocking)", err);

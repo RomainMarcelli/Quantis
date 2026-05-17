@@ -38,6 +38,14 @@ export interface FindOrCreateCompanyParams {
     name?: string;
     siren?: string;
   };
+  /**
+   * Brief 17/05/2026 : firmId à rattacher quand la Company est créée via
+   * un OAuth Firm (callback Pennylane cabinet). Sans ce champ, la Company
+   * n'apparaît PAS dans /api/cabinet/portefeuille qui filtre sur firmId.
+   * Si la Company existe déjà sans firmId et qu'on en fournit un, on
+   * fait un backfill (update) pour la rendre visible dans le portefeuille.
+   */
+  firmId?: string;
 }
 
 export interface FindOrCreateCompanyResult {
@@ -84,11 +92,24 @@ export async function findOrCreateCompanyForConnection(
   if (existingMapping) {
     const existingCompany = await getCompany(existingMapping.companyId);
     if (existingCompany) {
+      // Backfill firmId : si la Company existante n'en a pas mais qu'on
+      // en fournit un (cas migration des Companies créées avant le fix
+      // 17/05/2026 sans firmId), on patch pour la rendre visible dans
+      // /api/cabinet/portefeuille.
+      let companyToReturn = existingCompany;
+      if (params.firmId && !existingCompany.firmId) {
+        const { updateCompany } = await import("@/services/companies/companyStore");
+        await updateCompany(existingCompany.id, { firmId: params.firmId });
+        companyToReturn = { ...existingCompany, firmId: params.firmId };
+        console.info(
+          `[companyMatching] backfill firmId=${params.firmId} on company=${existingCompany.id}`
+        );
+      }
       console.info(
-        `[companyMatching] reuse company=${existingCompany.id} ` +
+        `[companyMatching] reuse company=${companyToReturn.id} ` +
           `for connection=${params.connectionId} externalCompanyId=${externalCompanyId}`
       );
-      return { company: existingCompany, isNew: false };
+      return { company: companyToReturn, isNew: false };
     }
     // Cas dégénéré : le mapping existe mais la Company a été supprimée
     // (hors-script, manuel console). On log + on retombe sur la création.
@@ -104,6 +125,7 @@ export async function findOrCreateCompanyForConnection(
 
   const company = await createCompany({
     ownerUserId: params.userId,
+    firmId: params.firmId,
     name,
     siren,
     source: params.source,
