@@ -1,6 +1,13 @@
 // File: components/cabinet/CabinetDossierEntry.tsx
 // Role: composant d'entrée d'un dossier cabinet. Définit activeCompanyId
-// dans le store global puis redirige vers /analysis (cockpit existant).
+// dans le store global (Provider du layout) puis redirige vers /synthese
+// (page par défaut du cockpit).
+//
+// IMPORTANT : ne PAS wrapper avec un ActiveCompanyProvider local — le
+// store global du layout doit être utilisé, sinon le setActiveCompanyId
+// agit sur une instance isolée et /synthese lit l'ancienne valeur
+// (bug 17/05/2026 : clic sur "Vyzor" dans portefeuille → cockpit
+// AntoineC qui était sélectionné précédemment).
 //
 // Affiche un breadcrumb "Portefeuille > [Nom du dossier]" pendant le
 // chargement pour donner du contexte.
@@ -10,27 +17,16 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ChevronRight, Loader2 } from "lucide-react";
-import {
-  ActiveCompanyProvider,
-  useActiveCompany,
-} from "@/lib/stores/activeCompanyStore";
+import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
+import { ROUTES } from "@/lib/config/routes";
 
 export function CabinetDossierEntry({ companyId }: { companyId: string }) {
-  return (
-    <ActiveCompanyProvider>
-      <Inner companyId={companyId} />
-    </ActiveCompanyProvider>
-  );
-}
-
-function Inner({ companyId }: { companyId: string }) {
   const router = useRouter();
   const { setActiveCompanyId } = useActiveCompany();
   const [companyName, setCompanyName] = useState<string | null>(null);
 
-  // Set la company active dans le store puis redirige vers le cockpit.
-  // Délai court pour permettre au breadcrumb d'apparaître et à
-  // localStorage de persister avant la navigation.
+  // Set la company active dans le store global puis redirige vers
+  // /synthese (page par défaut du cockpit dossier).
   useEffect(() => {
     if (!companyId) return;
     setActiveCompanyId(companyId);
@@ -57,7 +53,7 @@ function Inner({ companyId }: { companyId: string }) {
     })();
 
     const timer = window.setTimeout(() => {
-      router.replace("/analysis");
+      router.replace(ROUTES.SYNTHESE);
     }, 300);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
