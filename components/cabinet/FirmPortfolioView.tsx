@@ -1,8 +1,6 @@
 // File: components/cabinet/FirmPortfolioView.tsx
 // Role: Console de gestion du cabinet — Option B (cabinet-ux).
 //   - Header "Portefeuille" + bouton "Ajouter une entreprise"
-//   - Section "À traiter" : cards d'alertes dérivées des règles
-//     déterministes (lib/config/alert-rules.ts)
 //   - Section "Tous les dossiers" : table triable + recherche
 //   - Modal d'invitation dirigeant (composant inline en bas)
 //
@@ -11,19 +9,13 @@
 // précédent est retiré (l'action passe désormais par chaque dossier).
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2, Mail, Plus, X } from "lucide-react";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { firebaseAuthGateway } from "@/services/auth";
 import { ROUTES } from "@/lib/config/routes";
-import {
-  evaluateAlerts,
-  sortAlertsBySeverity,
-  type AlertableCompany,
-} from "@/lib/config/alert-rules";
-import { AlertCard } from "@/components/cabinet/AlertCard";
 import { PortfolioTable, type PortfolioCompany } from "@/components/cabinet/PortfolioTable";
 
 type PortfolioData = {
@@ -67,24 +59,6 @@ export function FirmPortfolioView() {
     if (user?.displayName) setFirstName(user.displayName.split(" ")[0]);
   }, []);
 
-  // Mappe dossiers → AlertableCompany (mêmes champs, juste un re-narrow
-  // de type pour clarifier le contrat avec alert-rules.ts).
-  const alertableCompanies = useMemo<AlertableCompany[]>(() => {
-    if (!data) return [];
-    return data.dossiers.map((d) => ({
-      companyId: d.companyId,
-      name: d.externalCompanyName || d.name,
-      source: d.source,
-      lastSyncedAt: d.lastSyncedAt,
-      kpis: d.kpis,
-    }));
-  }, [data]);
-
-  const alerts = useMemo(
-    () => sortAlertsBySeverity(evaluateAlerts(alertableCompanies)),
-    [alertableCompanies]
-  );
-
   const companyCount = data?.dossiers.length ?? 0;
 
   return (
@@ -123,9 +97,6 @@ export function FirmPortfolioView() {
             </h1>
             <p className="mt-1 text-sm" style={{ color: "var(--app-text-secondary)" }}>
               {data?.firm.name ?? "Cabinet"} — {companyCount} dossier{companyCount > 1 ? "s" : ""}
-              {alerts.length > 0
-                ? ` • ${alerts.length} alerte${alerts.length > 1 ? "s" : ""}`
-                : ""}
             </p>
           </div>
 
@@ -151,25 +122,6 @@ export function FirmPortfolioView() {
             </div>
           ) : data ? (
             <>
-              {alerts.length > 0 ? (
-                <div className="space-y-2">
-                  <h2
-                    className="text-[10px] font-semibold uppercase tracking-[0.12em]"
-                    style={{ color: "var(--app-text-tertiary)" }}
-                  >
-                    À traiter
-                  </h2>
-                  <div className="space-y-2">
-                    {alerts.map((hit, idx) => (
-                      <AlertCard
-                        key={`${hit.rule.id}-${hit.company.companyId}-${idx}`}
-                        hit={hit}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
               <PortfolioTable
                 companies={data.dossiers}
                 onInvite={(c) =>

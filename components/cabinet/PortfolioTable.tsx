@@ -68,26 +68,6 @@ function formatSync(iso: string | null | undefined): string {
   return `il y a ${Math.floor(days / 365)} an${days >= 730 ? "s" : ""}`;
 }
 
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
-  return (parts[0]![0]! + parts[1]![0]!).toUpperCase();
-}
-
-const AVATAR_PALETTE = [
-  { bg: "rgb(245 158 11 / 15%)", color: "#FAC775" },
-  { bg: "rgb(34 197 94 / 15%)", color: "#5DCAA5" },
-  { bg: "rgb(55 138 221 / 15%)", color: "#85B7EB" },
-  { bg: "rgb(127 119 221 / 15%)", color: "#AFA9EC" },
-  { bg: "rgb(216 90 48 / 15%)", color: "#F0997B" },
-] as const;
-
-function avatarFor(name: string): (typeof AVATAR_PALETTE)[number] {
-  let h = 0;
-  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) | 0;
-  return AVATAR_PALETTE[Math.abs(h) % AVATAR_PALETTE.length]!;
-}
-
 export function PortfolioTable({
   companies,
   onInvite,
@@ -203,7 +183,6 @@ export function PortfolioTable({
         ) : (
           <ul>
             {visible.map((c) => {
-              const av = avatarFor(c.externalCompanyName || c.name);
               const ca = c.kpis?.ca;
               const net = c.kpis?.resultatNet;
               const syncDays = daysSince(c.lastSyncedAt);
@@ -226,21 +205,13 @@ export function PortfolioTable({
                       e.currentTarget.style.backgroundColor = "transparent";
                     }}
                   >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span
-                        className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg text-xs font-medium"
-                        style={{ backgroundColor: av.bg, color: av.color }}
-                      >
-                        {initials(c.externalCompanyName || c.name)}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium" style={{ color: "var(--app-text-primary)" }}>
-                          {c.externalCompanyName || c.name}
-                        </p>
-                        <p className="mt-0.5 truncate text-[11px]" style={{ color: "var(--app-text-tertiary)" }}>
-                          {providerLabel}
-                        </p>
-                      </div>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium" style={{ color: "var(--app-text-primary)" }}>
+                        {c.externalCompanyName || c.name}
+                      </p>
+                      <p className="mt-0.5 truncate text-[11px]" style={{ color: "var(--app-text-tertiary)" }}>
+                        {providerLabel}
+                      </p>
                     </div>
 
                     <p
