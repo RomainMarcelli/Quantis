@@ -4,16 +4,16 @@
 // encore persisté la connexion au moment où on les fait, on a juste un
 // access_token frais).
 //
-// Brief 13/05/2026 : la Firm API expose la liste des dossiers clients
-// accessibles à un token cabinet via GET /companies. On l'utilise dans le
-// callback OAuth pour :
-//   - renseigner externalCompanyId avec un dossier représentatif
-//     (premier dans la liste — sélection multi-dossiers = v2)
-//   - dériver un externalFirmId stable pour identifier le cabinet
+// Diag 17/05/2026 : la Firm API Pennylane n'est PAS sur /api/external/v2/
+// (qui est l'API Company), mais sur un namespace dédié :
+//   Base URL : https://app.pennylane.com/api/external/firm/v1/
+//   Endpoint companies : GET /api/external/firm/v1/companies
+//   Format réponse : { total_pages, current_page, per_page, total_items, items[] }
 //
-// Doc API : https://pennylane.readme.io/reference/get-companies (Firm API)
+// Doc publique : https://firm-pennylane.readme.io/ (distincte de
+// pennylane.readme.io qui couvre l'API Company).
 
-const DEFAULT_BASE_URL = "https://app.pennylane.com/api/external/v2";
+const DEFAULT_FIRM_BASE_URL = "https://app.pennylane.com/api/external/firm/v1";
 
 /**
  * Représentation minimale d'un dossier client retourné par Pennylane.
@@ -44,7 +44,12 @@ type RawCompaniesResponse = {
 };
 
 function getBaseUrl(): string {
-  return process.env.PENNYLANE_API_BASE_URL?.trim() || DEFAULT_BASE_URL;
+  // Override possible via PENNYLANE_FIRM_API_BASE_URL (priorité), sinon
+  // fallback sur la base URL Firm documentée.
+  return (
+    process.env.PENNYLANE_FIRM_API_BASE_URL?.trim() ||
+    DEFAULT_FIRM_BASE_URL
+  );
 }
 
 /**

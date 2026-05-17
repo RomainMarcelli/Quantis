@@ -1,19 +1,26 @@
 # Intégration Pennylane — OAuth 2.0 (Firm + Company)
 
 > Doc technique de la couche d'authentification OAuth 2.0 de Vyzor pour
-> Pennylane. Brief sprint 13/05/2026 — Firm API ouverte, Company en
-> attente de validation Pennylane.
+> Pennylane. Brief sprint 13/05/2026 + correctif 17/05/2026 (base URL Firm).
 
 ## Vue d'ensemble
 
-Pennylane expose deux APIs OAuth distinctes :
+Pennylane expose deux APIs OAuth distinctes, sur **deux base URLs différentes** :
 
-- **Firm API** — pour les **cabinets comptables** (multi-dossiers clients).
-  Un seul OAuth token donne accès à N dossiers via `GET /companies`.
-  Crédentiels reçus le 13/05/2026, 11 scopes readonly validés.
-- **Company API** — pour les **entreprises** (un seul dossier).
-  En attente de validation Pennylane → désactivée par feature flag
-  `PENNYLANE_COMPANY_ENABLED=false`.
+- **Firm API** — cabinets comptables (multi-dossiers clients).
+  - Base URL : `https://app.pennylane.com/api/external/firm/v1/`
+  - Endpoint listing dossiers : `GET /companies` → `{ items, total_pages, current_page, per_page, total_items }`
+  - Doc publique : https://firm-pennylane.readme.io/
+- **Company API** — entreprises (un seul dossier).
+  - Base URL : `https://app.pennylane.com/api/external/v2/`
+  - Doc publique : https://pennylane.readme.io/
+  - Désactivée par feature flag `PENNYLANE_COMPANY_ENABLED=false`.
+
+⚠️ **Confusion historique** : le brief 13/05/2026 supposait que la Firm API
+était sur `/api/external/v2/` (même base URL que la Company API). Validé
+inexact le 17/05/2026 par diag — la Firm API a son propre namespace
+`/api/external/firm/v1/`. Le code utilisait la mauvaise base URL pour
+les appels Firm jusqu'à ce correctif.
 
 Vyzor supporte aussi 2 modes de fallback historiques :
 
