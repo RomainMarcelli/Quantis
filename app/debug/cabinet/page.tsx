@@ -49,22 +49,29 @@ function CabinetDebugInner() {
       if (!idToken) throw new Error("Session expirée — reconnectez-vous.");
       const headers = { Authorization: `Bearer ${idToken}` };
 
-      const [firestoreRes, portefeuilleRes] = await Promise.all([
-        fetch("/api/debug/cabinet-firestore", { headers }),
-        fetch("/api/cabinet/portefeuille", { headers }),
-      ]);
+      // Fire-and-forget : chaque requête met à jour son state dès qu'elle
+      // termine. Évite que la lente (portefeuille = N+1 queries) bloque
+      // l'affichage de l'autre.
+      void fetch("/api/debug/cabinet-firestore", { headers })
+        .then(async (res) => setFirestoreData(await res.json()))
+        .catch((err) =>
+          setFirestoreData({ error: err instanceof Error ? err.message : "Erreur inconnue" })
+        );
 
-      const firestoreJson = await firestoreRes.json();
-      const portefeuilleJson = await portefeuilleRes.json();
-
-      setFirestoreData(firestoreJson);
-      setPortefeuilleData({
-        status: portefeuilleRes.status,
-        body: portefeuilleJson,
-      });
+      void fetch("/api/cabinet/portefeuille", { headers })
+        .then(async (res) =>
+          setPortefeuilleData({ status: res.status, body: await res.json() })
+        )
+        .catch((err) =>
+          setPortefeuilleData({
+            error: err instanceof Error ? err.message : "Erreur inconnue",
+          })
+        );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erreur inconnue");
     } finally {
+      // busy=false dès que les fetch sont lancés ; les blocs apparaissent
+      // au fur et à mesure des résolutions.
       setBusy(false);
     }
   }
@@ -141,9 +148,16 @@ function CabinetDebugInner() {
         </pre>
       )}
 
-      {firestoreData !== null ? (
-        <div className="mt-6">
-          <h2 className="text-lg font-semibold">Firestore state (user + firm + mappings)</h2>
+      <div className="mt-6">
+        <h2 className="text-lg font-semibold">
+          Firestore state (user + firm + mappings){" "}
+          {firestoreData === null ? (
+            <span className="text-xs font-normal" style={{ color: "var(--app-text-tertiary)" }}>
+              — chargement (Firestore latency, peut prendre 10s)…
+            </span>
+          ) : null}
+        </h2>
+        {firestoreData !== null ? (
           <pre
             className="mt-2 max-h-[60vh] overflow-auto rounded-lg p-4 text-xs"
             style={{
@@ -154,12 +168,19 @@ function CabinetDebugInner() {
           >
             {JSON.stringify(firestoreData, null, 2)}
           </pre>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
-      {portefeuilleData !== null ? (
-        <div className="mt-6">
-          <h2 className="text-lg font-semibold">/api/cabinet/portefeuille response</h2>
+      <div className="mt-6">
+        <h2 className="text-lg font-semibold">
+          /api/cabinet/portefeuille response{" "}
+          {portefeuilleData === null ? (
+            <span className="text-xs font-normal" style={{ color: "var(--app-text-tertiary)" }}>
+              — chargement (peut prendre 20-50s en local : N+1 queries sur tes companies)…
+            </span>
+          ) : null}
+        </h2>
+        {portefeuilleData !== null ? (
           <pre
             className="mt-2 max-h-[40vh] overflow-auto rounded-lg p-4 text-xs"
             style={{
@@ -170,8 +191,8 @@ function CabinetDebugInner() {
           >
             {JSON.stringify(portefeuilleData, null, 2)}
           </pre>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
     </div>
   );
 }
