@@ -34,6 +34,7 @@ import { BankingDetailsPanel } from "@/components/documents/BankingDetailsPanel"
 import { ConnectSourceModal } from "@/components/documents/ConnectSourceModal";
 import { SourceSwitchConfirmModal } from "@/components/documents/SourceSwitchConfirmModal";
 import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
+import { useInvitedByFirm } from "@/hooks/useInvitedByFirm";
 import type { ProviderId } from "@/components/integrations/AccountingConnectionWizard";
 import type { AccountingSource } from "@/types/dataSources";
 import type { ConnectionDto } from "@/app/api/integrations/connections/route";
@@ -71,6 +72,11 @@ type DeleteFolderConfirm = {
 export function DocumentsView() {
   const router = useRouter();
   const { activeCompanyId } = useActiveCompany();
+  // Brief 17/05/2026 : un company_owner créé via invitation cabinet
+  // (users/{uid}.invitedByFirmId) ne peut PAS ajouter de nouvelle connexion
+  // — son cabinet gère ça pour lui. On garde la vue read-only des données
+  // déjà connectées + bannière explicative.
+  const { isInvitedByFirm } = useInvitedByFirm();
   const [user, setUser] = useState<AuthenticatedUser | null>(() => firebaseAuthGateway.getCurrentUser());
   const [loading, setLoading] = useState(true);
   // Loader visible uniquement si le chargement dépasse 400 ms — évite le flash.
@@ -311,6 +317,10 @@ export function DocumentsView() {
   }
 
   function handleAccountingTileClick(target: AccountingSource | "tiime") {
+    // Invited company_owner : aucune action de connexion (le cabinet gère).
+    // On laisse les tuiles cliquables visuellement pour pas casser l'UI, mais
+    // l'ouverture du wizard est no-op. La bannière explique pourquoi.
+    if (isInvitedByFirm) return;
     // Cas spécial : Tiime (TIIME_VISIBLE=true). Pas une source comptable
     // active — on ouvre simplement le step "Bientôt disponible" du wizard
     // (cf. brief 14/05/2026 — la tuile sert juste à recueillir des
@@ -356,6 +366,8 @@ export function DocumentsView() {
   }
 
   function handleBankingTileClick() {
+    // Invited company_owner : pas d'ajout de connexion bancaire (cf. above).
+    if (isInvitedByFirm) return;
     const state = tileStateForBanking();
     if (state === "active") {
       void setActiveBankingSource(null);
@@ -503,6 +515,27 @@ export function DocumentsView() {
             d'onboarding entre Source comptable, Source bancaire (phase 2)
             et Dossiers & fichiers (phase 3 conditionnelle FEC). */}
         <div className="space-y-8">
+          {/* Bannière "vue dirigeant invité" — affichée seulement si
+              users/{uid}.invitedByFirmId est set. La connexion est pilotée
+              par le cabinet, l'utilisateur consulte mais ne modifie pas. */}
+          {isInvitedByFirm ? (
+            <div
+              className="rounded-2xl p-4 text-sm"
+              style={{
+                backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 8%)",
+                border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 30%)",
+                color: "var(--app-text-secondary)",
+              }}
+            >
+              <strong style={{ color: "var(--app-brand-gold-deep)" }}>
+                Connexion gérée par votre cabinet.
+              </strong>{" "}
+              Vos données comptables sont synchronisées par votre
+              expert-comptable. Pour modifier ou ajouter une connexion,
+              contactez-le directement.
+            </div>
+          ) : null}
+
           {/* ─── BLOC 1 — Source comptable ────────────────────────────
               2 modes :
               - Pas de source active → grille pleine vue (5 tuiles).
