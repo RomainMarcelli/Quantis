@@ -139,24 +139,70 @@ export async function GET(request: NextRequest) {
     }
 
     // Dernière analyse pour les KPIs synthétiques (CA, tn, ebitda, score).
+    // 18/05/2026 : on filtre par la source active du dossier (lue depuis
+    // users/{uid}/settings/dataSources_{companyId}) pour que les KPIs
+    // portefeuille soient COHÉRENTS avec ceux affichés sur /synthese
+    // (qui filtre aussi par activeAccountingSource). Sans filtre, on
+    // mélangerait analyses Pennylane / MyU / Excel d'un même dossier
+    // et le portefeuille remonterait des chiffres divergents.
     let ca: number | null = null;
     let tresorerieNette: number | null = null;
     let vyzorScore: number | null = null;
     let ebitda: number | null = null;
     let resultatNet: number | null = null;
     try {
+      // Source active du dossier.
+      const dsSnap = await db
+        .collection("users")
+        .doc(userId)
+        .collection("settings")
+        .doc(`dataSources_${companyId}`)
+        .get();
+      const dsData = dsSnap.exists ? dsSnap.data() ?? {} : {};
+      const activeSource =
+        typeof dsData.activeAccountingSource === "string"
+          ? (dsData.activeAccountingSource as string)
+          : null;
+      const activeFolder =
+        typeof dsData.activeFecFolderName === "string"
+          ? (dsData.activeFecFolderName as string)
+          : null;
+
       const analysesSnap = await db
         .collection("analyses")
         .where("companyId", "==", companyId)
         .where("userId", "==", userId)
         .get();
-      const analyses = analysesSnap.docs
-        .map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id }))
+      const analysesAll: Array<Record<string, unknown> & { id: string }> =
+        analysesSnap.docs.map((d) => ({
+          ...(d.data() as Record<string, unknown>),
+          id: d.id,
+        }));
+
+      // Filtre par source active. Sans source définie, on prend toutes
+      // les analyses (rétrocompat — dossiers sans source choisie restent
+      // visibles avec un best-effort KPIs depuis l'analyse la + récente).
+      const analyses = analysesAll
+        .filter((a) => {
+          if (!activeSource) return true;
+          const sm = a.sourceMetadata as { provider?: string } | undefined;
+          const provider = sm?.provider;
+          if (activeSource === "fec") {
+            if (provider !== "fec" && provider !== "upload") return false;
+            if (activeFolder) {
+              const folder = typeof a.folderName === "string" ? a.folderName : "";
+              return folder.trim().toLowerCase() === activeFolder.toLowerCase();
+            }
+            return true;
+          }
+          return provider === activeSource;
+        })
         .sort((a, b) => {
           const av = String((a as Record<string, unknown>).createdAt ?? "");
           const bv = String((b as Record<string, unknown>).createdAt ?? "");
           return bv.localeCompare(av);
         });
+
       if (analyses.length > 0) {
         const latest = analyses[0]! as Record<string, unknown>;
         const kpis = latest.kpis as Record<string, number | null> | undefined;
