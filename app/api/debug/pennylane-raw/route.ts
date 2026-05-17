@@ -125,13 +125,24 @@ export async function GET(request: NextRequest) {
     })
   );
 
-  // Firm OAuth — liste les dossiers accessibles via le firm token.
-  // Endpoint racine, pas scopé company. Pour diagnostiquer pourquoi
-  // /cabinet/onboarding/picker affiche "0 dossier disponible" alors que
-  // le cabinet a des dossiers en sandbox.
+  // Firm OAuth — diagnostic complet : on tape /companies + plusieurs URL
+  // candidates en parallèle pour identifier la bonne. Pennylane Firm API
+  // exposait historiquement /companies mais certaines versions de la doc
+  // mentionnent aussi /firms/{id}/companies ou /me/companies.
   const companiesRawSample = await safeCall(() =>
     pennylaneRequest<unknown>(connection, "/companies", { query: { per_page: 100 } })
   );
+  const companiesAltMeSample = await safeCall(() =>
+    pennylaneRequest<unknown>(connection, "/me/companies", { query: { per_page: 100 } })
+  );
+  const companiesAltFirmsSample = await safeCall(() =>
+    pennylaneRequest<unknown>(connection, "/firms", { query: { per_page: 100 } })
+  );
+
+  // Récup scope du token tel qu'il a été délivré par Pennylane à l'échange.
+  // Si "companies:readonly" manque ici, ça explique le 403/404 ou un payload vide.
+  const grantedScopes =
+    connection.auth.mode === "oauth2" ? connection.auth.scopes : null;
 
   return NextResponse.json({
     environment: {
@@ -148,6 +159,11 @@ export async function GET(request: NextRequest) {
       tokenPreview: connection.tokenPreview,
       externalCompanyId: connection.externalCompanyId,
       externalFirmId: connection.externalFirmId,
+      providerSub: connection.providerSub,
+      grantedScopes,
+      hasCompaniesReadonly: Array.isArray(grantedScopes)
+        ? grantedScopes.includes("companies:readonly")
+        : null,
       lastSyncAt: connection.lastSyncAt,
       lastSyncStatus: connection.lastSyncStatus,
     },
@@ -162,7 +178,14 @@ export async function GET(request: NextRequest) {
       customer_invoices: customerInvoicesSample,
       supplier_invoices: supplierInvoicesSample,
       trial_balance: trialBalanceSample,
+      // Diagnostic Firm OAuth — 3 endpoints essayés en parallèle :
+      //   companies_firm        = /companies (endpoint documenté)
+      //   companies_alt_me      = /me/companies (alternative possible)
+      //   companies_alt_firms   = /firms (peut être le scope racine)
+      // Celui qui retourne ok:true avec une liste non-vide donne l'URL correcte.
       companies_firm: companiesRawSample,
+      companies_alt_me: companiesAltMeSample,
+      companies_alt_firms: companiesAltFirmsSample,
     },
   });
 }

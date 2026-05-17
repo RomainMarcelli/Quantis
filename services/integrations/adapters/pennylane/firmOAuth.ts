@@ -83,20 +83,33 @@ export async function fetchFirmCompaniesWithToken(
     return [];
   }
 
+  // Lecture du body en texte d'abord pour pouvoir le logguer en cas
+  // d'erreur de parse ou de réponse vide.
+  let rawText = "";
+  try {
+    rawText = await response.text();
+  } catch {
+    /* swallow */
+  }
+
   if (!response.ok) {
     // 401 = token invalide, 403 = scope `companies:readonly` manquant — on
     // log sans bloquer le callback (la connexion sera créée avec
     // externalCompanyId vide et le sync ultérieur tentera de re-résoudre).
     console.warn("[pennylane-firm] /companies non-OK", {
       status: response.status,
+      bodyPreview: rawText.slice(0, 400),
     });
     return [];
   }
 
   let payload: unknown;
   try {
-    payload = await response.json();
+    payload = rawText ? JSON.parse(rawText) : null;
   } catch {
+    console.warn("[pennylane-firm] /companies JSON parse failed", {
+      bodyPreview: rawText.slice(0, 400),
+    });
     return [];
   }
 
@@ -104,29 +117,33 @@ export async function fetchFirmCompaniesWithToken(
   // la version : { items: [...] } | { data: [...] } | { companies: [...] }
   // | { results: [...] } | [...] (top-level array). On essaie chacune.
   let rawList: RawCompany[] = [];
+  let matchedShape = "none";
   if (Array.isArray(payload)) {
     rawList = payload as RawCompany[];
+    matchedShape = "top_level_array";
   } else if (payload && typeof payload === "object") {
     const p = payload as RawCompaniesResponse;
-    rawList = p.items ?? p.data ?? p.companies ?? p.results ?? [];
+    if (p.items) { rawList = p.items; matchedShape = "items"; }
+    else if (p.data) { rawList = p.data; matchedShape = "data"; }
+    else if (p.companies) { rawList = p.companies; matchedShape = "companies"; }
+    else if (p.results) { rawList = p.results; matchedShape = "results"; }
   }
 
-  // Log diagnostic si on reçoit 200 OK mais 0 dossier — c'est ce cas
-  // précis qu'on a vu en sandbox 17/05/2026 (Pennylane a 1 dossier mais
-  // notre parsing renvoie []). On loggue les top-level keys du payload
-  // pour identifier le bon shape sans exposer de PII.
-  if (rawList.length === 0) {
-    const topKeys =
+  // Log diagnostic verbeux — on veut voir EXACTEMENT ce que Pennylane
+  // renvoie dans Vercel logs pour corriger le parsing sans déployer un
+  // debug endpoint à chaque itération.
+  console.info("[pennylane-firm] /companies response", {
+    status: response.status,
+    matchedShape,
+    itemsFound: rawList.length,
+    topLevelKeys:
       payload && typeof payload === "object" && !Array.isArray(payload)
-        ? Object.keys(payload as Record<string, unknown>).slice(0, 10)
+        ? Object.keys(payload as Record<string, unknown>).slice(0, 15)
         : Array.isArray(payload)
           ? ["__top_level_array__"]
-          : [typeof payload];
-    console.warn("[pennylane-firm] /companies returned 0 items", {
-      status: response.status,
-      topLevelKeys: topKeys,
-    });
-  }
+          : [typeof payload],
+    bodyPreview: rawText.slice(0, 800),
+  });
 
   return rawList
     .map((raw) => normalizeRawCompany(raw))
