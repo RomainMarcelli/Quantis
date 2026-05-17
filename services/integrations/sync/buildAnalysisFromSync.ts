@@ -37,6 +37,10 @@ export type BuildAnalysisOptions = {
   periodEnd: Date;
   // Folder où ranger l'analyse (par défaut un dossier dédié au provider).
   folderName?: string;
+  // Rattache l'analyse à une Company spécifique (mode cabinet firm flow :
+  // une Connection couvre N dossiers, on veut une analyse par dossier).
+  // Lu par le cockpit pour filtrer par dossier actif.
+  companyId?: string;
 };
 
 export type BuildAnalysisResult = {
@@ -162,6 +166,7 @@ export async function buildAndPersistAnalysisFromSync(
 
   const draft: AnalysisDraft = {
     userId: options.userId,
+    ...(options.companyId ? { companyId: options.companyId } : {}),
     folderName,
     createdAt: new Date().toISOString(),
     fiscalYear,

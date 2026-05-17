@@ -15,10 +15,39 @@
 
 import { createCompany, getCompany } from "@/services/companies/companyStore";
 import { findMappingByExternalRef } from "@/services/companies/connectionCompanyStore";
+import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 import type {
   CompanyRecord,
   CompanySource,
 } from "@/services/companies/types";
+
+const COMPANIES_COLLECTION = "companies";
+
+/**
+ * Cherche une Company active pour ce cabinet correspondant déjà à ce
+ * dossier provider — clé (firmId, externalCompanyId, source). Utilisé
+ * quand on n'a pas de mapping (cas re-OAuth Firm : nouvelle Connection,
+ * pas encore de mapping vers les Companies existantes) pour éviter de
+ * dupliquer un dossier qu'on avait déjà importé.
+ */
+async function findFirmCompanyByExternalRef(
+  firmId: string,
+  source: CompanySource,
+  externalCompanyId: string
+): Promise<CompanyRecord | null> {
+  const db = getFirebaseAdminFirestore();
+  const snap = await db
+    .collection(COMPANIES_COLLECTION)
+    .where("firmId", "==", firmId)
+    .where("source", "==", source)
+    .where("externalCompanyId", "==", externalCompanyId)
+    .where("status", "==", "active")
+    .limit(1)
+    .get();
+  if (snap.empty) return null;
+  const doc = snap.docs[0]!;
+  return { ...(doc.data() as Omit<CompanyRecord, "id">), id: doc.id };
+}
 
 export interface FindOrCreateCompanyParams {
   userId: string;
@@ -119,7 +148,28 @@ export async function findOrCreateCompanyForConnection(
     );
   }
 
-  // 2. Crée une nouvelle Company.
+  // 2. Fallback firm-driven : avec un firmId, on cherche une Company
+  //    déjà importée pour ce dossier provider dans CE cabinet, peu
+  //    importe la Connection. Cas typique : re-OAuth Firm — nouvelle
+  //    Connection, donc step 1 ne trouve rien, mais la Company existe
+  //    déjà côté firm. Sans ce fallback on dupliquait la Company à
+  //    chaque ré-OAuth (audit 18/05/2026 : 4 doublons A&A constatés).
+  if (params.firmId) {
+    const existing = await findFirmCompanyByExternalRef(
+      params.firmId,
+      params.source,
+      externalCompanyId
+    );
+    if (existing) {
+      console.info(
+        `[companyMatching] reuse firm company=${existing.id} firmId=${params.firmId} ` +
+          `externalCompanyId=${externalCompanyId} (no mapping, firm-driven match)`
+      );
+      return { company: existing, isNew: false };
+    }
+  }
+
+  // 3. Crée une nouvelle Company.
   const name = params.companyMetadata.name?.trim() || `Dossier ${externalCompanyId}`;
   const siren = params.companyMetadata.siren?.trim() || undefined;
 

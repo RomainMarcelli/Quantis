@@ -131,6 +131,7 @@ export async function PATCH(
 
   let activatedCount = 0;
   let deactivatedCount = 0;
+  let hasNewlyActivated = false;
   const now = Timestamp.now();
   const batch = db.batch();
   for (const doc of snap.docs) {
@@ -138,8 +139,10 @@ export async function PATCH(
     const current = Boolean(doc.data().isActive);
     if (current === wantActive) continue;
     batch.update(doc.ref, { isActive: wantActive, updatedAt: now });
-    if (wantActive) activatedCount += 1;
-    else deactivatedCount += 1;
+    if (wantActive) {
+      activatedCount += 1;
+      hasNewlyActivated = true;
+    } else deactivatedCount += 1;
   }
   await batch.commit();
 
@@ -148,12 +151,94 @@ export async function PATCH(
       `→ activated=${activatedCount} deactivated=${deactivatedCount}`
   );
 
+  // Audit 18/05/2026 : sans trigger explicite, l'activation n'écrit que
+  // isActive=true côté Firestore — aucun appel Pennylane → les dossiers
+  // restent vides (lastSyncStatus=never). On lance un sync best-effort
+  // pour TOUS les mappings actifs de la connection (fire-and-forget).
+  // Le client a déjà la réponse, le sync continue en background.
+  if (hasNewlyActivated && connection.provider === "pennylane" && connection.providerSub === "pennylane_firm") {
+    void triggerFirmSyncInBackground(userId, connectionId);
+  }
+
   return NextResponse.json(
     {
       connectionId,
       activated: activatedCount,
       deactivated: deactivatedCount,
+      syncTriggered: hasNewlyActivated,
     },
     { status: 200 }
   );
+}
+
+async function triggerFirmSyncInBackground(userId: string, connectionId: string): Promise<void> {
+  try {
+    const { runSync, DEFAULT_INITIAL_PERIOD_MONTHS } = await import(
+      "@/services/integrations/sync/syncOrchestrator"
+    );
+    const { buildAndPersistAnalysisFromSync } = await import(
+      "@/services/integrations/sync/buildAnalysisFromSync"
+    );
+    const { listMappingsForConnection } = await import(
+      "@/services/companies/connectionCompanyStore"
+    );
+    const { deleteAllEntitiesForConnection } = await import(
+      "@/services/integrations/storage/entityStore"
+    );
+
+    const mappings = (await listMappingsForConnection(connectionId)).filter((m) => m.isActive);
+    if (mappings.length === 0) {
+      console.info(`[cabinet/mappings] no active mappings on connection=${connectionId}, skip sync`);
+      return;
+    }
+
+    const periodEnd = new Date();
+    const periodStart = new Date();
+    periodStart.setMonth(periodStart.getMonth() - DEFAULT_INITIAL_PERIOD_MONTHS);
+
+    // Séquentiel par company : EntityBase n'a pas de externalCompanyId,
+    // donc 2 syncs parallèles écraseraient les entries l'un de l'autre.
+    // On fait wipe → sync targeted → build analyse companyId-tagged, par dossier.
+    let okCount = 0;
+    for (const mapping of mappings) {
+      try {
+        await deleteAllEntitiesForConnection(userId, connectionId);
+        const report = await runSync({
+          userId,
+          connectionId,
+          options: { mode: "initial", targetCompanyId: mapping.externalCompanyId },
+        });
+        if (report.status === "success" || report.status === "partial") {
+          await buildAndPersistAnalysisFromSync({
+            userId,
+            connectionId,
+            companyId: mapping.companyId,
+            periodStart,
+            periodEnd,
+          });
+          okCount += 1;
+          console.info(
+            `[cabinet/mappings] sync+analyse OK company=${mapping.companyId} ` +
+              `ext=${mapping.externalCompanyId}`
+          );
+        } else {
+          console.warn(
+            `[cabinet/mappings] sync failed company=${mapping.companyId} ` +
+              `ext=${mapping.externalCompanyId} status=${report.status} err=${report.error ?? "?"}`
+          );
+        }
+      } catch (err) {
+        console.error(
+          `[cabinet/mappings] per-company sync threw company=${mapping.companyId}`,
+          err
+        );
+      }
+    }
+    console.info(
+      `[cabinet/mappings] background sync done connection=${connectionId} ` +
+        `ok=${okCount}/${mappings.length}`
+    );
+  } catch (err) {
+    console.error(`[cabinet/mappings] background sync FAILED connection=${connectionId}`, err);
+  }
 }
