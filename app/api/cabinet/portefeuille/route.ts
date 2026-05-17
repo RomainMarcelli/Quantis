@@ -92,8 +92,12 @@ export async function GET(request: NextRequest) {
   );
 
   // 3. Pour chaque Company, on enrichit avec mapping (sync) + analyse (KPIs).
-  const dossiers: DossierDto[] = [];
-  for (const company of companies) {
+  // 18/05/2026 — perf : on lance toutes les enrichissements en parallèle
+  // (Promise.all) au lieu d'une boucle séquentielle. Avec ~20 dossiers et
+  // 3-4 reads Firestore chacun, on passe de 60+ round-trips séquentiels
+  // à ~4 round-trips parallèles.
+  const dossiers: DossierDto[] = await Promise.all(
+    companies.map(async (company): Promise<DossierDto> => {
     const companyId = company.id;
     const name = String(company.name ?? "Sans nom");
     const source = typeof company.source === "string" ? company.source : null;
@@ -232,7 +236,7 @@ export async function GET(request: NextRequest) {
       /* swallow */
     }
 
-    dossiers.push({
+    return {
       companyId,
       name,
       externalCompanyId,
@@ -242,8 +246,9 @@ export async function GET(request: NextRequest) {
       lastSyncStatus,
       source,
       kpis: { ca, tresorerieNette, vyzorScore, ebitda, resultatNet },
-    });
-  }
+    };
+  })
+  );
 
   return NextResponse.json(
     {

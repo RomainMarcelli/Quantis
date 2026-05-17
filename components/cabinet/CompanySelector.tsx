@@ -2,7 +2,8 @@
 // Role: dropdown de sélection de Company dans la sidebar/header (Sprint C Tâche 6).
 //
 // Visible uniquement pour les firm_members. Charge la liste des Companies
-// actives du cabinet via /api/cabinet/portefeuille, permet le switch.
+// actives du cabinet via /api/cabinet/companies-list (endpoint léger
+// id+name, beaucoup plus rapide que /portefeuille qui enrichit avec KPIs).
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -55,7 +56,7 @@ export function CompanySelector() {
 
         const idToken = await firebaseAuthGateway.getIdToken();
         if (!idToken) return;
-        const res = await fetch("/api/cabinet/portefeuille", {
+        const res = await fetch("/api/cabinet/companies-list", {
           headers: { Authorization: `Bearer ${idToken}` },
         });
         if (res.status === 403) {
