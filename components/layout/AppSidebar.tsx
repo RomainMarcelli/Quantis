@@ -141,6 +141,12 @@ export function AppSidebar({
   const pathname = usePathname();
   const { accountType } = useAccountType();
   const visibleNav = PRIMARY_NAV.filter((item) => !item.onlyFor || item.onlyFor === accountType);
+  const accountTypeLabel =
+    accountType === "firm_member"
+      ? "Cabinet"
+      : accountType === "company_owner"
+        ? "Entreprise"
+        : accountPlan;
   const [collapsed, setCollapsed] = useState(false);
   const [ready, setReady] = useState(false);
   // L'AppSidebar est rendue À L'INTÉRIEUR de chaque page (pas dans un
@@ -349,7 +355,7 @@ export function AppSidebar({
                 </span>
                 <div>
                   <p className="text-sm font-medium text-white">{accountFirstName}</p>
-                  <p className="text-xs text-white/55">{accountPlan}</p>
+                  <p className="text-xs text-white/55">{accountTypeLabel}</p>
                 </div>
               </div>
             </>

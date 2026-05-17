@@ -158,7 +158,7 @@ export function AppHeader({
               className="truncate text-sm font-semibold"
               style={{ color: "var(--app-text-primary)" }}
             >
-              {companyName}
+              Vyzor
             </p>
             <p
               className="truncate text-xs"
