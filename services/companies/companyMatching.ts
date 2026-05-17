@@ -36,23 +36,27 @@ async function findFirmCompanyByExternalRef(
   externalCompanyId: string
 ): Promise<CompanyRecord | null> {
   const db = getFirebaseAdminFirestore();
-  // PAS d'orderBy Firestore : nécessiterait un index composite sur
-  // (firmId, source, externalCompanyId, status, createdAt) qui n'est
-  // pas provisionné. On fetch tout puis on trie côté JS (n petit, ok).
+  // 4 equality conditions Firestore exige un composite index non
+  // provisionné en prod (FAILED_PRECONDITION). On query par firmId
+  // seul (ok via index single-field auto) puis on filtre source +
+  // externalCompanyId + status côté JS. N companies par cabinet est
+  // petit (<200 en pratique) → acceptable.
   const snap = await db
     .collection(COMPANIES_COLLECTION)
     .where("firmId", "==", firmId)
-    .where("source", "==", source)
-    .where("externalCompanyId", "==", externalCompanyId)
-    .where("status", "==", "active")
     .get();
   if (snap.empty) return null;
-  const docs = snap.docs.map((d) => ({
-    ...(d.data() as Omit<CompanyRecord, "id">),
-    id: d.id,
-  }));
+  const matches = snap.docs
+    .map((d) => ({ ...(d.data() as Omit<CompanyRecord, "id">), id: d.id }))
+    .filter(
+      (c) =>
+        c.status === "active" &&
+        c.source === source &&
+        c.externalCompanyId === externalCompanyId
+    );
+  if (matches.length === 0) return null;
   // Plus ancienne d'abord = canonique. createdAt peut être Timestamp ou string ISO.
-  docs.sort((a, b) => {
+  matches.sort((a, b) => {
     const aT =
       typeof a.createdAt === "string"
         ? Date.parse(a.createdAt)
@@ -63,7 +67,7 @@ async function findFirmCompanyByExternalRef(
         : (b.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
     return aT - bT;
   });
-  return docs[0]!;
+  return matches[0]!;
 }
 
 export interface FindOrCreateCompanyParams {
