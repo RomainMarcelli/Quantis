@@ -131,7 +131,6 @@ export async function PATCH(
 
   let activatedCount = 0;
   let deactivatedCount = 0;
-  let hasNewlyActivated = false;
   const now = Timestamp.now();
   const batch = db.batch();
   for (const doc of snap.docs) {
@@ -139,10 +138,8 @@ export async function PATCH(
     const current = Boolean(doc.data().isActive);
     if (current === wantActive) continue;
     batch.update(doc.ref, { isActive: wantActive, updatedAt: now });
-    if (wantActive) {
-      activatedCount += 1;
-      hasNewlyActivated = true;
-    } else deactivatedCount += 1;
+    if (wantActive) activatedCount += 1;
+    else deactivatedCount += 1;
   }
   await batch.commit();
 
@@ -155,8 +152,16 @@ export async function PATCH(
   // isActive=true côté Firestore — aucun appel Pennylane → les dossiers
   // restent vides (lastSyncStatus=never). On lance un sync best-effort
   // pour TOUS les mappings actifs de la connection (fire-and-forget).
-  // Le client a déjà la réponse, le sync continue en background.
-  if (hasNewlyActivated && connection.provider === "pennylane" && connection.providerSub === "pennylane_firm") {
+  //
+  // Idempotent côté trigger : on fire dès que le PATCH demande au moins
+  // un mapping actif, MÊME si l'état Firestore était déjà à isActive=true
+  // (cas : user clique "Activer" depuis le picker pour relancer un sync
+  // sur un dossier déjà activé). Sans ça, le bouton ne servait plus à rien
+  // après la 1re activation.
+  const wantsAtLeastOneActive = activated.size > 0;
+  const isFirmConnection =
+    connection.provider === "pennylane" && connection.providerSub === "pennylane_firm";
+  if (wantsAtLeastOneActive && isFirmConnection) {
     void triggerFirmSyncInBackground(userId, connectionId);
   }
 
@@ -165,7 +170,7 @@ export async function PATCH(
       connectionId,
       activated: activatedCount,
       deactivated: deactivatedCount,
-      syncTriggered: hasNewlyActivated,
+      syncTriggered: wantsAtLeastOneActive && isFirmConnection,
     },
     { status: 200 }
   );
