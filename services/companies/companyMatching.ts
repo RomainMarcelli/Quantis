@@ -36,22 +36,34 @@ async function findFirmCompanyByExternalRef(
   externalCompanyId: string
 ): Promise<CompanyRecord | null> {
   const db = getFirebaseAdminFirestore();
-  // orderBy createdAt asc + limit(1) = on prend la plus ANCIENNE Company
-  // matchant la clé (canonique). Sans tri, .limit(1) pourrait retourner
-  // un doublon récent et la suite (createConnection) échouerait avec
-  // ConnectionAlreadyExistsError pour rien.
+  // PAS d'orderBy Firestore : nécessiterait un index composite sur
+  // (firmId, source, externalCompanyId, status, createdAt) qui n'est
+  // pas provisionné. On fetch tout puis on trie côté JS (n petit, ok).
   const snap = await db
     .collection(COMPANIES_COLLECTION)
     .where("firmId", "==", firmId)
     .where("source", "==", source)
     .where("externalCompanyId", "==", externalCompanyId)
     .where("status", "==", "active")
-    .orderBy("createdAt", "asc")
-    .limit(1)
     .get();
   if (snap.empty) return null;
-  const doc = snap.docs[0]!;
-  return { ...(doc.data() as Omit<CompanyRecord, "id">), id: doc.id };
+  const docs = snap.docs.map((d) => ({
+    ...(d.data() as Omit<CompanyRecord, "id">),
+    id: d.id,
+  }));
+  // Plus ancienne d'abord = canonique. createdAt peut être Timestamp ou string ISO.
+  docs.sort((a, b) => {
+    const aT =
+      typeof a.createdAt === "string"
+        ? Date.parse(a.createdAt)
+        : (a.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+    const bT =
+      typeof b.createdAt === "string"
+        ? Date.parse(b.createdAt)
+        : (b.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
+    return aT - bT;
+  });
+  return docs[0]!;
 }
 
 export interface FindOrCreateCompanyParams {
