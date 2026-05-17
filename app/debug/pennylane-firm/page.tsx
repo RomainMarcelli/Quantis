@@ -60,12 +60,14 @@ function PennylaneFirmDebugInner() {
         connection: (payload as { connection?: unknown }).connection,
         me: (payload as { me?: unknown }).me,
         samples_firm_companies: {
-          companies_firm: (payload as { samples?: { companies_firm?: unknown } })
-            .samples?.companies_firm,
-          companies_alt_me: (payload as { samples?: { companies_alt_me?: unknown } })
-            .samples?.companies_alt_me,
-          companies_alt_firms: (payload as { samples?: { companies_alt_firms?: unknown } })
-            .samples?.companies_alt_firms,
+          // Probes élargies 17/05/2026 — 8 URLs Firm candidates testées en
+          // parallèle + /me avec X-Company-Id placeholder.
+          probes_firm_list: (payload as {
+            samples?: { probes_firm_list?: unknown };
+          }).samples?.probes_firm_list,
+          me_with_company_id_header: (payload as {
+            samples?: { me_with_company_id_header?: unknown };
+          }).samples?.me_with_company_id_header,
         },
       }
     : null;

@@ -57,14 +57,15 @@ type NavItem = {
 };
 
 const PRIMARY_NAV: NavItem[] = [
-  // ─── Items company_owner uniquement ──────────────────────────────────
-  // Ces pages sont gardées par AccountTypeGuard côté serveur ; la sidebar
-  // ne les expose pas pour un firm_member afin de garder une UX cohérente.
-  { id: "synthese", label: "Synthèse", icon: Sparkles, href: "/synthese", onlyFor: "company_owner" },
-  { id: "analysis", label: "Tableau de bord", icon: LayoutDashboard, href: "/analysis", onlyFor: "company_owner" },
-  { id: "assistant-ia", label: "Assistant IA", icon: Bot, href: "/assistant-ia", onlyFor: "company_owner" },
-  { id: "etats-financiers", label: "États financiers", icon: Receipt, href: "/etats-financiers", onlyFor: "company_owner" },
-  { id: "documents", label: "Documents", icon: FileText, href: "/documents", onlyFor: "company_owner" },
+  // Dashboards & vue entreprise — visibles pour TOUS les types de compte.
+  // Un firm_member doit pouvoir consulter les dashboards de ses dossiers
+  // clients (scopés par activeCompanyId via CompanySelector). Seul l'item
+  // Portefeuille reste réservé aux firm_member.
+  { id: "synthese", label: "Synthèse", icon: Sparkles, href: "/synthese" },
+  { id: "analysis", label: "Tableau de bord", icon: LayoutDashboard, href: "/analysis" },
+  { id: "assistant-ia", label: "Assistant IA", icon: Bot, href: "/assistant-ia" },
+  { id: "etats-financiers", label: "États financiers", icon: Receipt, href: "/etats-financiers" },
+  { id: "documents", label: "Documents", icon: FileText, href: "/documents" },
   // ─── Items firm_member uniquement ────────────────────────────────────
   { id: "cabinet-portefeuille", label: "Portefeuille", icon: Briefcase, href: "/cabinet/portefeuille", onlyFor: "firm_member" },
 ];
