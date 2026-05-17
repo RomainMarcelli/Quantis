@@ -17,6 +17,9 @@ function PennylaneFirmDebugInner() {
   const [connectionId, setConnectionId] = useState(
     searchParams.get("connectionId") ?? ""
   );
+  const [testCompanyId, setTestCompanyId] = useState(
+    searchParams.get("testCompanyId") ?? ""
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [payload, setPayload] = useState<unknown | null>(null);
@@ -28,10 +31,11 @@ function PennylaneFirmDebugInner() {
     try {
       const idToken = await firebaseAuthGateway.getIdToken();
       if (!idToken) throw new Error("Session expirée — reconnectez-vous.");
-      const res = await fetch(
-        `/api/debug/pennylane-raw?connectionId=${encodeURIComponent(connectionId.trim())}`,
-        { headers: { Authorization: `Bearer ${idToken}` } }
-      );
+      const qs = new URLSearchParams({ connectionId: connectionId.trim() });
+      if (testCompanyId.trim()) qs.set("testCompanyId", testCompanyId.trim());
+      const res = await fetch(`/api/debug/pennylane-raw?${qs.toString()}`, {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
       const data: unknown = await res.json();
       if (!res.ok) {
         const errMsg =
@@ -68,6 +72,9 @@ function PennylaneFirmDebugInner() {
           me_with_company_id_header: (payload as {
             samples?: { me_with_company_id_header?: unknown };
           }).samples?.me_with_company_id_header,
+          test_with_company_id: (payload as {
+            samples?: { test_with_company_id?: unknown };
+          }).samples?.test_with_company_id,
         },
       }
     : null;
@@ -99,6 +106,26 @@ function PennylaneFirmDebugInner() {
             color: "var(--app-text-primary)",
           }}
         />
+        <label className="text-xs font-medium uppercase tracking-wider" style={{ color: "var(--app-text-tertiary)" }}>
+          X-Company-Id à tester (optionnel)
+        </label>
+        <input
+          type="text"
+          value={testCompanyId}
+          onChange={(e) => setTestCompanyId(e.target.value)}
+          placeholder="230517 (récupéré depuis l'URL Pennylane UI)"
+          className="rounded-lg px-3 py-2 text-sm font-mono"
+          style={{
+            backgroundColor: "var(--app-surface-soft)",
+            border: "1px solid var(--app-border)",
+            color: "var(--app-text-primary)",
+          }}
+        />
+        <p className="text-xs" style={{ color: "var(--app-text-tertiary)" }}>
+          Si rempli, on probe /me + /ledger_accounts + /journals + /trial_balance
+          avec X-Company-Id={`{testCompanyId}`}. Un 200 OK confirme que le token
+          marche comme un Company Token sur cette entreprise.
+        </p>
         <button
           type="button"
           onClick={() => void runDiagnostic()}

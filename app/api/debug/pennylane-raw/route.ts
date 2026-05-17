@@ -41,6 +41,11 @@ export async function GET(request: NextRequest) {
   const url = new URL(request.url);
   const connectionId = url.searchParams.get("connectionId");
   const sampleSize = Math.min(Math.max(Number(url.searchParams.get("limit") ?? "3"), 1), 10);
+  // Brief 17/05/2026 : Pennylane délivre un token company-scoped sur la
+  // sandbox cabinet (cf. /me 400 + /companies 404). En attendant fix côté
+  // Pennylane, on offre la possibilité de tester avec un X-Company-Id
+  // récupéré manuellement depuis l'URL Pennylane UI.
+  const testCompanyId = url.searchParams.get("testCompanyId")?.trim() || null;
 
   if (!connectionId) {
     return NextResponse.json(
@@ -157,6 +162,43 @@ export async function GET(request: NextRequest) {
     { "X-Company-Id": "1" }
   );
 
+  // ─── Test avec un X-Company-Id explicite ────────────────────────────
+  // Si ?testCompanyId=XXX est fourni dans l'URL, on probe /me + plusieurs
+  // endpoints data avec ce header. Permet de valider que le token marche
+  // bien comme un Company Token sur l'entreprise dont on a récupéré
+  // manuellement l'ID (depuis l'UI Pennylane).
+  const testWithCompanyId = testCompanyId
+    ? {
+        company_id: testCompanyId,
+        me: await rawProbe(
+          accessToken,
+          "https://app.pennylane.com/api/external/v2/me",
+          { "X-Company-Id": testCompanyId }
+        ),
+        ledger_accounts: await rawProbe(
+          accessToken,
+          "https://app.pennylane.com/api/external/v2/ledger_accounts?limit=2",
+          { "X-Company-Id": testCompanyId }
+        ),
+        journals: await rawProbe(
+          accessToken,
+          "https://app.pennylane.com/api/external/v2/journals?limit=2",
+          { "X-Company-Id": testCompanyId }
+        ),
+        trial_balance: await rawProbe(
+          accessToken,
+          "https://app.pennylane.com/api/external/v2/trial_balance?limit=2",
+          { "X-Company-Id": testCompanyId }
+        ),
+        // Et en query param plutôt qu'en header — Pennylane supporte les deux
+        // selon les endpoints, on teste les deux variantes.
+        me_query: await rawProbe(
+          accessToken,
+          `https://app.pennylane.com/api/external/v2/me?company_id=${encodeURIComponent(testCompanyId)}`
+        ),
+      }
+    : null;
+
   // Récup scope du token tel qu'il a été délivré par Pennylane à l'échange.
   // Si "companies:readonly" manque ici, ça explique le 403/404 ou un payload vide.
   const grantedScopes =
@@ -209,6 +251,12 @@ export async function GET(request: NextRequest) {
       // (token délivré company-scoped au lieu de firm-scoped).
       probes_firm_list: probesFirmList,
       me_with_company_id_header: meWithHeader,
+      // Test avec un company_id manuel (?testCompanyId=XXX dans l'URL du
+      // debug endpoint). Si /me, /ledger_accounts etc. répondent 200 ici,
+      // ça veut dire que le token est un Company Token classique scopé à
+      // cette company → on peut faire un fallback "OAuth → sync via header
+      // X-Company-Id" en attendant que Pennylane active le mode Firm.
+      test_with_company_id: testWithCompanyId,
     },
   });
 }
