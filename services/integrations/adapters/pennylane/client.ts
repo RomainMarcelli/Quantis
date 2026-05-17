@@ -117,15 +117,18 @@ async function executeWithAuthRecovery<T>(
     }
   }
 
-  // Sprint B (Q4 audit) : injecter company_id en query par défaut. Si le
-  // serveur refuse (403/404), on retentera une fois avec le header.
+  // Pennylane Firm API exige le header X-Company-Id sur les endpoints data
+  // (/journals, /ledger_entries, ...). Sans : 400 "Missing company id,
+  // please provide it in the X-Company-Id header". On envoie LES DEUX
+  // (header + query) dès qu'un targetCompanyId est fourni — ceinture et
+  // bretelles, le header reste l'authoritative pour la Firm API.
   const targetCompanyId = init.targetCompanyId?.trim();
-  if (targetCompanyId && !alreadyTriedHeaderFallback) {
+  if (targetCompanyId) {
     url.searchParams.set("company_id", targetCompanyId);
   }
 
   const headers: Record<string, string> = { ...(buildHeaders(connection) as Record<string, string>) };
-  if (targetCompanyId && alreadyTriedHeaderFallback) {
+  if (targetCompanyId) {
     headers["X-Company-Id"] = targetCompanyId;
   }
 
