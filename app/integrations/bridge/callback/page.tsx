@@ -15,18 +15,35 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Loader2, AlertCircle } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
+import { useAccountType } from "@/hooks/useAccountType";
+import { ACCOUNT_TYPES } from "@/lib/config/account-types";
+import { ROUTES } from "@/lib/config/routes";
 
 type Phase = "syncing" | "success" | "error";
 
 export default function BridgeCallbackPage() {
   const router = useRouter();
+  const { accountType, loading: accountLoading } = useAccountType();
   const [phase, setPhase] = useState<Phase>("syncing");
   const [error, setError] = useState<string | null>(null);
   const [stats, setStats] = useState<{ accounts: number; balance: number | null } | null>(
     null
   );
 
+  // Guard accountType : Bridge banking est company_only par nature. On
+  // bloque AVANT de lancer le sync, sinon un firm_member aurait une
+  // BridgeConnection orpheline sur son compte.
   useEffect(() => {
+    if (accountLoading) return;
+    if (accountType && accountType !== ACCOUNT_TYPES.COMPANY_OWNER) {
+      router.replace(ROUTES.CABINET_PORTFOLIO);
+    }
+  }, [accountType, accountLoading, router]);
+
+  useEffect(() => {
+    // N'enclenche pas le sync tant qu'on n'a pas confirmé le bon accountType.
+    if (accountLoading) return;
+    if (accountType !== ACCOUNT_TYPES.COMPANY_OWNER) return;
     let cancelled = false;
     async function run() {
       try {
@@ -64,7 +81,7 @@ export default function BridgeCallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, accountType, accountLoading]);
 
   return (
     <main className="flex min-h-screen items-center justify-center px-4 py-10">

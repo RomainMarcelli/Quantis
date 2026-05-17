@@ -43,6 +43,36 @@ import {
 } from "@/lib/onboarding/objectives";
 import { setUserLevel, USER_LEVEL_META } from "@/lib/ai/userLevel";
 import type { UserLevel } from "@/lib/ai/types";
+import { doc, getDoc } from "firebase/firestore";
+import { firestoreDb } from "@/lib/firebase";
+import { ACCOUNT_TYPES } from "@/lib/config/account-types";
+import { ROUTES } from "@/lib/config/routes";
+
+/**
+ * Résout la route de destination post-auth pour un user authentifié.
+ * - postLoginRedirect non-vide → on respecte le deep-link (?next=...).
+ * - sinon → on lit users/{uid}.accountType et on branche :
+ *     - firm_member  → /cabinet/portefeuille
+ *     - company_owner → /synthese
+ */
+async function resolvePostAuthDestination(
+  uid: string,
+  postLoginRedirect: string
+): Promise<string> {
+  if (postLoginRedirect && postLoginRedirect.startsWith("/")) {
+    return postLoginRedirect;
+  }
+  try {
+    const snap = await getDoc(doc(firestoreDb, "users", uid));
+    const accountType = snap.data()?.accountType;
+    if (accountType === ACCOUNT_TYPES.FIRM_MEMBER) {
+      return ROUTES.CABINET_PORTFOLIO;
+    }
+  } catch {
+    /* swallow — fallback sur /synthese */
+  }
+  return ROUTES.SYNTHESE;
+}
 
 type AuthMode = "login" | "register" | "forgot" | "forgot-sent";
 type RegisterStep = 1 | 2 | 3;
@@ -55,7 +85,7 @@ type AuthPageProps = {
 };
 
 export function AuthPage({
-  postLoginRedirect = "/synthese",
+  postLoginRedirect = "",
   initialMode = "login",
 }: AuthPageProps) {
   const router = useRouter();
@@ -84,11 +114,15 @@ export function AuthPage({
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Redirige si déjà connecté.
+  // Redirige si déjà connecté. Destination résolue selon accountType
+  // (firm_member → /cabinet/portefeuille, company_owner → /synthese),
+  // sauf si postLoginRedirect est un deep-link explicite.
   useEffect(() => {
     const unsubscribe = firebaseAuthGateway.subscribe((user) => {
       if (user?.emailVerified) {
-        router.replace(postLoginRedirect);
+        void resolvePostAuthDestination(user.uid, postLoginRedirect).then((dest) =>
+          router.replace(dest)
+        );
       }
     });
     return unsubscribe;
@@ -170,8 +204,11 @@ export function AuthPage({
     setSubmitting(true);
     setGlobalError(null);
     try {
-      await firebaseAuthGateway.signIn({ email, password });
-      router.replace(postLoginRedirect);
+      const signedInUser = await firebaseAuthGateway.signIn({ email, password });
+      const dest = signedInUser?.uid
+        ? await resolvePostAuthDestination(signedInUser.uid, postLoginRedirect)
+        : postLoginRedirect || ROUTES.SYNTHESE;
+      router.replace(dest);
     } catch (err) {
       const mapped = mapFirebaseError(err);
       if (mapped.field) setError(mapped.field.key, mapped.field.message);

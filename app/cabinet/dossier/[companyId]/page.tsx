@@ -10,7 +10,9 @@
 // /synthese via une redirection contextualisée.
 import { Suspense } from "react";
 import { AuthGate } from "@/components/auth/AuthGate";
+import { AccountTypeGuard } from "@/components/auth/AccountTypeGuard";
 import { CabinetDossierEntry } from "@/components/cabinet/CabinetDossierEntry";
+import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 
 interface PageProps {
   params: Promise<{ companyId: string }>;
@@ -21,9 +23,11 @@ export default async function CabinetDossierPage({ params }: PageProps) {
   return (
     <main className="premium-analysis-root relative min-h-screen w-full px-4 py-10">
       <AuthGate>
-        <Suspense fallback={null}>
-          <CabinetDossierEntry companyId={companyId} />
-        </Suspense>
+        <AccountTypeGuard allowed={[ACCOUNT_TYPES.FIRM_MEMBER]}>
+          <Suspense fallback={null}>
+            <CabinetDossierEntry companyId={companyId} />
+          </Suspense>
+        </AccountTypeGuard>
       </AuthGate>
     </main>
   );

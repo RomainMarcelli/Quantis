@@ -9,6 +9,9 @@
 
 export const dynamic = "force-dynamic";
 
+import { AuthGate } from "@/components/auth/AuthGate";
+import { AccountTypeGuard } from "@/components/auth/AccountTypeGuard";
+import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import ChatClient from "../ChatClient";
 
 export default async function AssistantIaChatConversationPage({
@@ -17,5 +20,11 @@ export default async function AssistantIaChatConversationPage({
   params: Promise<{ conversationId: string }>;
 }) {
   const { conversationId } = await params;
-  return <ChatClient forcedConversationId={conversationId} />;
+  return (
+    <AuthGate>
+      <AccountTypeGuard allowed={[ACCOUNT_TYPES.COMPANY_OWNER]}>
+        <ChatClient forcedConversationId={conversationId} />
+      </AccountTypeGuard>
+    </AuthGate>
+  );
 }
