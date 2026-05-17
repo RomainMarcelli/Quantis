@@ -36,12 +36,17 @@ async function findFirmCompanyByExternalRef(
   externalCompanyId: string
 ): Promise<CompanyRecord | null> {
   const db = getFirebaseAdminFirestore();
+  // orderBy createdAt asc + limit(1) = on prend la plus ANCIENNE Company
+  // matchant la clé (canonique). Sans tri, .limit(1) pourrait retourner
+  // un doublon récent et la suite (createConnection) échouerait avec
+  // ConnectionAlreadyExistsError pour rien.
   const snap = await db
     .collection(COMPANIES_COLLECTION)
     .where("firmId", "==", firmId)
     .where("source", "==", source)
     .where("externalCompanyId", "==", externalCompanyId)
     .where("status", "==", "active")
+    .orderBy("createdAt", "asc")
     .limit(1)
     .get();
   if (snap.empty) return null;

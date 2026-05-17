@@ -34,7 +34,11 @@ import {
   deriveFirmIdFromCompanies,
   fetchFirmCompaniesWithToken,
 } from "@/services/integrations/adapters/pennylane/firmOAuth";
-import { createConnection } from "@/services/integrations/storage/connectionStore";
+import {
+  createConnection,
+  listUserConnections,
+  updateConnectionStatus,
+} from "@/services/integrations/storage/connectionStore";
 import { createMappingsForFirmCallback } from "@/services/companies/firmCallbackMapping";
 import { findOrCreateCompanyForConnection } from "@/services/companies/companyMatching";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
@@ -183,7 +187,25 @@ export async function GET(request: NextRequest) {
         firmId: firmId ?? undefined,
       });
 
-      // 3. Crée la Connection Firm.
+      // 3. Révoque les Connections pennylane_firm actives encore attachées
+      //    à cette Company — sans ça, createConnection throw
+      //    ConnectionAlreadyExistsError (1 connexion active par companyId,
+      //    provider). Cas typique : re-OAuth Firm pour refresh tokens.
+      const existingFirmConns = (await listUserConnections(userId, "pennylane")).filter(
+        (c) =>
+          c.status === "active" &&
+          c.providerSub === "pennylane_firm" &&
+          c.companyId === representativeCompany.id
+      );
+      for (const old of existingFirmConns) {
+        await updateConnectionStatus(old.id, "revoked", "Remplacée par un nouveau OAuth Firm");
+        console.info(
+          `[pennylane-callback] revoked previous firm connection=${old.id} ` +
+            `(company=${representativeCompany.id}) avant créa nouvelle`
+        );
+      }
+
+      // 4. Crée la Connection Firm.
       const connection = await createConnection({
         userId,
         companyId: representativeCompany.id,
