@@ -145,18 +145,22 @@ export async function GET(request: NextRequest) {
   // sans passer par pennylaneRequest (qui est figé sur /api/external/v2).
   const accessToken = connection.auth.accessToken;
   const probesFirmList = await Promise.all([
+    // 🎯 17/05/2026 — vraie base URL Firm Pennylane : /api/external/firm/v1/
+    // Confirmé par curl anonyme : tous les /api/external/v2/* renvoient 404,
+    // /api/external/firm/v1/companies renvoie 401 (= path correct, attend auth).
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/firm/v1/companies"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/firm/v1/companies?per_page=100"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/firm/v1/me"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/firm/v1/firm"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/firm/v1/firms"),
+    // Anciennes tentatives (API Company, on garde pour comparaison)
     rawProbe(accessToken, "https://app.pennylane.com/api/external/v2/companies?per_page=100"),
     rawProbe(accessToken, "https://app.pennylane.com/api/external/v1/companies?per_page=100"),
     rawProbe(accessToken, "https://app.pennylane.com/api/external/v2/firm/companies?per_page=100"),
-    rawProbe(accessToken, "https://app.pennylane.com/api/external/v2/firm_companies?per_page=100"),
-    rawProbe(accessToken, "https://app.pennylane.com/api/external/v2/me/companies?per_page=100"),
-    rawProbe(accessToken, "https://app.pennylane.com/api/external/v2/firms"),
-    rawProbe(accessToken, "https://app.pennylane.com/api/v2/companies?per_page=100"),
-    rawProbe(accessToken, "https://app.pennylane.com/api/v1/companies?per_page=100"),
   ]);
   const companiesRawSample = probesFirmList[0]!;
-  const companiesAltMeSample = probesFirmList[4]!;
-  const companiesAltFirmsSample = probesFirmList[5]!;
+  const companiesAltMeSample = probesFirmList[2]!;
+  const companiesAltFirmsSample = probesFirmList[4]!;
 
   // /me avec X-Company-Id placeholder pour voir ce que Pennylane répond
   // quand l'header est présent. Si /me marche avec un header bidon, ça
