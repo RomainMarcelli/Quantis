@@ -15,6 +15,30 @@ function CabinetDebugInner() {
   const [firestoreData, setFirestoreData] = useState<unknown | null>(null);
   const [portefeuilleData, setPortefeuilleData] = useState<unknown | null>(null);
   const [backfillResult, setBackfillResult] = useState<unknown | null>(null);
+  const [cleanupResult, setCleanupResult] = useState<unknown | null>(null);
+
+  async function runCleanup() {
+    if (!confirm("Archiver les Companies 'Dossier firm-XXXXXX' (placeholders OAuth pre-fix) ?")) return;
+    setBusy(true);
+    setError(null);
+    setCleanupResult(null);
+    try {
+      const idToken = await firebaseAuthGateway.getIdToken();
+      if (!idToken) throw new Error("Session expirée.");
+      const res = await fetch("/api/debug/cleanup-placeholders", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setCleanupResult(data);
+      await runDiagnostic();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur inconnue");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function runBackfill() {
     setBusy(true);
@@ -120,7 +144,34 @@ function CabinetDebugInner() {
         >
           Backfill firmId
         </button>
+        <button
+          type="button"
+          onClick={() => void runCleanup()}
+          disabled={busy}
+          className="rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50"
+          style={{
+            border: "1px solid rgb(var(--app-danger-rgb, 239 68 68) / 30%)",
+            color: "var(--app-danger, #EF4444)",
+            backgroundColor: "rgb(var(--app-danger-rgb, 239 68 68) / 8%)",
+          }}
+          title="Archive les Companies 'Dossier firm-XXXXXX' créées par les anciens OAuth avant le fix base URL"
+        >
+          Archiver placeholders OAuth
+        </button>
       </div>
+
+      {cleanupResult !== null ? (
+        <pre
+          className="mt-4 overflow-x-auto rounded-lg p-3 text-xs"
+          style={{
+            backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 8%)",
+            border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 30%)",
+            color: "var(--app-text-primary)",
+          }}
+        >
+          {`Cleanup : ${JSON.stringify(cleanupResult, null, 2)}`}
+        </pre>
+      ) : null}
 
       {backfillResult !== null ? (
         <pre
