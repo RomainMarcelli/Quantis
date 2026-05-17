@@ -75,10 +75,10 @@ export async function GET(request: NextRequest) {
     ...(d.data() as Record<string, unknown>),
   }));
 
-  // 5. companies du user
+  // 5. companies du user (le schéma Company utilise ownerUserId, pas userId).
   const companiesSnap = await db
     .collection("companies")
-    .where("userId", "==", userId)
+    .where("ownerUserId", "==", userId)
     .get();
   const companies = companiesSnap.docs.map((d) => ({
     id: d.id,
