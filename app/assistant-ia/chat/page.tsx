@@ -14,16 +14,12 @@
 export const dynamic = "force-dynamic";
 
 import { AuthGate } from "@/components/auth/AuthGate";
-import { AccountTypeGuard } from "@/components/auth/AccountTypeGuard";
-import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import ChatClient from "./ChatClient";
 
 export default function AssistantIaChatPage() {
   return (
     <AuthGate>
-      <AccountTypeGuard allowed={[ACCOUNT_TYPES.COMPANY_OWNER]}>
-        <ChatClient />
-      </AccountTypeGuard>
+      <ChatClient />
     </AuthGate>
   );
 }

@@ -126,17 +126,35 @@ export async function GET(request: NextRequest) {
   );
 
   // Firm OAuth — diagnostic complet : on tape /companies + plusieurs URL
-  // candidates en parallèle pour identifier la bonne. Pennylane Firm API
-  // exposait historiquement /companies mais certaines versions de la doc
-  // mentionnent aussi /firms/{id}/companies ou /me/companies.
-  const companiesRawSample = await safeCall(() =>
-    pennylaneRequest<unknown>(connection, "/companies", { query: { per_page: 100 } })
-  );
-  const companiesAltMeSample = await safeCall(() =>
-    pennylaneRequest<unknown>(connection, "/me/companies", { query: { per_page: 100 } })
-  );
-  const companiesAltFirmsSample = await safeCall(() =>
-    pennylaneRequest<unknown>(connection, "/firms", { query: { per_page: 100 } })
+  // candidates en parallèle pour identifier la bonne. Diag 17/05/2026 :
+  //   - /companies, /me/companies, /firms tous 404 sur /api/external/v2
+  //   - /me répond 400 "Missing X-Company-Id" → le token semble company-scoped
+  //     (et non firm-scoped) malgré scope companies:readonly accordé.
+  //
+  // On élargit la sonde : on tape DIRECTEMENT plusieurs base URLs + paths
+  // sans passer par pennylaneRequest (qui est figé sur /api/external/v2).
+  const accessToken = connection.auth.accessToken;
+  const probesFirmList = await Promise.all([
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/v2/companies?per_page=100"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/v1/companies?per_page=100"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/v2/firm/companies?per_page=100"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/v2/firm_companies?per_page=100"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/v2/me/companies?per_page=100"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/external/v2/firms"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/v2/companies?per_page=100"),
+    rawProbe(accessToken, "https://app.pennylane.com/api/v1/companies?per_page=100"),
+  ]);
+  const companiesRawSample = probesFirmList[0]!;
+  const companiesAltMeSample = probesFirmList[4]!;
+  const companiesAltFirmsSample = probesFirmList[5]!;
+
+  // /me avec X-Company-Id placeholder pour voir ce que Pennylane répond
+  // quand l'header est présent. Si /me marche avec un header bidon, ça
+  // signifie qu'on peut découvrir une vraie company_id ailleurs.
+  const meWithHeader = await rawProbe(
+    accessToken,
+    "https://app.pennylane.com/api/external/v2/me",
+    { "X-Company-Id": "1" }
   );
 
   // Récup scope du token tel qu'il a été délivré par Pennylane à l'échange.
@@ -186,8 +204,54 @@ export async function GET(request: NextRequest) {
       companies_firm: companiesRawSample,
       companies_alt_me: companiesAltMeSample,
       companies_alt_firms: companiesAltFirmsSample,
+      // Diagnostic élargi 17/05/2026 — 8 URLs candidates testées en parallèle.
+      // Aucune ne marche → problème de configuration côté Pennylane app OAuth
+      // (token délivré company-scoped au lieu de firm-scoped).
+      probes_firm_list: probesFirmList,
+      me_with_company_id_header: meWithHeader,
     },
   });
+}
+
+/**
+ * Probe brut : tape une URL Pennylane avec le Bearer token + headers optionnels.
+ * Renvoie status + body (limité à 1500 chars) sans transformer, pour observer
+ * EXACTEMENT ce que Pennylane répond sur chaque URL candidate.
+ */
+async function rawProbe(
+  accessToken: string,
+  url: string,
+  extraHeaders?: Record<string, string>
+): Promise<{ url: string; status: number; bodyPreview: string; topKeys?: string[] }> {
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+        ...(extraHeaders ?? {}),
+      },
+    });
+    const text = await res.text();
+    let topKeys: string[] | undefined;
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        topKeys = Object.keys(parsed as Record<string, unknown>).slice(0, 10);
+      } else if (Array.isArray(parsed)) {
+        topKeys = ["__top_level_array__"];
+      }
+    } catch {
+      /* not JSON */
+    }
+    return { url, status: res.status, bodyPreview: text.slice(0, 1500), topKeys };
+  } catch (err) {
+    return {
+      url,
+      status: 0,
+      bodyPreview: `Network error: ${err instanceof Error ? err.message : "unknown"}`,
+    };
+  }
 }
 
 type SafeResult<T> = { ok: true; value: T } | { ok: false; error: string };
