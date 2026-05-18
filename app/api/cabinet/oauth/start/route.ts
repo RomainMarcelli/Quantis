@@ -16,13 +16,13 @@ const OAUTH_STATES_COLLECTION = "oauth_states";
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 const DEFAULT_AUTHORIZE_URL = "https://app.pennylane.com/oauth/authorize";
+// 11 scopes activés par Pennylane sur l'app Vyzor Firm.
+// customer_invoices:readonly NON activé au 18/05/2026 (l'authorize répond
+// "scope inconnu") — demande à faire à Nicolas Auzou pour récupérer les
+// factures unitaires. En attendant, le CA est calculé via trial_balance.
 const DEFAULT_SCOPES = [
   "categories:readonly",
   "customers:readonly",
-  // Sans customer_invoices:readonly, Pennylane répond 403 sur /customer_invoices
-  // → CA jamais récupéré (sync `partial`, erreur "Access to this resource
-  // requires scope customer_invoices:all customer_invoices:readonly").
-  "customer_invoices:readonly",
   "fiscal_years:readonly",
   "journals:readonly",
   "ledger_accounts:readonly",

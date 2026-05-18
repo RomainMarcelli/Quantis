@@ -35,7 +35,7 @@ function setFirmEnv() {
   process.env.PENNYLANE_FIRM_REDIRECT_URI =
     "https://app.vyzor.fr/api/integrations/pennylane/callback";
   process.env.PENNYLANE_FIRM_SCOPES =
-    "categories:readonly customers:readonly customer_invoices:readonly fiscal_years:readonly journals:readonly ledger_accounts:readonly ledger_entries:readonly suppliers:readonly transactions:readonly trial_balance:readonly companies:readonly dms_files:readonly";
+    "categories:readonly customers:readonly fiscal_years:readonly journals:readonly ledger_accounts:readonly ledger_entries:readonly suppliers:readonly transactions:readonly trial_balance:readonly companies:readonly dms_files:readonly";
 }
 
 function setCompanyEnv(enabled: boolean) {
@@ -134,7 +134,7 @@ describe("isFirmOAuthVisible (brief 14/05/2026)", () => {
 });
 
 describe("buildOAuthAuthorizeUrl — Firm (cabinet)", () => {
-  it("construit l'URL avec les 12 scopes Firm validés", () => {
+  it("construit l'URL avec les 11 scopes Firm validés", () => {
     setFirmEnv();
     const url = new URL(buildOAuthAuthorizeUrl("STATE123", "firm"));
 
@@ -152,10 +152,11 @@ describe("buildOAuthAuthorizeUrl — Firm (cabinet)", () => {
     expect(scopes).toContain("companies:readonly");
     expect(scopes).toContain("ledger_entries:readonly");
     expect(scopes).toContain("trial_balance:readonly");
-    // customer_invoices:readonly ajouté 18/05/2026 — sans lui, /customer_invoices
-    // répond 403 et le CA n'est jamais récupéré.
-    expect(scopes).toContain("customer_invoices:readonly");
-    expect(scopes).toHaveLength(12);
+    // customer_invoices:readonly N'EXISTE PAS sur l'API Firm (testé
+    // 18/05/2026 : authorize répond "scope inconnu"). Le CA est calculé
+    // via les comptes 7xx du trial_balance, pas via les factures unitaires.
+    expect(scopes).not.toContain("customer_invoices:readonly");
+    expect(scopes).toHaveLength(11);
   });
 
   it("kind par défaut = firm", () => {
@@ -391,8 +392,7 @@ describe("exchangeOAuthCode", () => {
       kind: "firm",
     });
     expect(auth.scopes).toContain("companies:readonly");
-    expect(auth.scopes).toContain("customer_invoices:readonly");
-    expect(auth.scopes).toHaveLength(12);
+    expect(auth.scopes).toHaveLength(11);
   });
 
   it("lève une erreur sur 4xx du token endpoint", async () => {

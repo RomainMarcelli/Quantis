@@ -21,15 +21,15 @@ const OAUTH_STATES_COLLECTION = "oauth_states";
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 const DEFAULT_AUTHORIZE_URL = "https://app.pennylane.com/oauth/authorize";
-// Les 12 scopes Firm API documentés par Pennylane (brief 13/05/2026 + ajout
-// customer_invoices:readonly 18/05/2026 — sans lui, /customer_invoices répond
-// 403 et le CA n'est jamais récupéré).
+// 11 scopes Firm API confirmés par Pennylane (Nicolas Auzou, 18/05/2026).
+// customer_invoices:readonly N'EXISTE PAS sur l'API Firm (testé : authorize
+// répond "scope inconnu") — le CA est calculé via les comptes 7xx du
+// trial_balance, pas via les factures unitaires.
 // Toute autre valeur (accounting/invoices/products/bank_accounts/employees/firms)
-// fait répondre Pennylane "scope invalide ou mal formé".
+// fait aussi répondre Pennylane "scope invalide ou mal formé".
 const DEFAULT_SCOPES = [
   "categories:readonly",
   "customers:readonly",
-  "customer_invoices:readonly",
   "fiscal_years:readonly",
   "journals:readonly",
   "ledger_accounts:readonly",
