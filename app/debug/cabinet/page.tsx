@@ -16,6 +16,30 @@ function CabinetDebugInner() {
   const [portefeuilleData, setPortefeuilleData] = useState<unknown | null>(null);
   const [backfillResult, setBackfillResult] = useState<unknown | null>(null);
   const [cleanupResult, setCleanupResult] = useState<unknown | null>(null);
+  const [dedupeResult, setDedupeResult] = useState<unknown | null>(null);
+
+  async function runDedupe() {
+    if (!confirm("Archiver les Companies en doublon (même externalCompanyId) ? On garde celle qui a des analyses.")) return;
+    setBusy(true);
+    setError(null);
+    setDedupeResult(null);
+    try {
+      const idToken = await firebaseAuthGateway.getIdToken();
+      if (!idToken) throw new Error("Session expirée.");
+      const res = await fetch("/api/debug/dedupe-companies", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      setDedupeResult(data);
+      await runDiagnostic();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erreur inconnue");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function runCleanup() {
     if (!confirm("Archiver les Companies 'Dossier firm-XXXXXX' (placeholders OAuth pre-fix) ?")) return;
@@ -158,7 +182,34 @@ function CabinetDebugInner() {
         >
           Archiver placeholders OAuth
         </button>
+        <button
+          type="button"
+          onClick={() => void runDedupe()}
+          disabled={busy}
+          className="rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50"
+          style={{
+            border: "1px solid rgb(var(--app-danger-rgb, 239 68 68) / 30%)",
+            color: "var(--app-danger, #EF4444)",
+            backgroundColor: "rgb(var(--app-danger-rgb, 239 68 68) / 8%)",
+          }}
+          title="Archive les Companies en doublon (même externalCompanyId). Garde celle avec analyses."
+        >
+          Dédupliquer dossiers
+        </button>
       </div>
+
+      {dedupeResult !== null ? (
+        <pre
+          className="mt-4 overflow-x-auto rounded-lg p-3 text-xs"
+          style={{
+            backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 8%)",
+            border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 30%)",
+            color: "var(--app-text-primary)",
+          }}
+        >
+          {`Dédupe : ${JSON.stringify(dedupeResult, null, 2)}`}
+        </pre>
+      ) : null}
 
       {cleanupResult !== null ? (
         <pre
