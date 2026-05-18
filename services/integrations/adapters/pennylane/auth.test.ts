@@ -24,6 +24,7 @@ import {
   isCompanyOAuthEnabled,
   isFirmOAuthVisible,
   refreshOAuthToken,
+  resolvePennylaneRedirectUri,
 } from "@/services/integrations/adapters/pennylane/auth";
 
 const ORIGINAL_ENV = { ...process.env };
@@ -182,6 +183,127 @@ describe("buildOAuthAuthorizeUrl — Firm (cabinet)", () => {
 
     const url = new URL(buildOAuthAuthorizeUrl("S", "firm"));
     expect(url.searchParams.get("client_id")).toBe("legacy-client");
+    // Le redirect_uri legacy doit aussi être propagé (bug Phase 1.5 : auth
+    // lisait l'URL legacy mais authorize-url construisait depuis APP_BASE_URL
+    // → mismatch → invalid_grant à l'échange).
+    expect(url.searchParams.get("redirect_uri")).toBe(
+      "http://localhost:3000/api/integrations/pennylane/callback"
+    );
+  });
+});
+
+describe("resolvePennylaneRedirectUri (sprint localhost 18/05/2026)", () => {
+  // Cette helper est l'UNIQUE source de vérité pour le redirect_uri Pennylane.
+  // Utilisée par auth.ts (exchange/refresh) + cabinet/oauth/start (authorize)
+  // + firm/authorize-url (authorize). Si la chaîne diverge entre call sites
+  // → mismatch authorize/token → invalid_grant Pennylane.
+
+  it("priorité 1 : PENNYLANE_REDIRECT_URI (nom canonique Vercel)", () => {
+    process.env.PENNYLANE_REDIRECT_URI = "https://canonical.example/api/cb";
+    process.env.PENNYLANE_FIRM_REDIRECT_URI = "https://firm.example/api/cb";
+    process.env.PENNYLANE_OAUTH_REDIRECT_URI = "https://legacy.example/api/cb";
+    process.env.APP_BASE_URL = "https://app-base.example";
+
+    expect(resolvePennylaneRedirectUri("firm")).toBe(
+      "https://canonical.example/api/cb"
+    );
+  });
+
+  it("priorité 2 : PENNYLANE_FIRM_REDIRECT_URI quand PENNYLANE_REDIRECT_URI absent", () => {
+    process.env.PENNYLANE_FIRM_REDIRECT_URI =
+      "https://app.vyzor.fr/api/integrations/pennylane/callback";
+    process.env.PENNYLANE_OAUTH_REDIRECT_URI = "https://legacy.example/api/cb";
+    process.env.APP_BASE_URL = "https://app-base.example";
+
+    expect(resolvePennylaneRedirectUri("firm")).toBe(
+      "https://app.vyzor.fr/api/integrations/pennylane/callback"
+    );
+  });
+
+  it("priorité 2 bis : PENNYLANE_COMPANY_REDIRECT_URI quand kind=company", () => {
+    process.env.PENNYLANE_FIRM_REDIRECT_URI = "https://firm.example/api/cb";
+    process.env.PENNYLANE_COMPANY_REDIRECT_URI =
+      "https://company.example/api/cb";
+
+    expect(resolvePennylaneRedirectUri("company")).toBe(
+      "https://company.example/api/cb"
+    );
+  });
+
+  it("priorité 3 : PENNYLANE_OAUTH_REDIRECT_URI (legacy Phase 1.5)", () => {
+    process.env.PENNYLANE_OAUTH_REDIRECT_URI =
+      "https://legacy.example/api/integrations/pennylane/callback";
+    process.env.APP_BASE_URL = "https://app-base.example";
+
+    expect(resolvePennylaneRedirectUri("firm")).toBe(
+      "https://legacy.example/api/integrations/pennylane/callback"
+    );
+  });
+
+  it("priorité 4 : fallback APP_BASE_URL + path callback unifié", () => {
+    process.env.APP_BASE_URL = "http://localhost:3000";
+
+    expect(resolvePennylaneRedirectUri("firm")).toBe(
+      "http://localhost:3000/api/integrations/pennylane/callback"
+    );
+  });
+
+  it("retourne undefined quand absolument rien n'est défini", () => {
+    expect(resolvePennylaneRedirectUri("firm")).toBeUndefined();
+  });
+
+  it("bascule prod → localhost via PENNYLANE_FIRM_REDIRECT_URI (sprint principal)", () => {
+    // Cas prod
+    process.env.PENNYLANE_FIRM_REDIRECT_URI =
+      "https://app.vyzor.fr/api/integrations/pennylane/callback";
+    expect(resolvePennylaneRedirectUri("firm")).toBe(
+      "https://app.vyzor.fr/api/integrations/pennylane/callback"
+    );
+
+    // Bascule localhost (override dans .env.local)
+    process.env.PENNYLANE_FIRM_REDIRECT_URI =
+      "http://localhost:3000/api/integrations/pennylane/callback";
+    expect(resolvePennylaneRedirectUri("firm")).toBe(
+      "http://localhost:3000/api/integrations/pennylane/callback"
+    );
+  });
+
+  it("L'URL résolue est PROPAGÉE à l'authorize ET à l'échange — preuve d'alignement", async () => {
+    // Cette assertion couvre le bug du sprint : si la chaîne diverge entre
+    // call sites, Pennylane renvoie invalid_grant. On vérifie ici que la
+    // même URL est envoyée à l'authorize (param redirect_uri) ET au token
+    // exchange (body redirect_uri).
+    process.env.PENNYLANE_FIRM_CLIENT_ID = "firm-client";
+    process.env.PENNYLANE_FIRM_CLIENT_SECRET = "firm-secret";
+    process.env.PENNYLANE_FIRM_REDIRECT_URI =
+      "http://localhost:3000/api/integrations/pennylane/callback";
+
+    // Authorize
+    const authorizeUrl = new URL(buildOAuthAuthorizeUrl("S", "firm"));
+    const authorizeRedirect = authorizeUrl.searchParams.get("redirect_uri");
+
+    // Échange
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          access_token: "AT",
+          expires_in: 3600,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    await exchangeOAuthCode({ code: "C", externalCompanyId: "", kind: "firm" });
+    const exchangeBody = String(
+      (fetchSpy.mock.calls[0]![1] as RequestInit).body
+    );
+    const exchangeRedirect = new URLSearchParams(exchangeBody).get(
+      "redirect_uri"
+    );
+
+    expect(authorizeRedirect).toBe(
+      "http://localhost:3000/api/integrations/pennylane/callback"
+    );
+    expect(exchangeRedirect).toBe(authorizeRedirect);
   });
 });
 

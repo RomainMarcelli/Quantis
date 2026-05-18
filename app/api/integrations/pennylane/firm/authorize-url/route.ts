@@ -11,6 +11,7 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import { randomBytes } from "node:crypto";
+import { resolvePennylaneRedirectUri } from "@/services/integrations/adapters/pennylane/auth";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 
@@ -48,7 +49,8 @@ export async function GET(request: NextRequest) {
     throw error;
   }
 
-  const clientId = process.env.PENNYLANE_OAUTH_CLIENT_ID;
+  const clientId =
+    process.env.PENNYLANE_FIRM_CLIENT_ID || process.env.PENNYLANE_OAUTH_CLIENT_ID;
   if (!clientId) {
     return NextResponse.json(
       { error: "Pennylane credentials not configured" },
@@ -56,9 +58,20 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const redirectUri =
-    process.env.PENNYLANE_REDIRECT_URI ||
-    `${process.env.APP_BASE_URL}/api/integrations/pennylane/callback`;
+  // Résolution centralisée — alignée sur auth.ts/getOAuthConfig. Garantit
+  // que le redirect_uri envoyé ici (authorize) matche celui envoyé à
+  // l'échange dans le callback. Mismatch = invalid_grant Pennylane.
+  const redirectUri = resolvePennylaneRedirectUri("firm");
+  if (!redirectUri) {
+    return NextResponse.json(
+      {
+        error: "Pennylane redirect URI not configured",
+        detail:
+          "Définir PENNYLANE_FIRM_REDIRECT_URI (ou PENNYLANE_REDIRECT_URI / APP_BASE_URL) côté serveur.",
+      },
+      { status: 500 }
+    );
+  }
 
   // Lit le firmId du user (créé via /onboarding) pour le persister dans le state.
   const db = getFirebaseAdminFirestore();

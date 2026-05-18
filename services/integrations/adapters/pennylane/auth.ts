@@ -109,11 +109,59 @@ type OAuthConfig = {
 };
 
 /**
+ * Path du callback unifié — c'est l'URL whitelistée chez Pennylane (prod
+ * `https://app.vyzor.fr` + ce path, preview Vercel + ce path, `http://localhost:3000`
+ * + ce path depuis le 18/05/2026). Aligné avec le route handler
+ * `app/api/integrations/pennylane/callback/route.ts`.
+ */
+const UNIFIED_CALLBACK_PATH = "/api/integrations/pennylane/callback";
+
+/**
+ * Résout l'URL de redirect Pennylane pour le kind demandé.
+ *
+ * Le redirect_uri DOIT matcher EXACTEMENT (scheme + host + port + path) celui
+ * utilisé à l'authorize ET à l'échange du code — spec OAuth2, sinon Pennylane
+ * répond `invalid_grant`. Cette helper est l'UNIQUE source de vérité utilisée
+ * par tous les call sites :
+ *   - `getOAuthConfig()` (auth.ts) → exchange + refresh
+ *   - `app/api/cabinet/oauth/start` → authorize
+ *   - `app/api/integrations/pennylane/firm/authorize-url` → authorize
+ *
+ * Ordre de résolution (du plus prioritaire au moins) :
+ *   1. `PENNYLANE_REDIRECT_URI` (nom canonique Vercel — souvent défini une
+ *      seule fois pour les deux kinds).
+ *   2. `PENNYLANE_{KIND}_REDIRECT_URI` (var dédiée par kind firm/company).
+ *   3. `PENNYLANE_OAUTH_REDIRECT_URI` (legacy Phase 1.5, gardé pour migration).
+ *   4. `${APP_BASE_URL}${UNIFIED_CALLBACK_PATH}` (fallback dev/preview quand
+ *      seul APP_BASE_URL est défini).
+ *
+ * Retourne `undefined` si aucune valeur n'est résolue — chaque appelant gère
+ * son propre format d'erreur API.
+ */
+export function resolvePennylaneRedirectUri(
+  kind: PennylaneOAuthKind = "firm"
+): string | undefined {
+  const prefix = kind === "firm" ? "PENNYLANE_FIRM" : "PENNYLANE_COMPANY";
+  const fromAppBase = process.env.APP_BASE_URL
+    ? `${process.env.APP_BASE_URL}${UNIFIED_CALLBACK_PATH}`
+    : undefined;
+  return (
+    process.env.PENNYLANE_REDIRECT_URI ??
+    process.env[`${prefix}_REDIRECT_URI`] ??
+    process.env.PENNYLANE_OAUTH_REDIRECT_URI ??
+    fromAppBase
+  );
+}
+
+/**
  * Résout la configuration OAuth pour le kind demandé (firm | company).
  *
- * Ordre de résolution (avec fallback rétrocompat) :
- *   1. Variables explicites PENNYLANE_{KIND}_* (FIRM_CLIENT_ID, etc.).
- *   2. Fallback PENNYLANE_OAUTH_* (ancienne nomenclature Phase 1.5).
+ * Client ID/Secret : variables PENNYLANE_{KIND}_* avec fallback rétrocompat
+ * PENNYLANE_OAUTH_* (Phase 1.5).
+ *
+ * Redirect URI : déléguée à `resolvePennylaneRedirectUri()` pour garantir
+ * que TOUS les sites (authorize-url, token exchange, refresh) utilisent la
+ * même chaîne de fallback.
  *
  * Pour Company, lève une erreur si le feature flag est désactivé (la route
  * doit avoir vérifié `isCompanyOAuthEnabled()` en amont).
@@ -130,21 +178,7 @@ function getOAuthConfig(kind: PennylaneOAuthKind = "firm"): OAuthConfig {
     process.env[`${prefix}_CLIENT_ID`] ?? process.env.PENNYLANE_OAUTH_CLIENT_ID;
   const clientSecret =
     process.env[`${prefix}_CLIENT_SECRET`] ?? process.env.PENNYLANE_OAUTH_CLIENT_SECRET;
-  // Le redirect_uri DOIT matcher exactement celui utilisé dans /authorize-url
-  // (spec OAuth2 — sinon Pennylane renvoie invalid_grant à l'échange).
-  // Résolution alignée sur app/api/integrations/pennylane/firm/authorize-url
-  // et app/api/cabinet/oauth/start :
-  //   1. PENNYLANE_REDIRECT_URI (nom Vercel canonique)
-  //   2. PENNYLANE_FIRM_REDIRECT_URI / PENNYLANE_COMPANY_REDIRECT_URI (par kind)
-  //   3. PENNYLANE_OAUTH_REDIRECT_URI (legacy)
-  //   4. Construction depuis APP_BASE_URL
-  const redirectUri =
-    process.env.PENNYLANE_REDIRECT_URI ??
-    process.env[`${prefix}_REDIRECT_URI`] ??
-    process.env.PENNYLANE_OAUTH_REDIRECT_URI ??
-    (process.env.APP_BASE_URL
-      ? `${process.env.APP_BASE_URL}/api/integrations/pennylane/callback`
-      : undefined);
+  const redirectUri = resolvePennylaneRedirectUri(kind);
 
   if (!clientId || !clientSecret || !redirectUri) {
     throw new Error(
