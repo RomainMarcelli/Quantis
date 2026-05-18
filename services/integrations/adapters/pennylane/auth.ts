@@ -18,6 +18,38 @@ const DEFAULT_OAUTH_AUTHORIZE_URL = "https://app.pennylane.com/oauth/authorize";
 const DEFAULT_OAUTH_TOKEN_URL = "https://app.pennylane.com/oauth/token";
 const DEFAULT_OAUTH_SCOPES = ["read"];
 
+// Scopes activés par Pennylane (Nicolas Auzou, 18/05/2026) — défauts utilisés
+// si PENNYLANE_{KIND}_SCOPES n'est pas défini en env. Toute autre valeur fait
+// répondre Pennylane "scope invalide ou mal formé" à l'authorize → blocage flow.
+//
+// Firm (11) : la liste documentée pour les cabinets multi-dossiers.
+// Company (9) : sous-ensemble — `companies:readonly` n'existe pas (le user n'a
+// qu'un seul dossier) et `dms_files:readonly` n'est pas activé sur l'API Company.
+const DEFAULT_FIRM_SCOPES = [
+  "categories:readonly",
+  "customers:readonly",
+  "fiscal_years:readonly",
+  "journals:readonly",
+  "ledger_accounts:readonly",
+  "ledger_entries:readonly",
+  "suppliers:readonly",
+  "transactions:readonly",
+  "trial_balance:readonly",
+  "companies:readonly",
+  "dms_files:readonly",
+];
+const DEFAULT_COMPANY_SCOPES = [
+  "categories:readonly",
+  "customers:readonly",
+  "fiscal_years:readonly",
+  "journals:readonly",
+  "ledger_accounts:readonly",
+  "ledger_entries:readonly",
+  "suppliers:readonly",
+  "transactions:readonly",
+  "trial_balance:readonly",
+];
+
 // Marge de sécurité avant expiration (refresh ~1 minute avant pour éviter les courses).
 const TOKEN_REFRESH_BUFFER_MS = 60_000;
 
@@ -186,13 +218,29 @@ function getOAuthConfig(kind: PennylaneOAuthKind = "firm"): OAuthConfig {
     );
   }
 
-  // Scopes : env var dédiée par kind, sinon DEFAULT_OAUTH_SCOPES (lecture
-  // seule générique — convient pour Company API basique mais PAS pour la
-  // Firm API qui exige 11 scopes explicites cf. brief 13/05/2026).
+  // Scopes : env var dédiée par kind, sinon liste par défaut adaptée au kind
+  // (11 scopes Firm, 9 scopes Company — cf. constantes en haut). Fallback
+  // ultime sur DEFAULT_OAUTH_SCOPES pour les cas exotiques.
   const scopesRaw = process.env[`${prefix}_SCOPES`];
+  const defaultScopesForKind =
+    kind === "firm" ? DEFAULT_FIRM_SCOPES : DEFAULT_COMPANY_SCOPES;
   const scopes = scopesRaw && scopesRaw.trim()
     ? scopesRaw.trim().split(/\s+/)
-    : DEFAULT_OAUTH_SCOPES;
+    : defaultScopesForKind.length > 0
+      ? defaultScopesForKind
+      : DEFAULT_OAUTH_SCOPES;
+
+  // URLs auth/token : surchargeables par kind (PENNYLANE_{KIND}_AUTH_URL /
+  // _TOKEN_URL) pour permettre de pointer la sandbox dédiée. Sinon fallback
+  // sur le PENNYLANE_OAUTH_* global, puis sur l'URL prod par défaut.
+  const authorizeUrl =
+    process.env[`${prefix}_AUTH_URL`] ||
+    process.env.PENNYLANE_OAUTH_AUTHORIZE_URL ||
+    DEFAULT_OAUTH_AUTHORIZE_URL;
+  const tokenUrl =
+    process.env[`${prefix}_TOKEN_URL`] ||
+    process.env.PENNYLANE_OAUTH_TOKEN_URL ||
+    DEFAULT_OAUTH_TOKEN_URL;
 
   return {
     kind,
@@ -200,8 +248,8 @@ function getOAuthConfig(kind: PennylaneOAuthKind = "firm"): OAuthConfig {
     clientSecret,
     redirectUri,
     scopes,
-    authorizeUrl: process.env.PENNYLANE_OAUTH_AUTHORIZE_URL || DEFAULT_OAUTH_AUTHORIZE_URL,
-    tokenUrl: process.env.PENNYLANE_OAUTH_TOKEN_URL || DEFAULT_OAUTH_TOKEN_URL,
+    authorizeUrl,
+    tokenUrl,
   };
 }
 

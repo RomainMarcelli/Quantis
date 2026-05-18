@@ -67,6 +67,11 @@ function unsetAllPennylaneEnv() {
   // Nouvelles vars résolues par getOAuthConfig (nommage Vercel canonique).
   delete process.env.PENNYLANE_REDIRECT_URI;
   delete process.env.APP_BASE_URL;
+  // URLs surchargeables par kind (sprint Company 18/05/2026).
+  delete process.env.PENNYLANE_FIRM_AUTH_URL;
+  delete process.env.PENNYLANE_FIRM_TOKEN_URL;
+  delete process.env.PENNYLANE_COMPANY_AUTH_URL;
+  delete process.env.PENNYLANE_COMPANY_TOKEN_URL;
 }
 
 beforeEach(() => {
@@ -323,6 +328,90 @@ describe("buildOAuthAuthorizeUrl — Company (feature flag)", () => {
     setCompanyEnv(true);
     const url = new URL(buildOAuthAuthorizeUrl("S", "company"));
     expect(url.searchParams.get("client_id")).toBe("company-client");
+  });
+
+  // Sprint pennylane-oauth-company (18/05/2026) : Pennylane Company a
+  // 9 scopes validés (pas de companies:readonly ni dms_files:readonly,
+  // qui sont Firm-only). auth.ts doit utiliser DEFAULT_COMPANY_SCOPES par
+  // défaut, distinct des 11 scopes Firm.
+  it("utilise les 9 scopes Company par défaut quand PENNYLANE_COMPANY_SCOPES absent", () => {
+    setCompanyEnv(true);
+    // Pas de PENNYLANE_COMPANY_SCOPES défini ici.
+    const url = new URL(buildOAuthAuthorizeUrl("S", "company"));
+    const scopes = url.searchParams.get("scope")?.split(" ") ?? [];
+    expect(scopes).toHaveLength(9);
+    expect(scopes).toContain("categories:readonly");
+    expect(scopes).toContain("ledger_entries:readonly");
+    expect(scopes).toContain("trial_balance:readonly");
+    // Ces 2 scopes sont Firm-only et NE DOIVENT PAS apparaître côté Company
+    // sinon l'authorize Pennylane répond "scope inconnu" (testé Nicolas Auzou
+    // 18/05/2026, confirmé absents).
+    expect(scopes).not.toContain("companies:readonly");
+    expect(scopes).not.toContain("dms_files:readonly");
+  });
+
+  it("PENNYLANE_COMPANY_SCOPES override les defaults", () => {
+    setCompanyEnv(true);
+    process.env.PENNYLANE_COMPANY_SCOPES = "customers:readonly journals:readonly";
+    const url = new URL(buildOAuthAuthorizeUrl("S", "company"));
+    const scopes = url.searchParams.get("scope")?.split(" ") ?? [];
+    expect(scopes).toEqual(["customers:readonly", "journals:readonly"]);
+  });
+});
+
+describe("getOAuthConfig — URLs surchargeables par kind (sprint Company)", () => {
+  it("PENNYLANE_FIRM_AUTH_URL prend le pas sur PENNYLANE_OAUTH_AUTHORIZE_URL pour Firm", () => {
+    setFirmEnv();
+    process.env.PENNYLANE_OAUTH_AUTHORIZE_URL = "https://global.example/oauth/authorize";
+    process.env.PENNYLANE_FIRM_AUTH_URL = "https://firm-specific.example/oauth/authorize";
+
+    const url = new URL(buildOAuthAuthorizeUrl("S", "firm"));
+    expect(url.origin + url.pathname).toBe(
+      "https://firm-specific.example/oauth/authorize"
+    );
+  });
+
+  it("PENNYLANE_COMPANY_AUTH_URL prend le pas sur le global pour Company", () => {
+    setCompanyEnv(true);
+    process.env.PENNYLANE_OAUTH_AUTHORIZE_URL = "https://global.example/oauth/authorize";
+    process.env.PENNYLANE_COMPANY_AUTH_URL = "https://company-specific.example/oauth/authorize";
+
+    const url = new URL(buildOAuthAuthorizeUrl("S", "company"));
+    expect(url.origin + url.pathname).toBe(
+      "https://company-specific.example/oauth/authorize"
+    );
+  });
+
+  it("fallback sur PENNYLANE_OAUTH_AUTHORIZE_URL si le kind-specific est absent", () => {
+    setFirmEnv();
+    process.env.PENNYLANE_OAUTH_AUTHORIZE_URL = "https://global.example/oauth/authorize";
+    // Pas de PENNYLANE_FIRM_AUTH_URL défini.
+
+    const url = new URL(buildOAuthAuthorizeUrl("S", "firm"));
+    expect(url.origin + url.pathname).toBe(
+      "https://global.example/oauth/authorize"
+    );
+  });
+
+  it("PENNYLANE_COMPANY_TOKEN_URL propagé jusqu'à l'échange du code", async () => {
+    setCompanyEnv(true);
+    process.env.PENNYLANE_COMPANY_TOKEN_URL = "https://company-specific.example/oauth/token";
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({ access_token: "AT", expires_in: 3600 }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    await exchangeOAuthCode({
+      code: "C",
+      externalCompanyId: "co-1",
+      kind: "company",
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0]![0]).toBe(
+      "https://company-specific.example/oauth/token"
+    );
   });
 });
 

@@ -115,6 +115,65 @@ Pour tester le flow OAuth complet en dev :
 
 Aucun scope d'écriture demandé — Vyzor est en lecture seule.
 
+NB testé en sandbox 18/05/2026 : `customer_invoices:readonly` n'existe pas
+sur l'API Firm (l'authorize répond "scope inconnu"). Le CA est récupéré via
+les comptes 7XX de `/trial_balance`, pas via les factures unitaires. Les
+top clients via `/customer_invoices` ne sont donc pas disponibles côté
+Firm tant que Pennylane n'active pas ce scope.
+
+## Scopes Company (9 readonly)
+
+Activés par Nicolas Auzou (Pennylane) le 18/05/2026 sur l'app Vyzor Company :
+
+| Scope | Endpoint |
+|---|---|
+| `categories:readonly` | `/categories` |
+| `customers:readonly` | `/customers` |
+| `fiscal_years:readonly` | `/fiscal_years` |
+| `journals:readonly` | `/journals` |
+| `ledger_accounts:readonly` | `/ledger_accounts` |
+| `ledger_entries:readonly` | `/ledger_entries` |
+| `suppliers:readonly` | `/suppliers` |
+| `transactions:readonly` | `/transactions` |
+| `trial_balance:readonly` | `/trial_balance` |
+
+### Gap Firm vs Company
+
+| Scope | Firm | Company | Raison |
+|---|---|---|---|
+| `companies:readonly` | ✓ | ✗ | Le user n'a qu'1 seul dossier accessible par token — pas de listing multi-dossiers. |
+| `dms_files:readonly` | ✓ | ✗ | Pas activé sur l'API Company (Nicolas Auzou 18/05/2026). |
+| `customer_invoices:readonly` | ✗ | ✗ | N'existe pas sur Pennylane (Firm ni Company). CA calculé via comptes 7XX du trial_balance. |
+
+Conséquences pour le code Company :
+- Pas de fetch `/companies` au callback — le token est nativement scopé à
+  un seul dossier, on n'a pas à choisir parmi N comme côté Firm.
+- Pas de mapping multi-dossiers — la Connection est rattachée directement
+  au user, on lie l'analyse à la Company "principale" de l'utilisateur
+  (créée par le flow d'onboarding) plutôt qu'à un mapping dédié.
+- `aggregateTrialBalanceToParsedFinancialData` (partagé Firm/Company) doit
+  fonctionner identiquement — les deux APIs renvoient le même format
+  d'item `/trial_balance` (number, label, debits, credits).
+- Tous les autres endpoints (journals, ledger_entries, transactions, etc.)
+  sont supportés à l'identique → le sync orchestrator + buildAnalysisFromSync
+  fonctionnent sans modification spécifique Company.
+
+### Activer le mode Company en local
+
+```bash
+# .env.local
+PENNYLANE_COMPANY_CLIENT_ID=<copié depuis 1Password Pennylane>
+PENNYLANE_COMPANY_CLIENT_SECRET=<idem>
+PENNYLANE_COMPANY_REDIRECT_URI=http://localhost:3000/api/integrations/pennylane/callback
+PENNYLANE_COMPANY_ENABLED=true
+```
+
+La tuile "Connecter mon entreprise" apparaît alors dans le wizard
+`/documents` (lue depuis `/api/integrations/pennylane/config` côté client).
+Le flow OAuth Company réutilise la même infrastructure que Firm (callback
+unifié, exchange, refresh, sync) — seul le `kind="company"` change le
+préfixe d'env et la liste de scopes par défaut.
+
 ## Modèle ConnectionRecord
 
 Stocké dans Firestore `connections/{id}`. Champs OAuth :
