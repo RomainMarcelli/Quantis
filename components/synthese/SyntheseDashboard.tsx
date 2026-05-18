@@ -139,7 +139,6 @@ export function SyntheseDashboard({
   onEditingChange,
 }: SyntheseDashboardProps) {
   void temporalitySlot; // @deprecated brief 09/05/2026 — non rendu
-  void greetingName; // @deprecated brief 18/05/2026 — titre déplacé dans AppHeader
   // Bridge connecté → on substitue le solde "Disponibilités" par le solde
   // bancaire temps réel UNIQUEMENT si l'utilisateur a activé Bridge via le
   // toggle de /documents (`activeBankingSource === "bridge"`).
@@ -208,12 +207,19 @@ export function SyntheseDashboard({
 
   return (
     <section className="space-y-4">
-      {/* Bandeau titre Synthèse supprimé (brief Antoine 18/05/2026) :
-          - Le titre "Synthèse" vit désormais dans le AppHeader top-left.
-          - Le "Bonjour {greetingName}" devient redondant avec le
-            CompanySelector + l'identité affichée dans le header.
-          - Mise en page plus aérée, attaque directe sur les KPI.
-          NB : void(greetingName) si jamais une compat est requise ailleurs. */}
+      {/* Bandeau titre Synthèse — refonte 09/05/2026 :
+          - Titre + sous-titre "Bonjour …" conservés.
+          - Badge "ANALYSE DYNAMIQUE" supprimé (bruit visuel inutile).
+          - DashboardActions (Personnaliser) déplacé dans la ligne 2 du
+            AppHeader (cf. brief Header unifié). */}
+      <header className="fade-up relative z-10 flex flex-col items-start justify-between gap-4">
+        <div className="flex flex-col gap-2">
+          <h1 className="text-4xl font-semibold tracking-tight text-white md:text-5xl">Synthèse</h1>
+          <p className="text-sm text-quantis-muted">
+            Bonjour {greetingName}, voici la vue d&apos;ensemble de vos indicateurs clés.
+          </p>
+        </div>
+      </header>
 
       {/* Sélecteurs de période (TemporalityBar dynamique + StaticYearBar
           statique) supprimés ici — désormais portés exclusivement par

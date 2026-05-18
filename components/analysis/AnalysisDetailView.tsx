@@ -1123,7 +1123,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
           }
         }}
       >
-        <Pencil className="h-3.5 w-3.5 text-quantis-gold" />
+        <Pencil className="h-3.5 w-3.5" />
         {headerEditing ? "Terminer" : "Personnaliser"}
       </button>
     </>

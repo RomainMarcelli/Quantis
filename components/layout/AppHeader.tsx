@@ -64,11 +64,7 @@ export type AppHeaderProps = {
 export function AppHeader({
   variant = "simple",
   companyName = "Vyzor",
-  // Brief Antoine 18/05/2026 : par défaut, pas de sous-titre — chaque
-  // page décide explicitement si elle veut en afficher un (cas Tableau
-  // de bord = onglet actif, Assistant IA = "Posez vos questions…").
-  // L'absence de sous-titre rend la zone "titre de page" plus aérée.
-  subtitle,
+  subtitle = "Plateforme financière",
   contextBadge,
   temporalityBar,
   headerActions,
@@ -157,50 +153,23 @@ export function AppHeader({
       <div className="flex items-center justify-between gap-3 px-5 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <VyzorLogo withText={false} size={28} />
-          {/* Brief Antoine 18/05/2026 : inversion contextBadge ↔ titre — la
-              source de connexion (Pennylane / MyU / …) passe AVANT le titre
-              de page pour ancrer visuellement l'identité données en premier. */}
-          {contextBadge ? (
-            <div className="hidden lg:block">{contextBadge}</div>
-          ) : null}
-          {/* Séparateur vertical entre la source de connexion et le titre de
-              page (brief polish 18/05/2026 — sans ce divider, "Synthèse"
-              apparaît comme une propriété de la pill Pennylane). 1px × 20px,
-              blanc 8 %, marges horizontales 14 px (= ~ml-3.5 mr-3.5). Caché
-              en mobile (lg) puisque le contextBadge l'est aussi. */}
-          {contextBadge ? (
-            <div
-              aria-hidden="true"
-              className="hidden lg:block"
-              style={{
-                width: "1px",
-                height: "20px",
-                backgroundColor: "rgba(255, 255, 255, 0.08)",
-                marginLeft: "0.875rem",
-                marginRight: "0.875rem",
-              }}
-            />
-          ) : null}
           <div className="min-w-0">
             <p
-              className="truncate font-medium"
-              style={{
-                color: "var(--app-text-primary)",
-                fontSize: "18px",
-                letterSpacing: "-0.01em",
-              }}
+              className="truncate text-sm font-semibold"
+              style={{ color: "var(--app-text-primary)" }}
             >
-              {companyName}
+              Vyzor
             </p>
-            {subtitle ? (
-              <p
-                className="truncate text-xs"
-                style={{ color: "var(--app-text-tertiary)" }}
-              >
-                {subtitle}
-              </p>
-            ) : null}
+            <p
+              className="truncate text-xs"
+              style={{ color: "var(--app-text-tertiary)" }}
+            >
+              {subtitle}
+            </p>
           </div>
+          {contextBadge ? (
+            <div className="ml-2 hidden lg:block">{contextBadge}</div>
+          ) : null}
         </div>
 
         <div className="flex flex-shrink-0 items-center gap-2">

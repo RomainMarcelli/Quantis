@@ -45,10 +45,7 @@ export function ActiveSourceBadge({ analysis }: ActiveSourceBadgeProps) {
   })();
 
   return (
-    // `group` permet au bouton "Changer" enfant de réagir au hover du
-    // conteneur (brief polish 18/05/2026 — action secondaire, on la masque
-    // en idle pour ne pas surcharger visuellement la pill).
-    <div className="group flex items-center gap-2 rounded-xl border border-quantis-gold/30 bg-quantis-gold/5 px-3 py-1.5">
+    <div className="flex items-center gap-2 rounded-xl border border-quantis-gold/30 bg-quantis-gold/5 px-3 py-1.5">
       {icon}
       <div className="flex min-w-0 flex-col leading-tight">
         <span className="truncate text-[11px] font-semibold text-white" title={desc.label}>
@@ -59,13 +56,7 @@ export function ActiveSourceBadge({ analysis }: ActiveSourceBadgeProps) {
       <button
         type="button"
         onClick={() => router.push("/documents")}
-        // Brief polish 18/05/2026 :
-        //  - Desktop (≥md) : invisible par défaut, apparaît au hover du parent
-        //    OU au focus clavier (focus-visible) pour préserver l'accessibilité.
-        //  - Mobile (<md) : toujours visible (pas de hover sur tactile) —
-        //    règle "responsive minimal acceptable" Phase 1, on ne fait pas
-        //    une 2e variante compacte juste pour ça.
-        className="ml-2 inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-medium text-white/70 transition-opacity duration-150 hover:bg-white/10 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+        className="ml-2 inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-medium text-white/70 hover:bg-white/10"
         title="Changer la source active depuis Documents"
       >
         <RefreshCw className="h-3 w-3" />
