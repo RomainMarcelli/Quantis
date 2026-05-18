@@ -640,9 +640,16 @@ export interface IntegrationAdapter {
   // Trial balance (balance générale) — récupération en un coup pour une période donnée.
   // Hors du flux de pagination car c'est un rapport agrégé et non une liste d'entités.
   // Donne le P&L et le bilan en une requête → utilisé en priorité par buildAnalysisFromSync.
+  //
+  // `targetCompanyId` (Sprint Firm) : cible un dossier précis pour les Connections
+  // Firm OAuth qui couvrent N dossiers. Sans cette valeur, Pennylane Firm répond
+  // 400 "Missing company id, please provide it in the X-Company-Id header" — le
+  // wrapper client.ts envoie le header X-Company-Id quand cette valeur est fournie.
+  // Les adapters Company-token / instance-locale (MyUnisoft, Odoo) peuvent l'ignorer.
   fetchTrialBalance?(
     connection: Connection,
     periodStart: Date,
-    periodEnd: Date
+    periodEnd: Date,
+    targetCompanyId?: string
   ): Promise<NormalizedTrialBalanceEntry[]>;
 }

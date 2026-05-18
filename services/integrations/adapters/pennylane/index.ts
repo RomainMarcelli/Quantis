@@ -31,8 +31,8 @@ export const pennylaneAdapter: IntegrationAdapter = {
   fetchContacts: (ctx, cursor) => fetchContacts(ctx, cursor),
   fetchInvoices: (ctx, cursor) => fetchInvoices(ctx, cursor),
   fetchAccountingEntries: (ctx, cursor) => fetchAccountingEntries(ctx, cursor),
-  fetchTrialBalance: (connection, periodStart, periodEnd) =>
-    fetchTrialBalance(connection, periodStart, periodEnd),
+  fetchTrialBalance: (connection, periodStart, periodEnd, targetCompanyId) =>
+    fetchTrialBalance(connection, periodStart, periodEnd, targetCompanyId),
 
   // Pas de banque côté Pennylane direct : c'est Phase 3 (Bridge).
 };

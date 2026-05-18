@@ -19,6 +19,10 @@ const DEFAULT_AUTHORIZE_URL = "https://app.pennylane.com/oauth/authorize";
 const DEFAULT_SCOPES = [
   "categories:readonly",
   "customers:readonly",
+  // Sans customer_invoices:readonly, Pennylane répond 403 sur /customer_invoices
+  // → CA jamais récupéré (sync `partial`, erreur "Access to this resource
+  // requires scope customer_invoices:all customer_invoices:readonly").
+  "customer_invoices:readonly",
   "fiscal_years:readonly",
   "journals:readonly",
   "ledger_accounts:readonly",

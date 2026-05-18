@@ -41,6 +41,12 @@ export type BuildAnalysisOptions = {
   // une Connection couvre N dossiers, on veut une analyse par dossier).
   // Lu par le cockpit pour filtrer par dossier actif.
   companyId?: string;
+  // ID du dossier côté provider (Pennylane Firm : externalCompanyId du
+  // mapping). Passé à fetchTrialBalance pour que le wrapper client envoie
+  // le header X-Company-Id — sans cette valeur, Pennylane Firm répond
+  // 400 "Missing company id" sur /trial_balance et le sync fallback sur
+  // entries (CA mal calculé).
+  externalCompanyId?: string;
 };
 
 export type BuildAnalysisResult = {
@@ -91,7 +97,8 @@ export async function buildAndPersistAnalysisFromSync(
       const trialBalance = await adapter.fetchTrialBalance(
         connection,
         options.periodStart,
-        options.periodEnd
+        options.periodEnd,
+        options.externalCompanyId
       );
       if (trialBalance.length > 0) {
         lastTrialBalance = trialBalance;
