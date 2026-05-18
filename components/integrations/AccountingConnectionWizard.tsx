@@ -20,6 +20,8 @@ import {
 } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { useConnectorVisibility } from "@/lib/hooks/useConnectorVisibility";
+import { useAccountType } from "@/hooks/useAccountType";
+import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import type { ConnectorId } from "@/services/integrations/connectorVisibility";
 
 export type ProviderId = "pennylane" | "myunisoft" | "odoo" | "tiime" | "other";
@@ -429,6 +431,11 @@ function PennylaneStep({
   // après chargement de la config, on bascule en "selector".
   const [method, setMethod] = useState<ConnectionMethod>("token");
 
+  // accountType (firm_member | company_owner) — détermine quelles tuiles
+  // OAuth sont pertinentes pour le user (cf. sprint pennylane-oauth-company
+  // 18/05/2026 : un dirigeant ne doit PAS voir la tuile Cabinet, et inversement).
+  const { accountType } = useAccountType();
+
   // Feature flags exposés par /api/integrations/pennylane/config.
   // undefined = en cours de chargement (on rend le token form par défaut).
   const [companyOAuthEnabled, setCompanyOAuthEnabled] = useState<boolean | undefined>(undefined);
@@ -735,13 +742,15 @@ function PennylaneStep({
           subtitle="Choisissez la méthode adaptée à votre profil."
         />
 
-        {/* Méthode PRIMAIRE — Cabinet (Firm OAuth) — gatée par
-            PENNYLANE_FIRM_VISIBLE (brief 14/05/2026). Tant que la notion
-            de compte cabinet n'existe pas dans le produit, on masque la
-            tuile aux dirigeants TPE/PME. Le back-end OAuth Firm reste
-            fonctionnel — Antoine peut activer le flag sur preview pour
-            tester le flow bout-en-bout. */}
-        {firmOAuthVisible ? (
+        {/* Gating par accountType (sprint pennylane-oauth-company 18/05/2026) :
+            un dirigeant (company_owner) ne voit PAS la tuile Cabinet —
+            elle n'a aucun sens pour son profil (un dirigeant n'a pas N
+            dossiers clients à gérer). Inversement, un cabinet (firm_member)
+            ne voit PAS la tuile Entreprise — son token Firm couvre déjà
+            tous ses dossiers, pas besoin d'un OAuth Company séparé.
+            Tant que `accountType` est null (chargement), on masque les 2
+            pour éviter le flash visuel d'une tuile qui disparaîtrait. */}
+        {firmOAuthVisible && accountType === ACCOUNT_TYPES.FIRM_MEMBER ? (
           <button
             type="button"
             onClick={() => void startOAuth("firm")}
@@ -757,8 +766,7 @@ function PennylaneStep({
           </button>
         ) : null}
 
-        {/* Méthode SECONDAIRE — Entreprise (Company OAuth, conditionnel feature flag) */}
-        {companyOAuthEnabled ? (
+        {companyOAuthEnabled && accountType === ACCOUNT_TYPES.COMPANY_OWNER ? (
           <button
             type="button"
             onClick={() => void startOAuth("company")}
