@@ -414,7 +414,10 @@ export function SyntheseView() {
     <section className="w-full space-y-4">
       <AppHeader
         variant="data"
-        companyName={companyName}
+        // Brief Antoine 18/05/2026 : header top-left = nom de la PAGE
+        // (et non plus le nom de l'entreprise active, qui reste visible
+        // via le CompanySelector à droite). Sous-titre vide pour Synthèse.
+        companyName="Synthèse"
         contextBadge={<ActiveSourceBadge analysis={analysisPair.current} />}
         temporalityBar={headerTemporalityBar}
         headerActions={headerActions}

@@ -64,7 +64,11 @@ export type AppHeaderProps = {
 export function AppHeader({
   variant = "simple",
   companyName = "Vyzor",
-  subtitle = "Plateforme financière",
+  // Brief Antoine 18/05/2026 : par défaut, pas de sous-titre — chaque
+  // page décide explicitement si elle veut en afficher un (cas Tableau
+  // de bord = onglet actif, Assistant IA = "Posez vos questions…").
+  // L'absence de sous-titre rend la zone "titre de page" plus aérée.
+  subtitle,
   contextBadge,
   temporalityBar,
   headerActions,
@@ -153,23 +157,28 @@ export function AppHeader({
       <div className="flex items-center justify-between gap-3 px-5 py-3">
         <div className="flex min-w-0 items-center gap-3">
           <VyzorLogo withText={false} size={28} />
+          {/* Brief Antoine 18/05/2026 : inversion contextBadge ↔ titre — la
+              source de connexion (Pennylane / MyU / …) passe AVANT le titre
+              de page pour ancrer visuellement l'identité données en premier. */}
+          {contextBadge ? (
+            <div className="hidden lg:block">{contextBadge}</div>
+          ) : null}
           <div className="min-w-0">
             <p
               className="truncate text-sm font-semibold"
               style={{ color: "var(--app-text-primary)" }}
             >
-              Vyzor
+              {companyName}
             </p>
-            <p
-              className="truncate text-xs"
-              style={{ color: "var(--app-text-tertiary)" }}
-            >
-              {subtitle}
-            </p>
+            {subtitle ? (
+              <p
+                className="truncate text-xs"
+                style={{ color: "var(--app-text-tertiary)" }}
+              >
+                {subtitle}
+              </p>
+            ) : null}
           </div>
-          {contextBadge ? (
-            <div className="ml-2 hidden lg:block">{contextBadge}</div>
-          ) : null}
         </div>
 
         <div className="flex flex-shrink-0 items-center gap-2">
