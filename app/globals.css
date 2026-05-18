@@ -2171,3 +2171,57 @@ body[data-simulation-open="true"] [data-meta-block] {
     box-shadow: 0 0 0 2px rgba(212, 175, 55, 0.6);
   }
 }
+
+/* ─── Refonte DA 18/05/2026 — uniformisation des boutons dorés ──────
+   Brief Antoine : TOUS les boutons jaunes/dorés doivent ressembler à
+   "Simuler un scénario" (bordure dorée + fond transparent doré + texte
+   doré), au lieu du gradient or plein historique. Override .btn-gold-premium
+   et .cta-gold-pilot ici (cascade) pour ne pas toucher aux définitions
+   existantes plus haut. */
+.btn-gold-premium,
+.cta-gold-pilot {
+  border: 1px solid rgb(240 201 73 / 30%);
+  background-image: none;
+  background-color: rgb(240 201 73 / 10%);
+  color: var(--quantis-gold);
+  box-shadow: none;
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+.btn-gold-premium:hover,
+.cta-gold-pilot:hover {
+  background-image: none;
+  background-color: rgb(240 201 73 / 20%);
+  border-color: rgb(240 201 73 / 50%);
+  box-shadow: none;
+  transform: none;
+}
+/* Mode light : même logique, palette gold deep #8B6F2A. */
+[data-theme="light"] .btn-gold-premium,
+[data-theme="light"] .cta-gold-pilot {
+  border: 1px solid rgb(139 111 42 / 30%);
+  background-image: none;
+  background-color: rgb(139 111 42 / 10%);
+  color: var(--app-brand-gold-deep);
+  box-shadow: none;
+}
+[data-theme="light"] .btn-gold-premium:hover,
+[data-theme="light"] .cta-gold-pilot:hover {
+  background-image: none;
+  background-color: rgb(139 111 42 / 20%);
+  border-color: rgb(139 111 42 / 50%);
+  box-shadow: none;
+  transform: none;
+}
+
+/* ─── Refonte DA 18/05/2026 — suppression de la "grande tuile" englobante ──
+   Brief Antoine : la grande tuile/texture qui englobe l'ensemble des
+   KPI sur le dashboard (et le formulaire sur /account) doit disparaître,
+   tout en CONSERVANT les sub-cards .precision-card individuelles (KPI
+   tiles, sections de formulaire).
+   La "grande tuile" était composée de 2 overlays décoratifs : .noise-overlay
+   (grain SVG) et .spotlight (halo radial). En les neutralisant, le fond
+   redevient plat et neutre, les sub-cards .precision-card restent intactes. */
+.noise-overlay,
+.spotlight {
+  display: none;
+}
