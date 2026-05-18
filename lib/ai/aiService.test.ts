@@ -193,3 +193,83 @@ describe("getAiService factory", () => {
     expect(svc).not.toBeInstanceOf(MockAiService);
   });
 });
+
+// ─── temperature: 0 — déterminisme cockpit financier ──────────────────
+//
+// Garde-fou : on capture l'argument passé à `client.messages.create` et
+// `client.messages.stream` pour s'assurer que `temperature: 0` y figure.
+// On mocke le constructeur du SDK Anthropic via vi.mock.
+
+const __anthropicMocks = vi.hoisted(() => ({
+  messagesCreate: vi.fn().mockResolvedValue({
+    content: [{ type: "text", text: "ok" }],
+  }),
+  messagesStream: vi.fn().mockImplementation(() => ({
+    [Symbol.asyncIterator]() {
+      let done = false;
+      return {
+        async next() {
+          if (done) return { done: true, value: undefined };
+          done = true;
+          return {
+            done: false,
+            value: {
+              type: "content_block_delta",
+              delta: { type: "text_delta", text: "ok" },
+            },
+          };
+        },
+      };
+    },
+  })),
+}));
+
+vi.mock("@anthropic-ai/sdk", () => {
+  class AnthropicMock {
+    messages: { create: ReturnType<typeof vi.fn>; stream: ReturnType<typeof vi.fn> };
+    constructor(_opts: unknown) {
+      void _opts;
+      this.messages = {
+        create: __anthropicMocks.messagesCreate,
+        stream: __anthropicMocks.messagesStream,
+      };
+    }
+  }
+  return { default: AnthropicMock };
+});
+
+describe("ClaudeAiService — temperature: 0", () => {
+  it("passe temperature: 0 à messages.create lors d'un appel ask()", async () => {
+    const { ClaudeAiService } = await import("@/lib/ai/aiService");
+    __anthropicMocks.messagesCreate.mockClear();
+    const svc = new ClaudeAiService("sk-test");
+    await svc.ask({
+      question: "test",
+      kpiId: null,
+      analysis: null,
+      userLevel: "intermediate",
+      history: [],
+    });
+    expect(__anthropicMocks.messagesCreate).toHaveBeenCalledTimes(1);
+    const args = __anthropicMocks.messagesCreate.mock.calls[0]![0];
+    expect(args.temperature).toBe(0);
+  });
+
+  it("passe temperature: 0 à messages.stream lors d'un appel askStream()", async () => {
+    const { ClaudeAiService } = await import("@/lib/ai/aiService");
+    __anthropicMocks.messagesStream.mockClear();
+    const svc = new ClaudeAiService("sk-test");
+    const gen = svc.askStream({
+      question: "test",
+      kpiId: null,
+      analysis: null,
+      userLevel: "intermediate",
+      history: [],
+    });
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    for await (const _ of gen) { /* drain */ }
+    expect(__anthropicMocks.messagesStream).toHaveBeenCalledTimes(1);
+    const args = __anthropicMocks.messagesStream.mock.calls[0]![0];
+    expect(args.temperature).toBe(0);
+  });
+});

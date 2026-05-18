@@ -26,19 +26,30 @@
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 import type {
+  AiFeedback,
   ChatMessage,
   Conversation,
   ConversationSummary,
 } from "@/lib/ai/types";
 
+const FEEDBACK_REASON_MAX_LENGTH = 500;
+
 const TITLE_MAX_LENGTH = 80;
 const PREVIEW_MAX_LENGTH = 140;
 const MAX_MESSAGES_PER_CONVERSATION = 100;
+
+type PersistedFeedback = {
+  rating: "positive" | "negative";
+  reason?: string;
+  submittedAt: Timestamp;
+};
 
 type PersistedMessage = {
   role: "user" | "assistant";
   content: string;
   timestamp: Timestamp;
+  /** Optionnel — présent uniquement si l'utilisateur a noté la réponse. */
+  feedback?: PersistedFeedback;
 };
 
 type PersistedConversation = {
@@ -77,7 +88,7 @@ function truncate(text: string, max: number): string {
 }
 
 function toChatMessage(persisted: PersistedMessage): ChatMessage {
-  return {
+  const base: ChatMessage = {
     role: persisted.role,
     content: persisted.content,
     timestamp:
@@ -85,6 +96,17 @@ function toChatMessage(persisted: PersistedMessage): ChatMessage {
         ? persisted.timestamp.toMillis()
         : Date.now(),
   };
+  if (persisted.feedback) {
+    const fb = persisted.feedback;
+    const submittedAt =
+      fb.submittedAt instanceof Timestamp ? fb.submittedAt.toMillis() : Date.now();
+    base.feedback = {
+      rating: fb.rating,
+      ...(fb.reason ? { reason: fb.reason } : {}),
+      submittedAt,
+    };
+  }
+  return base;
 }
 
 function toSummary(id: string, data: PersistedConversation): ConversationSummary {
@@ -265,6 +287,95 @@ export async function updateConversationPinned(
   }
   await ref.update({ pinned });
 }
+
+/**
+ * Erreurs métier explicites pour updateMessageFeedback — permettent au caller
+ * (route API) de remapper sur les bons status HTTP (404 vs. 400).
+ */
+export class MessageFeedbackError extends Error {
+  readonly code: "conversation-not-found" | "message-not-found" | "not-assistant";
+  constructor(
+    code: "conversation-not-found" | "message-not-found" | "not-assistant",
+    message: string
+  ) {
+    super(message);
+    this.code = code;
+    this.name = "MessageFeedbackError";
+  }
+}
+
+/**
+ * Met à jour le feedback d'un message assistant d'une conversation.
+ *
+ * - `messageIndex` : indice du message dans le tableau `messages` (les
+ *   conversations sont append-only, donc l'indice est stable). On utilise
+ *   l'index plutôt qu'un id explicite parce que les messages existants en
+ *   base n'ont pas d'id (rétro-compat sans migration).
+ * - `feedback` : `null` efface le feedback (annulation), sinon écrase la valeur.
+ *
+ * Lève `MessageFeedbackError` avec un code métier que la route mappera sur
+ * un status HTTP (404 pour conversation/message introuvable, 400 pour rôle
+ * non-assistant).
+ */
+export async function updateMessageFeedback(
+  userId: string,
+  conversationId: string,
+  messageIndex: number,
+  feedback: AiFeedback | null
+): Promise<void> {
+  const ref = conversationsCollection(userId).doc(conversationId);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    throw new MessageFeedbackError(
+      "conversation-not-found",
+      `Conversation ${conversationId} introuvable`
+    );
+  }
+  const data = snap.data() as PersistedConversation;
+  if (
+    !Array.isArray(data.messages) ||
+    messageIndex < 0 ||
+    messageIndex >= data.messages.length
+  ) {
+    throw new MessageFeedbackError(
+      "message-not-found",
+      `Message ${messageIndex} introuvable dans la conversation ${conversationId}`
+    );
+  }
+  const target = data.messages[messageIndex]!;
+  if (target.role !== "assistant") {
+    throw new MessageFeedbackError(
+      "not-assistant",
+      `Le feedback ne peut porter que sur un message assistant`
+    );
+  }
+
+  // Reconstruit le tableau messages avec map (pas arrayUnion — c'est une
+  // mise à jour ciblée, pas un append). Firestore ne supporte pas les writes
+  // ciblés sur un index de tableau ; on doit réécrire le tableau entier.
+  const nextMessages: PersistedMessage[] = data.messages.map((m, idx) => {
+    if (idx !== messageIndex) return m;
+    if (feedback === null) {
+      // Effacement : on retourne le message sans le champ feedback.
+      const { feedback: _removed, ...rest } = m;
+      void _removed;
+      return rest;
+    }
+    return {
+      ...m,
+      feedback: {
+        rating: feedback.rating,
+        ...(feedback.reason ? { reason: feedback.reason } : {}),
+        submittedAt: Timestamp.now(),
+      },
+    };
+  });
+
+  await ref.update({ messages: nextMessages });
+}
+
+/** Re-export pour les tests + les callers — limite "magique" du store. */
+export const FEEDBACK_REASON_MAX = FEEDBACK_REASON_MAX_LENGTH;
 
 /**
  * Supprime définitivement une conversation et tous ses messages embedded.

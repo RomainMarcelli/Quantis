@@ -90,8 +90,10 @@ import {
   deleteConversation,
   getConversation,
   listConversations,
+  MessageFeedbackError,
   updateConversationPinned,
   updateConversationTitle,
+  updateMessageFeedback,
 } from "@/lib/ai/chatStore";
 import { Timestamp } from "firebase-admin/firestore";
 
@@ -412,6 +414,121 @@ describe("chatStore", () => {
       // Rétro-compat : pinned undefined → false
       const mid = list.find((c) => c.id === "conv-mid-unpinned");
       expect(mid?.pinned).toBe(false);
+    });
+  });
+
+  describe("updateMessageFeedback", () => {
+    it("écrit le feedback positif sur le message ciblé", async () => {
+      getMock.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          messages: [
+            { role: "user", content: "Q", timestamp: ts(1000) },
+            { role: "assistant", content: "A", timestamp: ts(2000) },
+          ],
+        }),
+      });
+      updateMock.mockResolvedValueOnce(undefined);
+
+      await updateMessageFeedback("user-1", "conv-1", 1, {
+        rating: "positive",
+        submittedAt: 0, // ignoré, le store remplace par Timestamp.now()
+      });
+
+      expect(updateMock).toHaveBeenCalledTimes(1);
+      const update = updateMock.mock.calls[0]![0]!;
+      expect(update.messages).toHaveLength(2);
+      expect(update.messages[0].feedback).toBeUndefined();
+      expect(update.messages[1].feedback).toMatchObject({ rating: "positive" });
+      expect(update.messages[1].feedback.reason).toBeUndefined();
+    });
+
+    it("écrit le feedback négatif avec reason", async () => {
+      getMock.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          messages: [
+            { role: "user", content: "Q", timestamp: ts(1000) },
+            { role: "assistant", content: "A", timestamp: ts(2000) },
+          ],
+        }),
+      });
+      updateMock.mockResolvedValueOnce(undefined);
+
+      await updateMessageFeedback("user-1", "conv-1", 1, {
+        rating: "negative",
+        reason: "Hors sujet",
+        submittedAt: 0,
+      });
+
+      const update = updateMock.mock.calls[0]![0]!;
+      expect(update.messages[1].feedback).toMatchObject({
+        rating: "negative",
+        reason: "Hors sujet",
+      });
+    });
+
+    it("efface le feedback existant si null", async () => {
+      getMock.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          messages: [
+            { role: "user", content: "Q", timestamp: ts(1000) },
+            {
+              role: "assistant",
+              content: "A",
+              timestamp: ts(2000),
+              feedback: { rating: "positive", submittedAt: ts(3000) },
+            },
+          ],
+        }),
+      });
+      updateMock.mockResolvedValueOnce(undefined);
+
+      await updateMessageFeedback("user-1", "conv-1", 1, null);
+
+      const update = updateMock.mock.calls[0]![0]!;
+      expect(update.messages[1].feedback).toBeUndefined();
+    });
+
+    it("rejette si conversation inexistante", async () => {
+      getMock.mockResolvedValueOnce({ exists: false });
+      await expect(
+        updateMessageFeedback("user-1", "nope", 0, {
+          rating: "positive",
+          submittedAt: 0,
+        })
+      ).rejects.toBeInstanceOf(MessageFeedbackError);
+    });
+
+    it("rejette si index hors bornes", async () => {
+      getMock.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          messages: [{ role: "user", content: "Q", timestamp: ts(1000) }],
+        }),
+      });
+      await expect(
+        updateMessageFeedback("user-1", "conv-1", 5, {
+          rating: "positive",
+          submittedAt: 0,
+        })
+      ).rejects.toMatchObject({ code: "message-not-found" });
+    });
+
+    it("rejette si le message ciblé n'est pas un message assistant", async () => {
+      getMock.mockResolvedValueOnce({
+        exists: true,
+        data: () => ({
+          messages: [{ role: "user", content: "Q", timestamp: ts(1000) }],
+        }),
+      });
+      await expect(
+        updateMessageFeedback("user-1", "conv-1", 0, {
+          rating: "positive",
+          submittedAt: 0,
+        })
+      ).rejects.toMatchObject({ code: "not-assistant" });
     });
   });
 

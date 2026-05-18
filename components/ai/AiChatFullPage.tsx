@@ -41,6 +41,8 @@ import { getUserLevel, setUserLevel } from "@/lib/ai/userLevel";
 import { UserLevelPicker } from "@/components/ai/UserLevelPicker";
 import { AiSpinner } from "@/components/ai/AiSpinner";
 import { AiMessageBubble, type UiMessage } from "@/components/ai/AiMessageBubble";
+import { Toast, type ToastKind } from "@/components/ui/Toast";
+import type { FeedbackRating } from "@/components/ai/AiFeedbackButtons";
 import { buildStructuredFromMarkdown } from "@/lib/ai/structuredResponse";
 import { formatCurrency, formatPercent, formatNumber } from "@/components/dashboard/formatting";
 import type {
@@ -83,6 +85,11 @@ export function AiChatFullPage(props: AiChatFullPageProps) {
   const [quotaExceeded, setQuotaExceeded] = useState<{ message: string } | null>(null);
   const [userLevel, setUserLevelState] = useState<UserLevel | null>(null);
   const [autoSendQuestion, setAutoSendQuestion] = useState<string | null>(null);
+  // Toast pour le feedback 👍/👎 — `null` = invisible. Auto-dismiss géré
+  // par le composant Toast (durée par défaut 2.5 s).
+  const [toast, setToast] = useState<{ kind: ToastKind; message: string } | null>(
+    null
+  );
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -366,6 +373,92 @@ export function AiChatFullPage(props: AiChatFullPageProps) {
     setUserLevelState(level);
   };
 
+  /**
+   * Soumet un feedback (👍/👎/null) pour un message assistant.
+   *
+   * Optimistic UI : on met à jour le state local immédiatement. En cas
+   * d'erreur API, on rollback à l'état précédent et on affiche un toast
+   * d'erreur.
+   *
+   * Le messageIndex utilisé comme messageId côté serveur correspond à la
+   * position du message dans le tableau `messages` (les conversations sont
+   * append-only, donc l'index est stable).
+   */
+  const submitFeedback = useCallback(
+    async (
+      messageIndex: number,
+      rating: FeedbackRating | null,
+      reason?: string
+    ) => {
+      if (!conversationId) {
+        // Cas théorique : feedback proposé sur un message non-persisté. Le
+        // bouton est rendu uniquement quand messageId + conversationId sont
+        // fournis, donc on ne devrait pas arriver ici — garde-fou.
+        return;
+      }
+      // Snapshot pour rollback.
+      const previous = messages[messageIndex]?.feedback ?? null;
+      // Optimistic — applique le nouvel état tout de suite.
+      setMessages((prev) =>
+        prev.map((m, idx) => {
+          if (idx !== messageIndex) return m;
+          if (rating === null) {
+            const { feedback: _drop, ...rest } = m;
+            void _drop;
+            return rest;
+          }
+          return {
+            ...m,
+            feedback: {
+              rating,
+              ...(reason ? { reason } : {}),
+              submittedAt: Date.now(),
+            },
+          };
+        })
+      );
+
+      try {
+        const { firebaseAuthGateway } = await import("@/services/auth");
+        const idToken = await firebaseAuthGateway.getIdToken();
+        if (!idToken) {
+          throw new Error("Vous devez être connecté pour envoyer un retour.");
+        }
+        const res = await fetch(
+          `/api/ai/conversations/${conversationId}/messages/${messageIndex}/feedback`,
+          {
+            method: "PATCH",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ rating, reason }),
+          }
+        );
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        setToast({ kind: "success", message: "Merci pour votre retour" });
+      } catch (err) {
+        console.error("[feedback] submit failed", err);
+        // Rollback.
+        setMessages((prev) =>
+          prev.map((m, idx) => {
+            if (idx !== messageIndex) return m;
+            if (previous === null) {
+              const { feedback: _drop, ...rest } = m;
+              void _drop;
+              return rest;
+            }
+            return { ...m, feedback: previous };
+          })
+        );
+        setToast({ kind: "error", message: "Erreur lors de l'envoi" });
+      }
+    },
+    [conversationId, messages]
+  );
+
   const handleNewConversation = () => {
     setConversationId(null);
     setMessages([]);
@@ -473,6 +566,13 @@ export function AiChatFullPage(props: AiChatFullPageProps) {
             <AiMessageBubble
               key={m.id ?? idx}
               message={m}
+              messageId={String(idx)}
+              conversationId={conversationId ?? undefined}
+              onFeedback={
+                m.role === "assistant" && conversationId
+                  ? (rating, reason) => void submitFeedback(idx, rating, reason)
+                  : undefined
+              }
               onAskFollowUp={(q) => void sendQuestion(q)}
               onCopy={
                 m.role === "assistant"
@@ -626,6 +726,11 @@ export function AiChatFullPage(props: AiChatFullPageProps) {
           </div>
         </form>
       </div>
+      <Toast
+        message={toast?.message ?? null}
+        kind={toast?.kind ?? "info"}
+        onDismiss={() => setToast(null)}
+      />
     </section>
   );
 }

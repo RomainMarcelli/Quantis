@@ -66,3 +66,6 @@ AUDIT_AUTH_PAGE.md
 claude-code-reports/
 # Python bytecode (services/reports)
 **/__pycache__/
+
+# Reports générés par scripts/eval-golden-set
+scripts/eval-golden-set/reports/

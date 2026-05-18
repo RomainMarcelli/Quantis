@@ -59,6 +59,94 @@ function makeRequest(body: unknown, headers: Record<string, string> = {}): NextR
   });
 }
 
+/**
+ * Mock Firestore Admin réutilisable. Couvre les collections touchées par la
+ * route /api/ai/ask :
+ *   - `companies` : `resolveCompanyContext` → `listCompaniesForUser` fait un
+ *     `.collection("companies").where(...).where(...).orderBy(...).get()`.
+ *     Sans au moins une Company active, la route 404 AVANT toute autre logique.
+ *   - `analyses` : `fetchLatestAnalysisForUser` (analysisId null) fait un
+ *     `.collection("analyses").where("userId","==",uid).get()` ; ou bien
+ *     `fetchAnalysisOwnedBy` fait `.collection("analyses").doc(id).get()`.
+ *
+ * `analysesDoc` permet aux tests qui passent un `analysisId` explicite de
+ * surcharger la réponse de `.doc().get()` (cf. test ownership).
+ */
+function mockFirestore(opts?: {
+  companies?: Array<{ id: string; data: Record<string, unknown> }>;
+  analysesDoc?: { exists: boolean; id?: string; data?: Record<string, unknown> };
+}) {
+  const companies = opts?.companies ?? [
+    {
+      id: "company-1",
+      data: {
+        ownerUserId: "user-1",
+        status: "active",
+        createdAt: 0,
+      },
+    },
+  ];
+  const companiesSnap = {
+    empty: companies.length === 0,
+    size: companies.length,
+    docs: companies.map((c) => ({
+      id: c.id,
+      data: () => c.data,
+    })),
+    forEach(cb: (doc: { id: string; data: () => Record<string, unknown> }) => void) {
+      this.docs.forEach(cb);
+    },
+  };
+  const analysesEmptySnap = {
+    empty: true,
+    size: 0,
+    docs: [] as Array<{ id: string; data: () => Record<string, unknown> }>,
+    forEach() {},
+  };
+  const makeChain = (snap: unknown) => {
+    const chain: Record<string, (...args: unknown[]) => unknown> = {
+      where: () => chain,
+      orderBy: () => chain,
+      limit: () => chain,
+      get: () => Promise.resolve(snap),
+    };
+    return chain;
+  };
+  return {
+    collection: (name: string) => {
+      if (name === "companies") {
+        return {
+          ...makeChain(companiesSnap),
+          doc: (id: string) => ({
+            get: () =>
+              Promise.resolve({
+                exists: companies.some((c) => c.id === id),
+                id,
+                data: () => companies.find((c) => c.id === id)?.data,
+              }),
+          }),
+        };
+      }
+      if (name === "analyses") {
+        return {
+          ...makeChain(analysesEmptySnap),
+          doc: (id: string) => ({
+            get: () =>
+              Promise.resolve(
+                opts?.analysesDoc ?? { exists: false, id, data: () => undefined }
+              ),
+          }),
+        };
+      }
+      // Collection inconnue — renvoie un chain inerte (empty snapshot).
+      return {
+        ...makeChain(analysesEmptySnap),
+        doc: () => ({ get: () => Promise.resolve({ exists: false, data: () => undefined }) }),
+      };
+    },
+  };
+}
+
 /** Parse un flux SSE en {events: [{event, data}], text: concat chunks}. */
 async function readSseResponse(res: Response): Promise<{
   events: Array<{ event: string; data: unknown }>;
@@ -127,6 +215,12 @@ describe("POST /api/ai/ask", () => {
       messages: [],
     });
     (addMessage as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+    // Mock Firestore par défaut : 1 Company active pour user-1, aucune Analyse.
+    // Les tests qui ont besoin d'un comportement Firestore spécifique
+    // (ownership, multi-tenant) réassignent localement.
+    (getFirebaseAdminFirestore as ReturnType<typeof vi.fn>).mockReturnValue(
+      mockFirestore()
+    );
   });
 
   it("retourne 401 si pas authentifié", async () => {
@@ -228,16 +322,18 @@ describe("POST /api/ai/ask", () => {
   });
 
   it("vérifie l'ownership de l'analyse via Firestore", async () => {
-    const get = vi.fn().mockResolvedValue({
-      exists: true,
-      id: "an-1",
-      data: () => ({ userId: "user-OTHER", kpis: {} }),
-    });
-    (getFirebaseAdminFirestore as ReturnType<typeof vi.fn>).mockReturnValue({
-      collection: () => ({
-        doc: () => ({ get }),
-      }),
-    });
+    // Analyse appartient à un autre user → la route doit 403.
+    // On garde le mock par défaut pour `companies` (sinon resolveCompanyContext
+    // 404 avant même d'arriver au check ownership).
+    (getFirebaseAdminFirestore as ReturnType<typeof vi.fn>).mockReturnValue(
+      mockFirestore({
+        analysesDoc: {
+          exists: true,
+          id: "an-1",
+          data: () => ({ userId: "user-OTHER", kpis: {} }),
+        } as unknown as { exists: boolean; id?: string; data?: Record<string, unknown> },
+      })
+    );
     const res = await POST(
       makeRequest({ question: "x", analysisId: "an-1" })
     );
