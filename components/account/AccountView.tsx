@@ -208,8 +208,10 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
       }
     });
 
-    // Après purge des données, on renvoie l'utilisateur vers l'upload guidé.
-    router.replace("/upload");
+    // Après purge des données, on renvoie l'utilisateur vers /documents
+    // (point d'entrée connecteurs, ex-/upload). Cohérent avec le bouton
+    // "Retour aux documents" du header de cette même page.
+    router.replace("/documents");
   }
 
   async function onDeleteAccount() {
@@ -317,7 +319,18 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => router.push(fromAnalysis ? "/analysis" : "/upload")}
+              onClick={() => router.back()}
+              className={`rounded-xl border px-3.5 py-1.5 text-xs font-medium transition ${
+                isDark
+                  ? "border-white/20 bg-white/5 text-white/80 hover:bg-white/10"
+                  : "border-black/15 bg-white text-black/80 hover:bg-black/5"
+              }`}
+            >
+              ← Retour
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push(fromAnalysis ? "/analysis" : "/documents")}
               className="btn-gold-premium rounded-xl px-3.5 py-1.5 text-xs font-semibold transition"
             >
               {fromAnalysis ? "Retour à l’analyse" : "Aller à l’upload"}
