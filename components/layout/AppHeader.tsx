@@ -163,10 +163,32 @@ export function AppHeader({
           {contextBadge ? (
             <div className="hidden lg:block">{contextBadge}</div>
           ) : null}
+          {/* Séparateur vertical entre la source de connexion et le titre de
+              page (brief polish 18/05/2026 — sans ce divider, "Synthèse"
+              apparaît comme une propriété de la pill Pennylane). 1px × 20px,
+              blanc 8 %, marges horizontales 14 px (= ~ml-3.5 mr-3.5). Caché
+              en mobile (lg) puisque le contextBadge l'est aussi. */}
+          {contextBadge ? (
+            <div
+              aria-hidden="true"
+              className="hidden lg:block"
+              style={{
+                width: "1px",
+                height: "20px",
+                backgroundColor: "rgba(255, 255, 255, 0.08)",
+                marginLeft: "0.875rem",
+                marginRight: "0.875rem",
+              }}
+            />
+          ) : null}
           <div className="min-w-0">
             <p
-              className="truncate text-sm font-semibold"
-              style={{ color: "var(--app-text-primary)" }}
+              className="truncate font-medium"
+              style={{
+                color: "var(--app-text-primary)",
+                fontSize: "18px",
+                letterSpacing: "-0.01em",
+              }}
             >
               {companyName}
             </p>

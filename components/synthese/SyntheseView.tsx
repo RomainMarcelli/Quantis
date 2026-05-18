@@ -404,7 +404,7 @@ export function SyntheseView() {
           }
         }}
       >
-        <Pencil className="h-3.5 w-3.5" />
+        <Pencil className="h-3.5 w-3.5 text-quantis-gold" />
         {isEditing ? "Terminer" : "Personnaliser"}
       </button>
     </>
