@@ -21,6 +21,23 @@ export type UserLevel = "beginner" | "intermediate" | "expert";
 export type ChatMessageRole = "user" | "assistant";
 
 /**
+ * Feedback utilisateur sur un message assistant.
+ *
+ * - `rating` : "positive" (👍) ou "negative" (👎).
+ * - `reason` : optionnel, max 500 chars, uniquement valide si rating === "negative".
+ *   Permet à l'utilisateur d'annoter pourquoi la réponse ne convient pas.
+ * - `submittedAt` : ms epoch.
+ *
+ * Rétro-compat : tous les messages existants n'ont pas ce champ → l'absence
+ * vaut "pas encore noté", aucune migration nécessaire.
+ */
+export type AiFeedback = {
+  rating: "positive" | "negative";
+  reason?: string;
+  submittedAt: number;
+};
+
+/**
  * Un message persisté dans une conversation.
  * Le timestamp est en millisecondes pour rester JSON-friendly côté client
  * (pas de `Date` ni `Timestamp` qui se sérialisent mal en SSR).
@@ -29,6 +46,8 @@ export type ChatMessage = {
   role: ChatMessageRole;
   content: string;
   timestamp: number;
+  /** Feedback utilisateur — uniquement pour les messages assistant. */
+  feedback?: AiFeedback;
 };
 
 /**

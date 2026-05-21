@@ -6,6 +6,7 @@
 "use client";
 
 import { AiResponseCard } from "@/components/ai/AiResponseCard";
+import type { FeedbackRating } from "@/components/ai/AiFeedbackButtons";
 import { buildStructuredFromMarkdown } from "@/lib/ai/structuredResponse";
 import type { AiStructuredResponse, ChatMessage } from "@/lib/ai/types";
 
@@ -33,6 +34,11 @@ type AiMessageBubbleProps = {
   onCopy?: (text: string) => void;
   /** Callback "Régénérer" — rejoue la question user qui précède ce message. */
   onRegenerate?: () => void;
+  /** Callback feedback (👍/👎) — délègue la persistance au parent. */
+  onFeedback?: (rating: FeedbackRating | null, reason?: string) => void;
+  /** Identifiants pour AiFeedbackButtons (index du message + conversation). */
+  messageId?: string;
+  conversationId?: string;
 };
 
 export function AiMessageBubble({
@@ -42,6 +48,9 @@ export function AiMessageBubble({
   onViewChart,
   onCopy,
   onRegenerate,
+  onFeedback,
+  messageId,
+  conversationId,
 }: AiMessageBubbleProps) {
   if (message.role === "user") {
     return (
@@ -104,6 +113,14 @@ export function AiMessageBubble({
         onViewChart={onViewChart}
         onCopy={onCopy ? () => onCopy(message.content) : undefined}
         onRegenerate={onRegenerate}
+        onFeedback={onFeedback}
+        messageId={messageId}
+        conversationId={conversationId}
+        initialFeedback={
+          message.feedback
+            ? { rating: message.feedback.rating, reason: message.feedback.reason }
+            : null
+        }
       />
     </div>
   );

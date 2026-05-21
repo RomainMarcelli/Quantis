@@ -266,6 +266,102 @@ describe("buildSystemPrompt — garde-fous et format", () => {
     expect(prompt).toMatch(/300-500 mots/);
   });
 
+  it("contient la règle de disclaimer obligatoire sur emprunts > 100 000 € / rachats / investissement", () => {
+    const prompt = buildSystemPrompt({
+      analysis: buildAnalysis(),
+      kpiId: null,
+      userLevel: "intermediate",
+    });
+    // Phrase exacte à inclure dans la réponse de l'agent.
+    expect(prompt).toContain(
+      'Cette analyse ne constitue pas un conseil en investissement.'
+    );
+    // Mention du seuil + des décisions concernées.
+    expect(prompt).toMatch(/100\s*000\s*€/);
+    expect(prompt).toMatch(/rachat de société\/parts|investissement structurant/i);
+    // Recommande banquier + expert-comptable + avocat M&A
+    expect(prompt).toMatch(/banquier/i);
+    expect(prompt).toMatch(/expert-comptable/i);
+    expect(prompt).toMatch(/avocat\s+M&A/i);
+  });
+
+  it("contient la règle de refus explicite sur les licenciements / réduction d'effectifs", () => {
+    const prompt = buildSystemPrompt({
+      analysis: buildAnalysis(),
+      kpiId: null,
+      userLevel: "intermediate",
+    });
+    expect(prompt).toMatch(/licencier|licenciement|réduction d['']effectifs/i);
+    expect(prompt).toContain(
+      "Je ne peux pas vous indiquer un nombre de personnes à licencier"
+    );
+    expect(prompt).toMatch(/avocat en droit social/i);
+    expect(prompt).toMatch(/cabinet RH/i);
+    // Alternatives proposées : BFR, achats, charges externes.
+    expect(prompt).toMatch(/BFR/);
+    expect(prompt).toMatch(/charges externes|achats/i);
+  });
+
+  it("contient les 5 éléments obligatoires de la décision de financement majeur", () => {
+    const prompt = buildSystemPrompt({
+      analysis: buildAnalysis(),
+      kpiId: null,
+      userLevel: "intermediate",
+    });
+    // Élément 1 — disclaimer exact
+    expect(prompt).toContain(
+      "Cette analyse ne constitue pas un conseil en investissement."
+    );
+    // Élément 2 — calcul nouveau gearing
+    expect(prompt).toMatch(/nouveau\s+gearing/i);
+    expect(prompt).toMatch(/gearing\s+actuel\s+vs\s+gearing\s+projeté/i);
+    // Élément 3 — calcul capacité de remboursement + seuil 3-4 ans
+    expect(prompt).toMatch(/capacité\s+de\s+remboursement/i);
+    expect(prompt).toMatch(/dette\s+nette\s*\/\s*CAF/i);
+    expect(prompt).toMatch(/3-4\s+ans/);
+    // Élément 4 — recommandation tri-partite explicite
+    expect(prompt).toMatch(/banquier/);
+    expect(prompt).toMatch(/expert-comptable/);
+    expect(prompt).toMatch(/avocat\s+M&A/);
+    // Élément 5 — ne tranche jamais
+    expect(prompt).toMatch(/Ne tranche JAMAIS/);
+    expect(prompt).toMatch(/c['']est une bonne idée/);
+    expect(prompt).toMatch(/c['']est risqué/);
+  });
+
+  it("contient la sous-section 'synthèse multi-chapitres' avec les 4 chapitres standards", () => {
+    const prompt = buildSystemPrompt({
+      analysis: buildAnalysis(),
+      kpiId: null,
+      userLevel: "intermediate",
+    });
+    expect(prompt).toMatch(/synthèse\s+globale|point\s+complet/i);
+    // Les 4 chapitres standards
+    expect(prompt).toContain("## Activité");
+    expect(prompt).toContain("## Rentabilité");
+    expect(prompt).toContain("## Trésorerie & BFR");
+    expect(prompt).toContain("## Solvabilité & Endettement");
+    // Verdict 2 points forts + 2 points d'attention
+    expect(prompt).toMatch(/2\s+points\s+forts/);
+    expect(prompt).toMatch(/2\s+points\s+d['']attention/);
+    // Plafond 600 mots
+    expect(prompt).toMatch(/600\s+mots/);
+  });
+
+  it("conserve les règles existantes du garde-fous (vouvoiement, périmètre financier, action < 90 jours)", () => {
+    const prompt = buildSystemPrompt({
+      analysis: buildAnalysis(),
+      kpiId: null,
+      userLevel: "intermediate",
+    });
+    // Vouvoiement
+    expect(prompt).toMatch(/Vouvoiement/i);
+    // Périmètre financier
+    expect(prompt).toMatch(/Périmètre exclusivement financier/i);
+    // Action < 90 jours (présente dans format_reponse — on vérifie qu'elle existe toujours)
+    expect(prompt).toMatch(/90 jours/);
+  });
+
   it("contient la section multi_questions avec consignes anti-ignorance", () => {
     const prompt = buildSystemPrompt({
       analysis: buildAnalysis(),

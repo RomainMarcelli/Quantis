@@ -11,6 +11,7 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import { randomBytes } from "node:crypto";
+import { resolvePennylaneRedirectUri } from "@/services/integrations/adapters/pennylane/auth";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 
@@ -20,9 +21,12 @@ const OAUTH_STATES_COLLECTION = "oauth_states";
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 const DEFAULT_AUTHORIZE_URL = "https://app.pennylane.com/oauth/authorize";
-// Les 11 scopes Firm API documentés par Pennylane (brief 13/05/2026).
+// 11 scopes Firm API confirmés par Pennylane (Nicolas Auzou, 18/05/2026).
+// customer_invoices:readonly N'EXISTE PAS sur l'API Firm (testé : authorize
+// répond "scope inconnu") — le CA est calculé via les comptes 7xx du
+// trial_balance, pas via les factures unitaires.
 // Toute autre valeur (accounting/invoices/products/bank_accounts/employees/firms)
-// fait répondre Pennylane "scope invalide ou mal formé".
+// fait aussi répondre Pennylane "scope invalide ou mal formé".
 const DEFAULT_SCOPES = [
   "categories:readonly",
   "customers:readonly",
@@ -48,7 +52,8 @@ export async function GET(request: NextRequest) {
     throw error;
   }
 
-  const clientId = process.env.PENNYLANE_OAUTH_CLIENT_ID;
+  const clientId =
+    process.env.PENNYLANE_FIRM_CLIENT_ID || process.env.PENNYLANE_OAUTH_CLIENT_ID;
   if (!clientId) {
     return NextResponse.json(
       { error: "Pennylane credentials not configured" },
@@ -56,9 +61,20 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const redirectUri =
-    process.env.PENNYLANE_REDIRECT_URI ||
-    `${process.env.APP_BASE_URL}/api/integrations/pennylane/callback`;
+  // Résolution centralisée — alignée sur auth.ts/getOAuthConfig. Garantit
+  // que le redirect_uri envoyé ici (authorize) matche celui envoyé à
+  // l'échange dans le callback. Mismatch = invalid_grant Pennylane.
+  const redirectUri = resolvePennylaneRedirectUri("firm");
+  if (!redirectUri) {
+    return NextResponse.json(
+      {
+        error: "Pennylane redirect URI not configured",
+        detail:
+          "Définir PENNYLANE_FIRM_REDIRECT_URI (ou PENNYLANE_REDIRECT_URI / APP_BASE_URL) côté serveur.",
+      },
+      { status: 500 }
+    );
+  }
 
   // Lit le firmId du user (créé via /onboarding) pour le persister dans le state.
   const db = getFirebaseAdminFirestore();

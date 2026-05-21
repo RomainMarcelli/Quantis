@@ -10,7 +10,8 @@ export default defineConfig({
       "services/**/*.test.ts",
       "components/**/*.test.tsx",
       "app/**/*.test.ts",
-      "tests/**/*.test.ts"
+      "tests/**/*.test.ts",
+      "scripts/**/*.test.ts"
     ]
   },
   resolve: {
