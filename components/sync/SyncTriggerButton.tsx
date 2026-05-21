@@ -12,6 +12,7 @@
 import { useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { FeedbackToast } from "@/components/ui/FeedbackToast";
+import { firebaseAuthGateway } from "@/services/auth";
 
 type SyncTriggerButtonProps = {
   connectionId: string;
@@ -47,9 +48,23 @@ export function SyncTriggerButton({
     setBusy(true);
     setToast(null);
     try {
+      // /api/sync/trigger exige Authorization: Bearer ${idToken} (cf.
+      // requireAuthenticatedUser). Sans ce header → 401, le toast affiche
+      // "synchronisation a échoué" sans plus d'info utile.
+      const idToken = await firebaseAuthGateway.getIdToken();
+      if (!idToken) {
+        setToast({
+          type: "error",
+          message: "Session expirée — reconnectez-vous pour synchroniser.",
+        });
+        return;
+      }
       const response = await fetch("/api/sync/trigger", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({ connectionId }),
       });
       if (response.status === 429) {

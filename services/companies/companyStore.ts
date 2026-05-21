@@ -99,16 +99,45 @@ export async function getCompany(companyId: string): Promise<CompanyRecord | nul
  */
 export async function listCompaniesForUser(userId: string): Promise<CompanyRecord[]> {
   const db = getFirebaseAdminFirestore();
+  // Pas d'orderBy Firestore (évite la dépendance à un index composite
+  // ownerUserId + status + createdAt qui n'a pas toujours été déployé —
+  // cf. blocage OAuth Company 18/05/2026 "FAILED_PRECONDITION: query
+  // requires an index"). Le volume Companies par user est petit (max
+  // quelques dizaines pour un cabinet, 1-2 pour un dirigeant) → tri JS
+  // négligeable, et on évite la rigidité de devoir déployer l'index avant
+  // chaque ajout de filtre.
   const snap = await db
     .collection(COLLECTION)
     .where("ownerUserId", "==", userId)
     .where("status", "==", "active")
-    .orderBy("createdAt", "asc")
     .get();
-  return snap.docs.map((doc) => ({
+  const records = snap.docs.map((doc) => ({
     ...(doc.data() as Omit<CompanyRecord, "id">),
     id: doc.id,
   }));
+  // Tri JS createdAt asc, équivalent à l'ancien orderBy Firestore.
+  // createdAt peut être un Timestamp Firestore (admin) ou une string ISO
+  // (cas migration). On normalise via Date.parse / .toMillis().
+  return records.sort((a, b) => {
+    const aMs = createdAtToMillis(a.createdAt);
+    const bMs = createdAtToMillis(b.createdAt);
+    return aMs - bMs;
+  });
+}
+
+function createdAtToMillis(value: unknown): number {
+  if (!value) return 0;
+  if (typeof value === "string") {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof value === "object") {
+    const v = value as { toMillis?: () => number; _seconds?: number; seconds?: number };
+    if (typeof v.toMillis === "function") return v.toMillis();
+    const sec = v._seconds ?? v.seconds ?? 0;
+    return sec * 1000;
+  }
+  return 0;
 }
 
 // ─── Mise à jour ──────────────────────────────────────────────────────────

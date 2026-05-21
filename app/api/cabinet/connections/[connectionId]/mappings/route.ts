@@ -218,6 +218,10 @@ async function triggerFirmSyncInBackground(userId: string, connectionId: string)
             userId,
             connectionId,
             companyId: mapping.companyId,
+            // Permet à fetchTrialBalance d'envoyer X-Company-Id (Pennylane Firm
+            // exige ce header sur /trial_balance — sans lui, 400 "Missing
+            // company id" → fallback sur entries qui ne calcule pas le CA).
+            externalCompanyId: mapping.externalCompanyId,
             periodStart,
             periodEnd,
           });

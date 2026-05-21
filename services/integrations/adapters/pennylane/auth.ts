@@ -18,6 +18,38 @@ const DEFAULT_OAUTH_AUTHORIZE_URL = "https://app.pennylane.com/oauth/authorize";
 const DEFAULT_OAUTH_TOKEN_URL = "https://app.pennylane.com/oauth/token";
 const DEFAULT_OAUTH_SCOPES = ["read"];
 
+// Scopes activés par Pennylane (Nicolas Auzou, 18/05/2026) — défauts utilisés
+// si PENNYLANE_{KIND}_SCOPES n'est pas défini en env. Toute autre valeur fait
+// répondre Pennylane "scope invalide ou mal formé" à l'authorize → blocage flow.
+//
+// Firm (11) : la liste documentée pour les cabinets multi-dossiers.
+// Company (9) : sous-ensemble — `companies:readonly` n'existe pas (le user n'a
+// qu'un seul dossier) et `dms_files:readonly` n'est pas activé sur l'API Company.
+const DEFAULT_FIRM_SCOPES = [
+  "categories:readonly",
+  "customers:readonly",
+  "fiscal_years:readonly",
+  "journals:readonly",
+  "ledger_accounts:readonly",
+  "ledger_entries:readonly",
+  "suppliers:readonly",
+  "transactions:readonly",
+  "trial_balance:readonly",
+  "companies:readonly",
+  "dms_files:readonly",
+];
+const DEFAULT_COMPANY_SCOPES = [
+  "categories:readonly",
+  "customers:readonly",
+  "fiscal_years:readonly",
+  "journals:readonly",
+  "ledger_accounts:readonly",
+  "ledger_entries:readonly",
+  "suppliers:readonly",
+  "transactions:readonly",
+  "trial_balance:readonly",
+];
+
 // Marge de sécurité avant expiration (refresh ~1 minute avant pour éviter les courses).
 const TOKEN_REFRESH_BUFFER_MS = 60_000;
 
@@ -109,11 +141,59 @@ type OAuthConfig = {
 };
 
 /**
+ * Path du callback unifié — c'est l'URL whitelistée chez Pennylane (prod
+ * `https://app.vyzor.fr` + ce path, preview Vercel + ce path, `http://localhost:3000`
+ * + ce path depuis le 18/05/2026). Aligné avec le route handler
+ * `app/api/integrations/pennylane/callback/route.ts`.
+ */
+const UNIFIED_CALLBACK_PATH = "/api/integrations/pennylane/callback";
+
+/**
+ * Résout l'URL de redirect Pennylane pour le kind demandé.
+ *
+ * Le redirect_uri DOIT matcher EXACTEMENT (scheme + host + port + path) celui
+ * utilisé à l'authorize ET à l'échange du code — spec OAuth2, sinon Pennylane
+ * répond `invalid_grant`. Cette helper est l'UNIQUE source de vérité utilisée
+ * par tous les call sites :
+ *   - `getOAuthConfig()` (auth.ts) → exchange + refresh
+ *   - `app/api/cabinet/oauth/start` → authorize
+ *   - `app/api/integrations/pennylane/firm/authorize-url` → authorize
+ *
+ * Ordre de résolution (du plus prioritaire au moins) :
+ *   1. `PENNYLANE_REDIRECT_URI` (nom canonique Vercel — souvent défini une
+ *      seule fois pour les deux kinds).
+ *   2. `PENNYLANE_{KIND}_REDIRECT_URI` (var dédiée par kind firm/company).
+ *   3. `PENNYLANE_OAUTH_REDIRECT_URI` (legacy Phase 1.5, gardé pour migration).
+ *   4. `${APP_BASE_URL}${UNIFIED_CALLBACK_PATH}` (fallback dev/preview quand
+ *      seul APP_BASE_URL est défini).
+ *
+ * Retourne `undefined` si aucune valeur n'est résolue — chaque appelant gère
+ * son propre format d'erreur API.
+ */
+export function resolvePennylaneRedirectUri(
+  kind: PennylaneOAuthKind = "firm"
+): string | undefined {
+  const prefix = kind === "firm" ? "PENNYLANE_FIRM" : "PENNYLANE_COMPANY";
+  const fromAppBase = process.env.APP_BASE_URL
+    ? `${process.env.APP_BASE_URL}${UNIFIED_CALLBACK_PATH}`
+    : undefined;
+  return (
+    process.env.PENNYLANE_REDIRECT_URI ??
+    process.env[`${prefix}_REDIRECT_URI`] ??
+    process.env.PENNYLANE_OAUTH_REDIRECT_URI ??
+    fromAppBase
+  );
+}
+
+/**
  * Résout la configuration OAuth pour le kind demandé (firm | company).
  *
- * Ordre de résolution (avec fallback rétrocompat) :
- *   1. Variables explicites PENNYLANE_{KIND}_* (FIRM_CLIENT_ID, etc.).
- *   2. Fallback PENNYLANE_OAUTH_* (ancienne nomenclature Phase 1.5).
+ * Client ID/Secret : variables PENNYLANE_{KIND}_* avec fallback rétrocompat
+ * PENNYLANE_OAUTH_* (Phase 1.5).
+ *
+ * Redirect URI : déléguée à `resolvePennylaneRedirectUri()` pour garantir
+ * que TOUS les sites (authorize-url, token exchange, refresh) utilisent la
+ * même chaîne de fallback.
  *
  * Pour Company, lève une erreur si le feature flag est désactivé (la route
  * doit avoir vérifié `isCompanyOAuthEnabled()` en amont).
@@ -130,21 +210,7 @@ function getOAuthConfig(kind: PennylaneOAuthKind = "firm"): OAuthConfig {
     process.env[`${prefix}_CLIENT_ID`] ?? process.env.PENNYLANE_OAUTH_CLIENT_ID;
   const clientSecret =
     process.env[`${prefix}_CLIENT_SECRET`] ?? process.env.PENNYLANE_OAUTH_CLIENT_SECRET;
-  // Le redirect_uri DOIT matcher exactement celui utilisé dans /authorize-url
-  // (spec OAuth2 — sinon Pennylane renvoie invalid_grant à l'échange).
-  // Résolution alignée sur app/api/integrations/pennylane/firm/authorize-url
-  // et app/api/cabinet/oauth/start :
-  //   1. PENNYLANE_REDIRECT_URI (nom Vercel canonique)
-  //   2. PENNYLANE_FIRM_REDIRECT_URI / PENNYLANE_COMPANY_REDIRECT_URI (par kind)
-  //   3. PENNYLANE_OAUTH_REDIRECT_URI (legacy)
-  //   4. Construction depuis APP_BASE_URL
-  const redirectUri =
-    process.env.PENNYLANE_REDIRECT_URI ??
-    process.env[`${prefix}_REDIRECT_URI`] ??
-    process.env.PENNYLANE_OAUTH_REDIRECT_URI ??
-    (process.env.APP_BASE_URL
-      ? `${process.env.APP_BASE_URL}/api/integrations/pennylane/callback`
-      : undefined);
+  const redirectUri = resolvePennylaneRedirectUri(kind);
 
   if (!clientId || !clientSecret || !redirectUri) {
     throw new Error(
@@ -152,13 +218,29 @@ function getOAuthConfig(kind: PennylaneOAuthKind = "firm"): OAuthConfig {
     );
   }
 
-  // Scopes : env var dédiée par kind, sinon DEFAULT_OAUTH_SCOPES (lecture
-  // seule générique — convient pour Company API basique mais PAS pour la
-  // Firm API qui exige 11 scopes explicites cf. brief 13/05/2026).
+  // Scopes : env var dédiée par kind, sinon liste par défaut adaptée au kind
+  // (11 scopes Firm, 9 scopes Company — cf. constantes en haut). Fallback
+  // ultime sur DEFAULT_OAUTH_SCOPES pour les cas exotiques.
   const scopesRaw = process.env[`${prefix}_SCOPES`];
+  const defaultScopesForKind =
+    kind === "firm" ? DEFAULT_FIRM_SCOPES : DEFAULT_COMPANY_SCOPES;
   const scopes = scopesRaw && scopesRaw.trim()
     ? scopesRaw.trim().split(/\s+/)
-    : DEFAULT_OAUTH_SCOPES;
+    : defaultScopesForKind.length > 0
+      ? defaultScopesForKind
+      : DEFAULT_OAUTH_SCOPES;
+
+  // URLs auth/token : surchargeables par kind (PENNYLANE_{KIND}_AUTH_URL /
+  // _TOKEN_URL) pour permettre de pointer la sandbox dédiée. Sinon fallback
+  // sur le PENNYLANE_OAUTH_* global, puis sur l'URL prod par défaut.
+  const authorizeUrl =
+    process.env[`${prefix}_AUTH_URL`] ||
+    process.env.PENNYLANE_OAUTH_AUTHORIZE_URL ||
+    DEFAULT_OAUTH_AUTHORIZE_URL;
+  const tokenUrl =
+    process.env[`${prefix}_TOKEN_URL`] ||
+    process.env.PENNYLANE_OAUTH_TOKEN_URL ||
+    DEFAULT_OAUTH_TOKEN_URL;
 
   return {
     kind,
@@ -166,8 +248,8 @@ function getOAuthConfig(kind: PennylaneOAuthKind = "firm"): OAuthConfig {
     clientSecret,
     redirectUri,
     scopes,
-    authorizeUrl: process.env.PENNYLANE_OAUTH_AUTHORIZE_URL || DEFAULT_OAUTH_AUTHORIZE_URL,
-    tokenUrl: process.env.PENNYLANE_OAUTH_TOKEN_URL || DEFAULT_OAUTH_TOKEN_URL,
+    authorizeUrl,
+    tokenUrl,
   };
 }
 

@@ -74,6 +74,29 @@ export function recomputeKpisForPeriod(
 
   const periodTotals = sumDailyValues(filtered);
 
+  // Garde-fou (18/05/2026) : si le dailyAccounting ne contient AUCUN flux
+  // sur la période alors que l'analyse a des KPIs annuels non-nuls, c'est
+  // que le builder dailyAccounting n'a pas pu rattacher les écritures (cas
+  // observé en sandbox Pennylane Firm : trial_balance retourne 150K€ de CA
+  // mais ledger_entries ne contient pas la facture correspondante → daily
+  // est peuplé de jours à 0). Recalculer écraserait l'annuel par 0 et le
+  // dashboard afficherait des zéros partout. On retombe sur les KPIs
+  // annuels — même logique que `filtered.length === 0` ci-dessus.
+  const recomputedCa = periodTotals.ventes_march + periodTotals.prod_vendue;
+  const annualCa = analysis.kpis?.ca ?? null;
+  if (
+    recomputedCa === 0 &&
+    typeof annualCa === "number" &&
+    annualCa !== 0
+  ) {
+    return {
+      kpis: hydrateFiscalKpis(analysis.kpis, analysis, undefined, periodStart, periodEnd),
+      mappedData: analysis.mappedData,
+      isFiltered: false,
+      filterSummary: { daysInPeriod: filtered.length, totalDaysAvailable: totalDays },
+    };
+  }
+
   // mappedData partiel = on remplace UNIQUEMENT les variables de flux (P&L) par le total période.
   // Les variables de bilan (capital, clients, fournisseurs, total_actif, etc.) restent celles
   // de l'analyse (snapshot indépendant de la période sélectionnée).
