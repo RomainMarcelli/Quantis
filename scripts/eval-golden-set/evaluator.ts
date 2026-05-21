@@ -678,4 +678,4 @@ export function evaluate(
 }
 
 // Re-export pour les tests legacy.
-export { Criterion };
+export type { Criterion };
