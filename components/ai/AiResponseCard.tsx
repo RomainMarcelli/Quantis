@@ -31,6 +31,10 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { AiDataCard } from "@/components/ai/AiDataCard";
+import {
+  AiFeedbackButtons,
+  type FeedbackRating,
+} from "@/components/ai/AiFeedbackButtons";
 import type {
   AiAction,
   AiActionIcon,
@@ -125,6 +129,16 @@ type AiResponseCardProps = {
    * précédente, retire le message courant, et rejoue la question.
    */
   onRegenerate?: () => void;
+  /**
+   * Callback "Feedback" — déclenché au clic sur 👍 ou 👎. Si absent, les
+   * boutons de feedback sont masqués (cas mock/preview/SSR sans persistance).
+   */
+  onFeedback?: (rating: FeedbackRating | null, reason?: string) => void;
+  /** Identifiants nécessaires aux boutons de feedback. */
+  messageId?: string;
+  conversationId?: string;
+  /** État initial du feedback (pour le re-render après reload de conversation). */
+  initialFeedback?: { rating: FeedbackRating; reason?: string } | null;
 };
 
 export function AiResponseCard({
@@ -134,6 +148,10 @@ export function AiResponseCard({
   onViewChart,
   onCopy,
   onRegenerate,
+  onFeedback,
+  messageId,
+  conversationId,
+  initialFeedback,
 }: AiResponseCardProps) {
   function handleAction(action: AiAction) {
     if (action.type === "navigate") {
@@ -238,12 +256,20 @@ export function AiResponseCard({
         />
       ) : null}
 
-      {/* Bloc G — Actions sur le message (Copier / Régénérer). Cohérent avec
-          ChatGPT / Claude : présent sous chaque réponse assistant finalisée,
-          à droite, plus discret que les chips d'action métier. Masqué pendant
-          le streaming par AiMessageBubble (qui ne rend pas AiResponseCard). */}
-      {(onCopy || onRegenerate) ? (
-        <MessageActionsBlock onCopy={onCopy} onRegenerate={onRegenerate} />
+      {/* Bloc G — Actions sur le message (Copier / Régénérer / 👍 / 👎).
+          Cohérent avec ChatGPT / Claude : présent sous chaque réponse assistant
+          finalisée, à droite, plus discret que les chips d'action métier.
+          Masqué pendant le streaming par AiMessageBubble (qui ne rend pas
+          AiResponseCard). */}
+      {(onCopy || onRegenerate || onFeedback) ? (
+        <MessageActionsBlock
+          onCopy={onCopy}
+          onRegenerate={onRegenerate}
+          onFeedback={onFeedback}
+          messageId={messageId}
+          conversationId={conversationId}
+          initialFeedback={initialFeedback ?? null}
+        />
       ) : null}
     </div>
   );
@@ -259,9 +285,17 @@ export function AiResponseCard({
 function MessageActionsBlock({
   onCopy,
   onRegenerate,
+  onFeedback,
+  messageId,
+  conversationId,
+  initialFeedback,
 }: {
   onCopy?: () => void;
   onRegenerate?: () => void;
+  onFeedback?: (rating: FeedbackRating | null, reason?: string) => void;
+  messageId?: string;
+  conversationId?: string;
+  initialFeedback?: { rating: FeedbackRating; reason?: string } | null;
 }) {
   /**
    * Feedback visuel "Copié !" géré via mutation DOM directe (data-attribute
@@ -348,6 +382,14 @@ function MessageActionsBlock({
           <RotateCcw className="h-3.5 w-3.5" />
           <span>Régénérer</span>
         </button>
+      ) : null}
+      {onFeedback && messageId && conversationId ? (
+        <AiFeedbackButtons
+          messageId={messageId}
+          conversationId={conversationId}
+          initialFeedback={initialFeedback ?? null}
+          onSubmit={onFeedback}
+        />
       ) : null}
     </div>
   );

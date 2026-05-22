@@ -34,10 +34,12 @@ import type { AiAskParams, AiResponse } from "@/lib/ai/types";
  */
 export const CLAUDE_MODEL_ID = "claude-sonnet-4-6";
 
-// 1500 tokens ≈ 900-1000 mots français. Permet des réponses analytiques
-// multi-points (3 actions, 2 leviers, causes multiples) sans troncature.
-// À surveiller via response.usage pour ajuster en Phase 2.
-const CLAUDE_MAX_TOKENS = 1500;
+// 2500 tokens ≈ 1500-1700 mots français. Bump du 1500 → 2500 (mai 2026) parce
+// que plusieurs réponses analytiques multi-points (Q11, Q14, Q17, Q39 du
+// golden set) étaient tronquées en plein mot. Coût marginal : +1000 tokens
+// output × $15/1M = +$0.015 par réponse worst-case — soit ~$2 250/mois sur
+// 100 users × 50 questions/jour en peak. Pas de garde-fou budget nécessaire.
+const CLAUDE_MAX_TOKENS = 2500;
 
 export interface AiService {
   /**
@@ -161,6 +163,10 @@ export class ClaudeAiService implements AiService {
       const response = await client.messages.create({
         model: CLAUDE_MODEL_ID,
         max_tokens: CLAUDE_MAX_TOKENS,
+        // `temperature: 0` — réponses reproductibles pour un cockpit
+        // financier. Légèrement moins créatif mais c'est l'effet voulu :
+        // mêmes chiffres / mêmes recommandations à question identique.
+        temperature: 0,
         system: systemPrompt,
         messages,
       });
@@ -213,6 +219,7 @@ export class ClaudeAiService implements AiService {
       stream = client.messages.stream({
         model: CLAUDE_MODEL_ID,
         max_tokens: CLAUDE_MAX_TOKENS,
+        temperature: 0,
         system: systemPrompt,
         messages,
       });
