@@ -1005,6 +1005,8 @@ veut comprendre sa santé financière en langage clair.
 - CAF N : 165 000 €
 - Gearing actuel : 71%
 - Capacité de remboursement : 3,4 ans
+- Dette financière N : 850 000 €
+- Capitaux propres N : 1 200 000 €
 
 **Niveau user** : intermediate
 

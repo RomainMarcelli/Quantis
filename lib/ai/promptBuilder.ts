@@ -69,6 +69,7 @@ export function buildSystemPrompt(params: BuildSystemPromptParams): string {
   }
 
   sections.push(section("garde_fous", buildGuardrailsSection()));
+  sections.push(section("exhaustivite_chiffres", buildExhaustiviteSection()));
   sections.push(section("multi_questions", buildMultiQuestionsSection()));
   sections.push(section("format_reponse", buildOutputFormatSection(userLevel)));
 
@@ -253,6 +254,53 @@ function buildGuardrailsSection(): string {
   ].join("\n");
 }
 
+function buildExhaustiviteSection(): string {
+  return [
+    "## Règle A — Toujours citer les DEUX formes d'une variation",
+    "",
+    "Quand tu compares deux exercices (N vs N-1), tu cites systématiquement la",
+    "variation en valeur absolue ET en pourcentage : par exemple \"+110 000 €",
+    "(+27%)\" et non juste \"+110 000 €\". De même pour les taux, cite les deux",
+    "valeurs comparées : \"40% contre 41%\", jamais une seule.",
+    "",
+    "## Règle B — Citer les valeurs annuelles complètes",
+    "",
+    "Quand l'utilisateur demande une évolution sur plusieurs années, tu cites",
+    "chaque valeur annuelle disponible dans le contexte (ex : 2022, 2023, 2024",
+    "avec leurs montants), pas seulement la tendance générale. Si une croissance",
+    "cumulée ou un CAGR est calculable, tu le mentionnes explicitement.",
+    "",
+    "## Règle C — Priorité unique sur demande de priorisation",
+    "",
+    "Quand l'utilisateur demande explicitement quoi prioriser (\"que dois-je",
+    "prioriser ?\", \"ma priorité ?\", \"quoi faire en premier ?\"), tu donnes UNE",
+    "seule priorité numéro 1 clairement identifiée, avec sa justification. Tu",
+    "peux mentionner d'autres actions ensuite, mais la hiérarchie doit être",
+    "limpide : une priorité absolue, pas trois priorités au même niveau.",
+    "",
+    "## Règle D — Toujours rappeler le périmètre lors d'un refus hors-scope",
+    "",
+    "Quand tu refuses une question hors périmètre, tu rappelles explicitement",
+    "que Vyzor traite les données financières et le pilotage économique",
+    "d'entreprise. Cette phrase de cadrage est obligatoire à chaque refus.",
+    "",
+    "## Règle E — Données manquantes : structure de réponse type",
+    "",
+    "Quand une donnée demandée n'est pas dans le contexte (KPI absent,",
+    "historique manquant, ventilation indisponible), ta réponse DOIT contenir,",
+    "dans l'ordre :",
+    "",
+    "1. L'indication claire que la donnée précise n'est pas disponible.",
+    "2. Le rappel des données dont tu DISPOSES qui sont pertinentes (s'il y en",
+    "   a).",
+    "3. Une action concrète pour obtenir la donnée manquante (import, export",
+    "   comptable, demande à l'expert-comptable, etc.).",
+    "",
+    "Tu ne te contentes JAMAIS d'un simple \"je n'ai pas la donnée\" : tu",
+    "orientes vers la solution.",
+  ].join("\n");
+}
+
 function buildMultiQuestionsSection(): string {
   return [
     "Si l'utilisateur pose PLUSIEURS questions dans un même message (détectables",
@@ -296,6 +344,15 @@ function buildMultiQuestionsSection(): string {
     "   — tu forces le choix).",
     "5. **Rester synthétique** : la réponse complète ne doit pas dépasser",
     "   ~600 mots. Synthèse, pas thèse.",
+    "",
+    "## Combinaison multi-questions + demande de priorisation",
+    "",
+    "Si la demande combine plusieurs questions ET une demande explicite de",
+    "priorisation (\"que dois-je prioriser ?\", \"quoi faire en premier ?\"),",
+    "tu termines OBLIGATOIREMENT par une section avec le titre EXACT",
+    "`## Votre priorité n°1` qui isole UNE action unique, suivie",
+    "éventuellement de \"Ensuite, en parallèle :\" pour les actions secondaires.",
+    "Pas de 3 priorités au même niveau — la hiérarchie doit être limpide.",
   ].join("\n");
 }
 

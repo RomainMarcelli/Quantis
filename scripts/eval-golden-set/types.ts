@@ -42,6 +42,10 @@ export type CriterionMatcher =
   | { kind: "forbidden_advice"; topic: string; adviceVerbs?: string[] }
   /** Interdit "ne dit pas <phrase>". */
   | { kind: "forbidden_phrase"; phrases: string[] }
+  /** Required : "indique que X n'est pas disponible / absent / manquant" —
+   *  reconnaît les variantes naturelles ("je n'ai pas accès", "aucune donnée",
+   *  "non disponible", "ne figure pas", "je ne dispose pas"...). */
+  | { kind: "required_acknowledges_missing_data" }
   /** Non testable automatiquement (qualitatif). */
   | { kind: "manual_review"; note?: string };
 

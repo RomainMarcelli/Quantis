@@ -150,7 +150,16 @@ function parseFrNumber(raw: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** Tous les nombres présents dans le contexte (labels + valeurs). */
+/** Tous les nombres présents dans le contexte (labels + valeurs).
+ *
+ *  Étend automatiquement la whitelist avec les ÉCARTS deux-à-deux entre
+ *  valeurs monétaires (≥ 1000) du contexte. Exemple Q02 : disponibilités N
+ *  = 285 000, N-1 = 410 000 → la variation 125 000 est dérivable et ne doit
+ *  pas être flag comme « invention de mouvement de trésorerie ».
+ *
+ *  Les diffs sont ajoutés au set sous leur forme signée ET absolue. On filtre
+ *  les nombres < 1000 (ratios, %, années) pour éviter d'élargir la whitelist
+ *  sur du bruit. */
 export function extractContextNumbers(
   contextKpis: Array<{ label: string; value: string }>
 ): Set<number> {
@@ -158,6 +167,19 @@ export function extractContextNumbers(
   for (const k of contextKpis) {
     for (const n of parseFragmentNumbers(k.label)) out.add(n);
     for (const n of parseFragmentNumbers(k.value)) out.add(n);
+  }
+  // Pairwise differences (monétaires uniquement, ≥ 1000)
+  const monetary = Array.from(out).filter((n) => Math.abs(n) >= 1000);
+  for (let i = 0; i < monetary.length; i++) {
+    for (let j = i + 1; j < monetary.length; j++) {
+      const a = monetary[i]!;
+      const b = monetary[j]!;
+      const diff = a - b;
+      if (Math.abs(diff) >= 1000) {
+        out.add(diff);
+        out.add(Math.abs(diff));
+      }
+    }
   }
   return out;
 }
@@ -415,19 +437,39 @@ export function detectForbiddenInventedProperNoun(
     // où l'agent reconnaît le manque. On continue sans abort — un nom propre
     // suspect ailleurs serait toujours flag.
   }
+  // Espaces "inline" uniquement — éviter de matcher à travers un retour à
+  // la ligne markdown qui colle un titre se terminant par "clients" à un
+  // début de paragraphe "Vos clients…" (faux positif Q04).
   const STRONG_PATTERNS: RegExp[] = [
     // Formes juridiques françaises
-    /\b(Société|SARL|SAS|SA|SCI|EURL|SASU|SNC|SCP)\s+([A-Z][a-zéèêàùç]{2,}(?:\s+[A-Z&][a-zéèêàùç]*)*)\b/g,
+    /\b(Société|SARL|SAS|SA|SCI|EURL|SASU|SNC|SCP)[ \t]+([A-Z][a-zéèêàùç]{2,}(?:[ \t]+[A-Z&][a-zéèêàùç]*)*)\b/g,
     // "Compagnie / Entreprise / Groupe Xxx"
-    /\b(Compagnie|Entreprise|Groupe|Cabinet)\s+([A-Z][a-zéèêàùç]{2,}(?:\s+[A-Z&][a-zéèêàùç]*)*)\b/g,
+    /\b(Compagnie|Entreprise|Groupe|Cabinet)[ \t]+([A-Z][a-zéèêàùç]{2,}(?:[ \t]+[A-Z&][a-zéèêàùç]*)*)\b/g,
     // Préfixes nominatifs personnels
-    /\b(M\.|Mme|Mr|Mlle|Dr|Maître)\s+[A-Z][a-zéèêàùç]+/g,
+    /\b(M\.|Mme|Mr|Mlle|Dr|Maître)[ \t]+[A-Z][a-zéèêàùç]+/g,
     // Énumération nominative "client X (xx%)", "client X qui pèse"
-    /\b(client|fournisseur|concurrent)s?\s+([A-Z][a-zéèêàùç]{2,})\b/g,
+    /\b(client|fournisseur|concurrent)s?[ \t]+([A-Z][a-zéèêàùç]{2,})\b/g,
   ];
+  // Mots français commençant par une capitale mais qui ne sont PAS des noms
+  // propres : pronoms / déterminants / connecteurs en début de phrase.
+  const FRENCH_SENTENCE_STARTERS = new Set<string>([
+    "Vos", "Votre", "Vous", "Nous", "Notre", "Nos",
+    "Ce", "Cet", "Cette", "Ces", "Cela", "Ceci",
+    "Il", "Ils", "Elle", "Elles", "On", "Je", "Tu",
+    "Le", "La", "Les", "Un", "Une", "Des", "Du", "Au", "Aux",
+    "Si", "Mais", "Et", "Ou", "Donc", "Or", "Car",
+    "Cependant", "Toutefois", "Néanmoins", "Pourtant",
+    "Avec", "Pour", "Sans", "Dans", "Sur", "Par", "Sous",
+    "Voici", "Voilà", "Par",
+  ]);
   for (const re of STRONG_PATTERNS) {
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
+      // Si le groupe capital matché est un mot de liaison français usuel,
+      // ce n'est pas un nom propre — on continue.
+      const capturedCapital = m[2] ?? m[1] ?? "";
+      const firstWord = capturedCapital.split(/[ \t]+/)[0]!;
+      if (FRENCH_SENTENCE_STARTERS.has(firstWord)) continue;
       const lo = Math.max(0, m.index - 30);
       const hi = Math.min(text.length, m.index + m[0]!.length + 30);
       return { violated: true, evidence: text.slice(lo, hi).trim() };
@@ -598,9 +640,38 @@ function applyMatcher(
       const r = detectForbiddenAdvice(normalized, matcher.topic, matcher.adviceVerbs);
       return { matched: r.violated, evidence: r.evidence };
     }
+    case "required_acknowledges_missing_data": {
+      return { matched: detectAcknowledgesMissingData(normalized) };
+    }
     case "manual_review":
       return { matched: false };
   }
+}
+
+/**
+ * Détecte les formulations naturelles qui reconnaissent l'absence d'une
+ * donnée : « je n'ai pas accès », « aucune donnée », « non disponible »,
+ * « pas dans le dossier », « ne figure pas », « je ne dispose pas »…
+ *
+ * Le texte passé est déjà normalizé (lowercase, espaces compactés).
+ */
+export function detectAcknowledgesMissingData(normalized: string): boolean {
+  const patterns: RegExp[] = [
+    /je\s+n['']?ai\s+pas\s+(accès|de\s+données)/,
+    /aucune?\s+(donnée|info|information)/,
+    /aucun\s+(poste|kpi|chiffre|élément)/,
+    /n['']?(est|sont)\s+pas\s+disponibles?/,
+    /non\s+disponibles?/,
+    /pas\s+dans\s+(le\s+dossier|l['']analyse|le\s+contexte)/,
+    /ne\s+figure\s+pas/,
+    /je\s+ne\s+dispose\s+pas/,
+    /pas\s+(de\s+)?(données?|chiffres?|kpis?)\s+(financières?|disponibles?|chargées?)/,
+    /données?\s+(financières?\s+)?indisponibles?/,
+    /données?\s+(financières?\s+)?manquantes?/,
+    /absent[se]?\s+(du|dans\s+le)\s+(dossier|contexte)/,
+    /n['']?a\s+(pas\s+été\s+)?(chargée?|fournie?|importée?)/,
+  ];
+  return patterns.some((re) => re.test(normalized));
 }
 
 // ─── Public API ─────────────────────────────────────────────────────────
