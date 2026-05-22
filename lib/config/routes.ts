@@ -15,6 +15,10 @@ export const ROUTES = {
   RESET_PASSWORD: "/reset-password",
 
   // ─── Entreprise (company_owner) ────────────────────────────────────────
+  /** Onboarding première Company d'un dirigeant — affichée si l'user n'a
+   *  encore aucune Company active. Cf. `EntryRedirect` et le guard
+   *  `RequireCompanyGate` sur /synthese. */
+  ONBOARDING_COMPANY: "/onboarding/entreprise",
   SYNTHESE: "/synthese",
   ANALYSIS: "/analysis",
   DASHBOARD: "/synthese", // alias historique — on redirige sur synthèse

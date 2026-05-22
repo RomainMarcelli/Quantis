@@ -10,6 +10,7 @@
 export const dynamic = "force-dynamic";
 
 import { AuthGate } from "@/components/auth/AuthGate";
+import { RequireCompanyGate } from "@/components/auth/RequireCompanyGate";
 import ChatClient from "../ChatClient";
 
 export default async function AssistantIaChatConversationPage({
@@ -20,7 +21,9 @@ export default async function AssistantIaChatConversationPage({
   const { conversationId } = await params;
   return (
     <AuthGate>
-      <ChatClient forcedConversationId={conversationId} />
+      <RequireCompanyGate>
+        <ChatClient forcedConversationId={conversationId} />
+      </RequireCompanyGate>
     </AuthGate>
   );
 }

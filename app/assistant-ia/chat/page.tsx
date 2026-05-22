@@ -14,12 +14,15 @@
 export const dynamic = "force-dynamic";
 
 import { AuthGate } from "@/components/auth/AuthGate";
+import { RequireCompanyGate } from "@/components/auth/RequireCompanyGate";
 import ChatClient from "./ChatClient";
 
 export default function AssistantIaChatPage() {
   return (
     <AuthGate>
-      <ChatClient />
+      <RequireCompanyGate>
+        <ChatClient />
+      </RequireCompanyGate>
     </AuthGate>
   );
 }
