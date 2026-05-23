@@ -103,7 +103,7 @@ export function FirmConnectPage() {
           Connecter votre cabinet Pennylane
         </h1>
         <p className="mt-2 text-sm leading-relaxed" style={{ color: "var(--app-text-secondary)" }}>
-          Nous allons vous rediriger vers Pennylane pour vous identifier en tant qu'expert-comptable.
+          Nous allons vous rediriger vers Pennylane pour vous identifier en tant qu&apos;expert-comptable.
           Vous accorderez à Vyzor un accès <strong>lecture seule</strong> à vos dossiers clients
           (écritures, comptes, factures). Aucune écriture côté Pennylane.
         </p>
@@ -153,8 +153,8 @@ export function FirmConnectPage() {
               ⚠️ Mode mock — données fictives
             </p>
             <p className="mb-3 text-xs" style={{ color: "var(--app-text-secondary)" }}>
-              Saute l'OAuth réel et seed 3 dossiers Pennylane fictifs (Boulangerie / Plomberie /
-              Cabinet Médical) pour itérer sur l'UX cabinet sans creds Pennylane.
+              Saute l&apos;OAuth réel et seed 3 dossiers Pennylane fictifs (Boulangerie / Plomberie /
+              Cabinet Médical) pour itérer sur l&apos;UX cabinet sans creds Pennylane.
             </p>
             <button
               type="button"
@@ -176,7 +176,7 @@ export function FirmConnectPage() {
         <div className="mt-6 flex items-center gap-3">
           <button
             type="button"
-            onClick={() => router.push(ROUTES.CABINET_SETUP)}
+            onClick={() => router.push(ROUTES.CABINET_PORTFOLIO)}
             disabled={busy}
             className="rounded-lg px-3 py-2 text-xs transition disabled:opacity-50"
             style={{

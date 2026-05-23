@@ -157,7 +157,7 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
 
         <p className="vy-foot-link">
           Pas encore de compte ?{" "}
-          <button type="button" className="vy-link" onClick={() => router.push(ROUTES.CABINET_SETUP)}>
+          <button type="button" className="vy-link" onClick={() => router.push(ROUTES.SIGNUP)}>
             Créer un compte
           </button>
         </p>

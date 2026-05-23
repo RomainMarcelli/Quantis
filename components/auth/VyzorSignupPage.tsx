@@ -1,15 +1,14 @@
 // File: components/auth/VyzorSignupPage.tsx
-// Création de compte CABINET (refonte onboarding, wizard 2.3 réduit) — design
-// system unifié. Self-signup ⇒ firm_member (O1). Champs minimaux : identité +
-// mot de passe + CGU (plus de raison sociale/SIREN/profil financier). Le nom du
-// cabinet est saisi en amont sur /cabinet/setup (localStorage).
+// Création de compte CABINET — page UNIQUE (fusion ex-/cabinet/setup + /register).
+// Champs minimaux : nom du cabinet + email + mot de passe. Self-signup ⇒
+// firm_member (O1). Design system unifié.
 // Fix D : si la création du cabinet échoue, erreur visible + blocage, retry sans
 // recréer le compte Firebase (pas de compte incohérent).
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Eye, EyeOff, Lock, Mail, User } from "lucide-react";
+import { AlertCircle, Building2, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { applyAccountSetup, AccountSetupError } from "@/lib/auth/applyAccountSetup";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
@@ -33,20 +32,18 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
   const router = useRouter();
   const authCreatedRef = useRef(false);
 
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
+  const [firmName, setFirmName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [acceptedCgu, setAcceptedCgu] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   function validate(): string | null {
-    if (!firstName.trim() || !lastName.trim()) return "Prénom et nom requis.";
+    if (!firmName.trim()) return "Le nom du cabinet est requis.";
+    if (firmName.trim().length > 120) return "Nom du cabinet trop long (max 120).";
     if (!emailValid(email)) return "Adresse email invalide.";
     if (password.length < 8) return "Mot de passe : 8 caractères minimum.";
-    if (!acceptedCgu) return "Vous devez accepter les conditions d'utilisation.";
     return null;
   }
 
@@ -67,9 +64,9 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
         await firebaseAuthGateway.register({
           email: email.trim(),
           password,
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          companyName: "",
+          firstName: "",
+          lastName: "",
+          companyName: firmName.trim(),
           siren: "",
           companySize: "",
           sector: "",
@@ -77,10 +74,10 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
         });
         authCreatedRef.current = true;
       }
-      // 2) Configuration : self-signup → création du cabinet (lève si échec, D).
-      await applyAccountSetup();
-      // 3) Destination : reprise de l'onboarding cabinet (connexion) si fournie,
-      //    sinon routeur unique.
+      // 2) Création du cabinet (atomique côté serveur ; lève si échec — fix D).
+      await applyAccountSetup(firmName.trim());
+      // 3) Destination : reprise onboarding cabinet (connexion) si fournie, sinon
+      //    routeur unique (firm_member, onboarding non terminé → connexion).
       const dest =
         next && next.startsWith("/")
           ? next
@@ -112,44 +109,31 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
         <p className="vy-subtitle">Quelques secondes pour démarrer sur Vyzor.</p>
 
         <form onSubmit={handleSubmit} noValidate>
-          <div className="vy-row">
-            <div className="vy-field">
-              <User className="vy-field-icon" size={18} aria-hidden />
-              <input value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder="Prénom" autoComplete="given-name" />
-            </div>
-            <div className="vy-field">
-              <input value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="Nom" autoComplete="family-name" />
-            </div>
+          <label className="vy-label" htmlFor="vy-firm">Nom du cabinet</label>
+          <div className="vy-field">
+            <Building2 className="vy-field-icon" size={18} aria-hidden />
+            <input id="vy-firm" value={firmName} onChange={(e) => setFirmName(e.target.value)}
+              placeholder="Cabinet Durand & Associés" autoComplete="organization" required />
           </div>
 
-          <div className="vy-field vy-mt">
+          <label className="vy-label vy-mt" htmlFor="vy-email">Email</label>
+          <div className="vy-field">
             <Mail className="vy-field-icon" size={18} aria-hidden />
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="vous@cabinet.fr" autoComplete="email" />
+            <input id="vy-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
+              placeholder="vous@cabinet.fr" autoComplete="email" required />
           </div>
 
-          <div className="vy-field vy-mt">
+          <label className="vy-label vy-mt" htmlFor="vy-password">Mot de passe</label>
+          <div className="vy-field">
             <Lock className="vy-field-icon" size={18} aria-hidden />
-            <input
-              type={showPassword ? "text" : "password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Mot de passe (8 caractères min.)"
-              autoComplete="new-password"
-            />
+            <input id="vy-password" type={showPassword ? "text" : "password"} value={password}
+              onChange={(e) => setPassword(e.target.value)} placeholder="8 caractères minimum"
+              autoComplete="new-password" required />
             <button type="button" className="vy-eye" onClick={() => setShowPassword((s) => !s)}
               aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}>
               {showPassword ? <EyeOff size={17} aria-hidden /> : <Eye size={17} aria-hidden />}
             </button>
           </div>
-
-          <label className="vy-cgu">
-            <input type="checkbox" checked={acceptedCgu} onChange={(e) => setAcceptedCgu(e.target.checked)} />
-            <span>
-              J&apos;accepte les{" "}
-              <a href="/cgu" target="_blank" rel="noreferrer">conditions d&apos;utilisation</a> et la{" "}
-              <a href="/privacy" target="_blank" rel="noreferrer">politique de confidentialité</a>.
-            </span>
-          </label>
 
           {error && (
             <div className="vy-error" role="alert">
@@ -176,22 +160,18 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
         .vy-eyebrow { font-size: 11px; letter-spacing: 2px; color: #c5a059; font-weight: 600; margin: 0 0 8px; }
         .vy-title { color: #fff; font-size: 26px; font-weight: 600; margin: 0 0 6px; letter-spacing: -0.5px; }
         .vy-subtitle { color: #9ca3af; font-size: 14px; margin: 0 0 24px; }
-        .vy-row { display: flex; gap: 12px; }
-        .vy-mt { margin-top: 12px; }
-        .vy-field { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 48px; width: 100%; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); transition: border-color 0.2s, box-shadow 0.2s, background 0.2s; }
+        .vy-label { display: block; color: #9ca3af; font-size: 12px; font-weight: 500; margin-bottom: 8px; }
+        .vy-mt { margin-top: 16px; }
+        .vy-field { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 48px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); transition: border-color 0.2s, box-shadow 0.2s, background 0.2s; }
         .vy-field:focus-within { border-color: rgba(197,160,89,0.6); background: rgba(197,160,89,0.04); box-shadow: 0 0 0 3px rgba(197,160,89,0.12); }
         .vy-field-icon { color: #6b7280; flex-shrink: 0; }
         .vy-field input { flex: 1; background: transparent; border: none; outline: none; color: #fff; font-size: 14px; font-family: inherit; min-width: 0; }
         .vy-field input::placeholder { color: #4b5563; }
         .vy-eye { background: none; border: none; color: #6b7280; cursor: pointer; padding: 4px; display: flex; transition: color 0.2s; }
         .vy-eye:hover { color: #9ca3af; }
-        .vy-cgu { display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; color: #9ca3af; font-size: 12.5px; line-height: 1.55; cursor: pointer; }
-        .vy-cgu input { margin-top: 2px; accent-color: #c5a059; width: 15px; height: 15px; flex-shrink: 0; }
-        .vy-cgu a { color: #c5a059; }
-        .vy-cgu a:hover { text-decoration: underline; }
         .vy-error { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 10px 13px; border-radius: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25); color: #fca5a5; font-size: 13px; }
         .vy-error :global(svg) { flex-shrink: 0; }
-        .vy-submit { width: 100%; height: 50px; margin-top: 22px; border: none; border-radius: 12px; background: linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%); color: #1a1505; font-weight: 600; font-size: 15px; font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(197,160,89,0.25); transition: transform 0.15s, box-shadow 0.25s, filter 0.2s; }
+        .vy-submit { width: 100%; height: 50px; margin-top: 24px; border: none; border-radius: 12px; background: linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%); color: #1a1505; font-weight: 600; font-size: 15px; font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(197,160,89,0.25); transition: transform 0.15s, box-shadow 0.25s, filter 0.2s; }
         .vy-submit:hover:not(:disabled) { box-shadow: 0 0 36px rgba(197,160,89,0.4); filter: brightness(1.05); }
         .vy-submit:active:not(:disabled) { transform: scale(0.985); }
         .vy-submit:disabled { opacity: 0.7; cursor: default; }

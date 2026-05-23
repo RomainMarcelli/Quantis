@@ -1,15 +1,10 @@
 // app/cabinet/setup/page.tsx
-// Étape PRÉ-signup du parcours cabinet : nom du cabinet (+ nombre estimé de
-// dossiers), stockés en localStorage et consommés après signup par
-// applyAccountSetup (via VyzorSignupPage) pour créer la Firm.
-// CabinetSetupForm fournit son propre fond (AuthBackground) — pas de wrapper.
-import { AccountTypeGuard } from "@/components/auth/AccountTypeGuard";
-import { CabinetSetupForm } from "@/components/cabinet/CabinetSetupForm";
+// Fusionné avec la création de compte : le nom du cabinet est désormais saisi
+// directement sur la page de signup unique (/register, VyzorSignupPage).
+// Toute URL vers /cabinet/setup redirige vers /register.
+import { redirect } from "next/navigation";
+import { ROUTES } from "@/lib/config/routes";
 
 export default function CabinetSetupPage() {
-  return (
-    <AccountTypeGuard publicOnly>
-      <CabinetSetupForm />
-    </AccountTypeGuard>
-  );
+  redirect(ROUTES.SIGNUP);
 }
