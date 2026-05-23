@@ -1,7 +1,7 @@
 // File: app/forgot-password/page.tsx
-// Role: page mot de passe oublié — bascule vers `AuthPage` en mode "forgot".
-import { AuthPage } from "@/components/auth/AuthPage";
+// Role: mot de passe oublié — design system unifié (VyzorForgotPasswordPage).
+import { VyzorForgotPasswordPage } from "@/components/auth/VyzorForgotPasswordPage";
 
 export default function ForgotPasswordPage() {
-  return <AuthPage initialMode="forgot" />;
+  return <VyzorForgotPasswordPage />;
 }
