@@ -140,7 +140,9 @@ export function ActivateView({ token }: { token: string }) {
           ? "Cette invitation a déjà été utilisée."
           : lookup.status === "not_found"
             ? "Invitation introuvable."
-            : lookup.message;
+            : lookup.status === "error"
+              ? lookup.message
+              : "Invitation invalide.";
     return (
       <div className="mx-auto w-full max-w-md text-center">
         <p style={{ color: "#9CA3AF", fontSize: 14 }}>{message}</p>

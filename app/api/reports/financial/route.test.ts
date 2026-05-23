@@ -105,7 +105,7 @@ describe("POST /api/reports/financial — accès par dossier (D2/D3)", () => {
 
   it("isolation — accès refusé (403) si l'utilisateur n'a pas accès au dossier de l'analyse", async () => {
     (requireCompanyAccess as ReturnType<typeof vi.fn>).mockRejectedValue(
-      new CompanyAccessError("pas d'accès", 403),
+      new CompanyAccessError("pas d'accès", 403, "co-X", "dirigeant"),
     );
     const res = await POST(makeRequest());
     expect(res.status).toBe(403);
