@@ -18,7 +18,7 @@ L'app distingue deux types de comptes via `users/{uid}.accountType` :
 **Problème central (à corriger) :** les **deux chemins d'accès ne sont PAS tous les deux implémentés** dans le middleware d'autorisation. `requireCompanyAccess(uid, companyId)` n'autorise que `company.ownerUserId === uid`. Le chemin « membre du cabinet via `firmId` » est laissé en commentaire « Sprint C : à faire ». Conséquence directe combinée au flow d'invitation (qui **réassigne** `ownerUserId` au dirigeant), le cabinet **perd l'accès** aux routes protégées par ce middleware dès qu'une entreprise a accepté son invitation.
 
 **Failles de sécurité identifiées (détail §3.4) :**
-- 🔴 `POST /api/analyses` et `POST /api/pdf-parser` : pas d'authentification serveur, `userId` lu depuis le body non signé → écriture de données comptables sous une identité arbitraire.
+- 🔴 `POST /api/analyses` : pas d'authentification serveur, `userId` lu depuis le body non signé → écriture de données comptables sous une identité arbitraire. (`/api/pdf-parser` était suspecté — **faux positif**, déjà sécurisé : voir D1.)
 - 🔴 `requireCompanyAccess` n'implémente pas le chemin firm_member → cabinet bloqué (403) sur `ai/ask`, `reports/financial`, `sync/trigger` pour ses propres dossiers une fois la propriété transférée.
 - 🟡 `/api/invite/accept` : pas de vérification que l'email du signup == email de l'invitation ; pas de re-vérification `company.firmId == invite.firmId`.
 - 🟡 Routes `reports/dashboard` et autres consommateurs de `resolveCompanyContext` : fallback silencieux sur « 1re company du user » si `companyId` absent.
@@ -31,8 +31,10 @@ L'app distingue deux types de comptes via `users/{uid}.accountType` :
 
 Ces décisions sont **normatives** : elles pilotent les matrices (Phase 1), les tests (Phase 2) et les corrections (Phase 3).
 
-### D1 — Auth serveur obligatoire sur les routes d'écriture (priorité n°1, ferme F1/F2)
-`POST /api/analyses` et `POST /api/pdf-parser` doivent appliquer **le même middleware d'authentification serveur** que les routes déjà protégées (`requireAuthenticatedUser`). **Le `userId` ne doit JAMAIS provenir du body / formData** : il est dérivé du Bearer token Firebase vérifié côté serveur. Tout `userId` présent dans le body est ignoré (ou rejeté). Priorité **n°1** du chantier.
+### D1 — Auth serveur obligatoire sur les routes d'écriture (priorité n°1, ferme F1)
+`POST /api/analyses` doit appliquer **le même middleware d'authentification serveur** que les routes déjà protégées (`requireAuthenticatedUser`). **Le `userId` ne doit JAMAIS provenir du body / formData** : il est dérivé du Bearer token Firebase vérifié côté serveur. Tout `userId` présent dans le body est ignoré (ou rejeté en 403 s'il diverge). Priorité **n°1** du chantier.
+
+> **Correction d'audit : F2 est un FAUX POSITIF.** `POST /api/pdf-parser` est **déjà sécurisé** — il appelle `requireAdmin` puis `resolveAuthenticatedUserId` (vérification Bearer token Firebase, [route.ts:522-534](app/api/pdf-parser/route.ts#L522-L534)), dérive `userId` du token, et rejette un `userId` de formData divergent en 403 ([l.254-260](app/api/pdf-parser/route.ts#L254-L260)). **D1 ne concerne donc que `/api/analyses`.** `pdf-parser` sert de **patron de référence** pour la correction.
 
 ### D2 — `requireCompanyAccess` autorise les DEUX chemins sur le même document (ferme F3/F4)
 Sur le **même document `companies/{companyId}`**, l'accès est accordé si **l'une** des conditions est vraie :
@@ -47,8 +49,20 @@ Le helper doit donc charger le profil `users/{uid}` (pour `accountType` + `firmI
 
 Conséquence sur le flow : `invite/accept` **pose l'accès dirigeant sans retirer l'accès cabinet**. Le transfert de propriété (`ownerUserId ← dirigeant`) reste autorisé, mais `firmId` est **conservé** sur la Company, et c'est le chemin `firm_member && company.firmId === user.firmId` (D2) qui garantit que le cabinet garde l'accès. **Exigence vérifiable : après acceptation, le cabinet ET l'entreprise accèdent tous deux à `ai/ask`, `reports/financial` et `sync/trigger` sur ce dossier.**
 
-### D3 — Données métier scopées par `companyId`, continuité au transfert (exigence, plus une investigation)
-Promue d'« investigation » à **exigence de spec**. Les données métier — en particulier les `analyses` produites par le pipeline (`runAnalysisPipeline`) — doivent être **scopées par `companyId`** (et non par `userId`+`folderName` seul). Action de Phase 2/3 : **vérifier que la migration `userId → companyId` du Sprint A a bien couvert le pipeline d'analyse**. Si ce n'est pas le cas, le corriger. **Cible : les analyses survivent au transfert de propriété sans rupture de continuité** — un dossier vu par le cabinet (avant invitation) montre exactement les mêmes analyses/KPIs après que le dirigeant a pris la propriété.
+### D3 — Données métier scopées par `companyId` seul (Option A validée)
+Promue d'« investigation » à **exigence de spec**. Les données métier — en particulier les `analyses` produites par le pipeline (`runAnalysisPipeline`) — doivent être **scopées par `companyId`**.
+
+**Verdict de l'investigation (tranché) :** le pipeline `runAnalysisPipeline` **ne pose pas `companyId`** sur les uploads publics ([analysisPipeline.ts:30-39](services/analysisPipeline.ts#L30-L39) signature sans `companyId`, [l.177-216](services/analysisPipeline.ts#L177-L216) draft sans `companyId`). La migration Sprint A a backfillé les analyses **existantes** ([scripts/migrate-to-multi-tenant.mts:276](scripts/migrate-to-multi-tenant.mts#L276)) mais les nouvelles analyses d'upload public n'ont pas de `companyId`. → **D3 = patch pipeline + backfill résiduel.**
+
+**Option A retenue (vs garder le double filtre `userId+companyId`).** Les lectures de données de dossier sont **scopées par `companyId` seul** ; le filtre `userId` est **retiré**. L'isolation tenant repose sur `companyId` + le contrôle d'accès en frontière (`requireCompanyAccess`, D2). Raison : le double filtre `userId` est **incompatible avec « source unique, deux chemins »** et se re-casse à chaque écriture cabinet **après** transfert de propriété.
+
+**Périmètre élargi (à traiter dans le même chantier, sinon le bug de continuité devient une faille de fuite) :**
+1. **Firestore Security Rules** — migrer les règles des collections de dossier sur `companyId` + appartenance firm (sinon les rules bloquent encore la lecture cabinet des analyses du dirigeant). Voir [firestore.rules](firestore.rules).
+2. **Audit exhaustif des `where("userId", …)`** sur **toutes** les collections de dossier (pas seulement le portefeuille) : `analyses`, `accounting_entries`, `invoices`, `ledger_accounts`, `contacts`, `journals`, `bank_accounts`, `bank_transactions`, etc.
+3. **`userId` conservé comme métadonnée `createdBy`** (audit/traçabilité), **jamais comme filtre d'accès**.
+4. **Backfill `companyId`** sur les analyses existantes (vérifier la couverture) + **revoir les index composites** `(companyId, userId)` → `companyId` dans [firestore.indexes.json](firestore.indexes.json).
+
+**Cible vérifiable :** un dossier `companyId=X` montre **exactement les mêmes** analyses/KPIs quel que soit le compte qui le consulte (cabinet ou dirigeant), y compris des analyses créées par l'un **et** par l'autre. L'isolation reste stricte : une entreprise ne voit jamais les analyses d'un autre `companyId`.
 
 ### D4 — Durcissement de `invite/accept` (ferme F5)
 À l'acceptation, la route doit vérifier **les deux** :
@@ -169,8 +183,8 @@ Total ~55 routes sous [app/api/](app/api/). Colonnes : **Auth** = `requireAuthen
 | `reports/dashboard` | POST | ✅ | 🟡 fallback | ❌ | companyId optionnel |
 | `invite/[token]` | GET | ❌ (public) | ❌ | ❌ | Lookup public par token (Admin SDK, champs non sensibles) |
 | `invite/accept` | POST | ✅ | ❌ | ✅ (écrit) | Accepte, transfère ownership |
-| **`analyses`** | POST | 🔴 **NON** | ❌ | ❌ | **`userId` depuis body non signé** |
-| **`pdf-parser`** | POST | 🔴 **NON** | ❌ | ❌ | idem |
+| **`analyses`** | POST | 🔴 **NON** | ❌ | ❌ | **`userId` depuis body non signé** (F1) |
+| `pdf-parser` | POST | ✅ (`requireAdmin` + token) | ❌ | ❌ | `userId` du token, rejet 403 si body diverge (F2 = faux positif) |
 | `integrations/{pennylane,bridge,myunisoft,odoo}/*` | POST/GET | ✅ (la plupart) | ❌ | ❌ | Scoping `userId` ; `companyId` parfois en query |
 | `debug/*` | divers | partiel | — | partiel | Endpoints dev/migration (hors prod) |
 | `benchmark`, `auth/send-*`, `pennylane/config`, `connectors/visibility` | — | ❌ (public légitime) | — | — | Public assumé |
@@ -196,7 +210,7 @@ Total ~55 routes sous [app/api/](app/api/). Colonnes : **Auth** = `requireAuthen
 | # | Élément | Constat | Sévérité |
 |---|---|---|---|
 | F1 | `POST /api/analyses` | Aucun `requireAuthenticatedUser` ; `userId` lu du body/formData ([route.ts:47-83](app/api/analyses/route.ts#L47-L83)). Rate-limit + log présents mais pas d'auth. Écriture de données comptables sous identité arbitraire. | 🔴 |
-| F2 | `POST /api/pdf-parser` | Même pattern (`userId` non signé). | 🔴 |
+| ~~F2~~ | `POST /api/pdf-parser` | **FAUX POSITIF (corrigé)** — déjà sécurisé : `requireAdmin` + `resolveAuthenticatedUserId` (Bearer token), `userId` du token, rejet 403 si `userId` formData diverge ([l.254-260](app/api/pdf-parser/route.ts#L254-L260), [l.522-534](app/api/pdf-parser/route.ts#L522-L534)). | ✅ |
 | F3 | `requireCompanyAccess` | Chemin firm_member absent ([l.71-80](services/auth/requireCompanyAccess.ts#L71-L80)). Cabinet → 403 sur `ai/ask`, `reports/financial`, `sync/trigger` pour ses propres dossiers. | 🔴 |
 | F4 | Transfert de propriété | `invite/accept` réassigne `ownerUserId` au dirigeant ([l.73-76](app/api/invite/accept/route.ts#L73-L76)). Combiné à F3, le cabinet perd le seul chemin d'accès qui marchait. Continuité des `analyses` créées par le cabinet à vérifier. | 🔴 |
 | F5 | `invite/accept` | Pas de check `users/{uid}.email === invite.email` ; pas de re-check `company.firmId === invite.firmId`. | 🟡 |
@@ -280,7 +294,7 @@ Légende d'accès : **✅ autorisé** · **⛔ 403/refusé** · **🔒 verrouill
 | Agent IA (`/api/ai/ask`) | ✅ scopé company sélectionnée | ✅ scopé sa company | `requireCompanyAccess` (D2) |
 | Déclencher sync (`/api/sync/trigger`) | ✅ company sélectionnée | ✅ sa company | `requireCompanyAccess` (D2) + ownership connection |
 | Upload analyse (`/api/analyses` POST) | ✅ pour company sélectionnée | ✅ pour sa company | `requireAuthenticatedUser` (D1) — `userId` du token, **jamais du body** |
-| Parse PDF (`/api/pdf-parser` POST) | ✅ | ✅ | `requireAuthenticatedUser` (D1) |
+| Parse PDF (`/api/pdf-parser` POST) | ✅ | ✅ | déjà sécurisé : `requireAdmin` + token (F2 faux positif) |
 | Acceptation invitation (`/api/invite/accept`) | n/a | ✅ (devient owner) | auth + D4 (email + firmId match) |
 | Lecture token (`/api/invite/[token]` GET) | public | public | aucun (champs non sensibles) |
 
