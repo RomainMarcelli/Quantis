@@ -17,7 +17,7 @@ type Body = {
   // valeurs posées par le cabinet (source unique).
   company?: {
     name?: unknown;
-    nafCode?: unknown;
+    sector?: unknown;
     sizeCategory?: unknown;
     financeLevel?: unknown;
   };
@@ -111,15 +111,15 @@ export async function POST(request: NextRequest) {
   );
 
   // 2) Company : transfert de propriété + écrasement des champs édités par le
-  //    dirigeant (name / nafCode / sizeCategory / financeLevel). Source unique.
+  //    dirigeant (name / sector / sizeCategory / financeLevel). Source unique.
   const edits = body.company ?? {};
   const companyPatch: Record<string, unknown> = { ownerUserId: userId, updatedAt: now };
   if (typeof edits.name === "string" && edits.name.trim()) {
     companyPatch.name = edits.name.trim().slice(0, 200);
   }
-  if (typeof edits.nafCode === "string") {
-    const naf = edits.nafCode.trim().slice(0, 20);
-    if (naf) companyPatch.nafCode = naf;
+  if (typeof edits.sector === "string") {
+    const sec = edits.sector.trim().slice(0, 80);
+    if (sec) companyPatch.sector = sec;
   }
   if (typeof edits.sizeCategory === "string" && (SIZE_CATEGORIES as readonly string[]).includes(edits.sizeCategory)) {
     companyPatch.sizeCategory = edits.sizeCategory;

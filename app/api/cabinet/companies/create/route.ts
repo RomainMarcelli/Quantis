@@ -27,7 +27,7 @@ type Body = {
   name?: unknown;
   siren?: unknown;
   provider?: unknown;
-  nafCode?: unknown;
+  sector?: unknown;
   sizeCategory?: unknown;
   financeLevel?: unknown;
 };
@@ -78,7 +78,7 @@ export async function POST(request: NextRequest) {
 
   const siren = typeof body.siren === "string" ? body.siren.replace(/\D/g, "").slice(0, 9) : "";
   const provider = typeof body.provider === "string" ? body.provider : "manual";
-  const nafCode = typeof body.nafCode === "string" ? body.nafCode.trim().slice(0, 20) || undefined : undefined;
+  const sector = typeof body.sector === "string" ? body.sector.trim().slice(0, 80) || undefined : undefined;
   const sizeCategory =
     typeof body.sizeCategory === "string" && (SIZE_CATEGORIES as readonly string[]).includes(body.sizeCategory)
       ? (body.sizeCategory as (typeof SIZE_CATEGORIES)[number])
@@ -112,7 +112,7 @@ export async function POST(request: NextRequest) {
       firmId,
       name,
       siren: siren || undefined,
-      nafCode,
+      sector,
       sizeCategory,
       financeLevel,
       source: resolveSource(provider),

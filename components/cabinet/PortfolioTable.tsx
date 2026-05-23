@@ -20,7 +20,7 @@ export interface PortfolioCompany {
   companyId: string;
   name: string;
   siren?: string | null;
-  nafCode?: string | null;
+  sector?: string | null;
   sizeCategory?: string | null;
   financeLevel?: string | null;
   externalCompanyName?: string | null;
@@ -229,7 +229,7 @@ export function PortfolioTable({
                       {(() => {
                         const meta = [
                           c.siren ? `SIREN ${c.siren}` : null,
-                          c.nafCode ? `NAF ${c.nafCode}` : null,
+                          c.sector || null,
                           c.sizeCategory ? `${c.sizeCategory} sal.` : null,
                         ].filter(Boolean).join("  ·  ");
                         return meta ? (

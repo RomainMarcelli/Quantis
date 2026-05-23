@@ -15,6 +15,7 @@ import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
 import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import { ROUTES } from "@/lib/config/routes";
 import type { CompanySizeCategory, FinanceLevel } from "@/services/companies/types";
+import { SECTOR_OPTIONS } from "@/lib/onboarding/options";
 import { AuthBackground } from "@/components/auth/AuthBackground";
 import { AuthBrand, AuthTrustBadges } from "@/components/auth/authChrome";
 
@@ -41,7 +42,7 @@ type ApiResponse =
       status: "valid";
       companyName: string;
       email: string;
-      nafCode?: string | null;
+      sector?: string | null;
       sizeCategory?: string | null;
       financeLevel?: string | null;
     }
@@ -55,7 +56,7 @@ export function ActivateView({ token }: { token: string }) {
   const [companyName, setCompanyName] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [nafCode, setNafCode] = useState("");
+  const [sector, setSector] = useState("");
   const [sizeCategory, setSizeCategory] = useState<CompanySizeCategory | "">("");
   const [financeLevel, setFinanceLevel] = useState<FinanceLevel | "">("");
   const [submitting, setSubmitting] = useState(false);
@@ -72,7 +73,7 @@ export function ActivateView({ token }: { token: string }) {
           setLookup({ status: "valid", companyName: payload.companyName, email: payload.email });
           // Pré-remplissage depuis le doc Company (saisi par le cabinet).
           setCompanyName(payload.companyName);
-          if (payload.nafCode) setNafCode(payload.nafCode);
+          if (payload.sector) setSector(payload.sector);
           if (payload.sizeCategory) setSizeCategory(payload.sizeCategory as CompanySizeCategory);
           if (payload.financeLevel) setFinanceLevel(payload.financeLevel as FinanceLevel);
         } else if (
@@ -130,7 +131,7 @@ export function ActivateView({ token }: { token: string }) {
           token,
           company: {
             name: companyName.trim(),
-            nafCode: nafCode.trim() || undefined,
+            sector: sector || undefined,
             sizeCategory: sizeCategory || undefined,
             financeLevel: financeLevel || undefined,
           },
@@ -205,9 +206,11 @@ export function ActivateView({ token }: { token: string }) {
                 </button>
               </div>
 
-              <label className="vy-label vy-mt" htmlFor="vy-naf">Code NAF / APE</label>
-              <input id="vy-naf" className="vy-input" value={nafCode} onChange={(e) => setNafCode(e.target.value)}
-                placeholder="62.01Z" maxLength={20} />
+              <label className="vy-label vy-mt" htmlFor="vy-sector">Secteur d&apos;activité</label>
+              <select id="vy-sector" className="vy-input" value={sector} onChange={(e) => setSector(e.target.value)}>
+                <option value="">—</option>
+                {SECTOR_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
 
               <label className="vy-label vy-mt" htmlFor="vy-size">Taille de l&apos;entreprise</label>
               <select id="vy-size" className="vy-input" value={sizeCategory}

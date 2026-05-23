@@ -46,14 +46,14 @@ export async function GET(
 
   // Champs Company pré-remplis par le cabinet (pour pré-remplir /activate).
   // Lecture par companyId de l'invitation (champs non sensibles).
-  let nafCode: string | null = null;
+  let sector: string | null = null;
   let sizeCategory: string | null = null;
   let financeLevel: string | null = null;
   const companyId = typeof data.companyId === "string" ? data.companyId : "";
   if (companyId) {
     const companySnap = await db.collection("companies").doc(companyId).get();
     const c = companySnap.data() ?? {};
-    nafCode = typeof c.nafCode === "string" ? c.nafCode : null;
+    sector = typeof c.sector === "string" ? c.sector : null;
     sizeCategory = typeof c.sizeCategory === "string" ? c.sizeCategory : null;
     financeLevel = typeof c.financeLevel === "string" ? c.financeLevel : null;
   }
@@ -62,7 +62,7 @@ export async function GET(
     status: "valid",
     companyName,
     email,
-    nafCode,
+    sector,
     sizeCategory,
     financeLevel,
   });

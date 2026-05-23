@@ -51,7 +51,7 @@ export async function createCompany(input: CreateCompanyInput): Promise<CompanyR
     firmId: input.firmId,
     name: input.name,
     siren: input.siren,
-    nafCode: input.nafCode,
+    sector: input.sector,
     sizeCategory: input.sizeCategory,
     financeLevel: input.financeLevel,
     externalCompanyId: input.externalCompanyId,

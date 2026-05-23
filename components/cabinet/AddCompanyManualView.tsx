@@ -26,6 +26,7 @@ import { saveAnalysisDraft } from "@/services/analysisStore";
 import { createUserFolder } from "@/services/folderStore";
 import { writeActiveAccountingSource } from "@/services/dataSourcesStore";
 import { isValidSiren, lookupSiren } from "@/lib/onboarding/sirenLookup";
+import { SECTOR_OPTIONS } from "@/lib/onboarding/options";
 import type { CompanySizeCategory, FinanceLevel } from "@/services/companies/types";
 import type { AnalysisDraft } from "@/types/analysis";
 
@@ -51,7 +52,7 @@ export function AddCompanyManualView() {
 
   const [companyName, setCompanyName] = useState("");
   const [siren, setSiren] = useState("");
-  const [nafCode, setNafCode] = useState("");
+  const [sector, setSector] = useState("");
   const [sizeCategory, setSizeCategory] = useState<CompanySizeCategory | "">("");
   const [financeLevel, setFinanceLevel] = useState<FinanceLevel | "">("");
   const [sirenLoading, setSirenLoading] = useState(false);
@@ -73,7 +74,6 @@ export function AddCompanyManualView() {
       // Auto-remplissage : on écrase les champs (le cabinet a saisi un SIREN
       // justement pour récupérer ces infos). Ils restent éditables ensuite.
       if (res.name) setCompanyName(res.name);
-      if (res.nafCode) setNafCode(res.nafCode);
       if (res.sizeCategory) setSizeCategory(res.sizeCategory);
     }, 450);
     return () => {
@@ -124,7 +124,7 @@ export function AddCompanyManualView() {
         body: JSON.stringify({
           name: trimmedName,
           siren: siren.replace(/\D/g, "").slice(0, 9) || null,
-          nafCode: nafCode.trim() || null,
+          sector: sector || null,
           sizeCategory: sizeCategory || null,
           financeLevel,
           provider: sourceProvider,
@@ -290,21 +290,23 @@ export function AddCompanyManualView() {
             />
           </Field>
 
-          <Field id="nafCode" label="Code NAF / APE (optionnel)" hint="Auto-rempli depuis le SIREN, modifiable.">
-            <input
-              id="nafCode"
-              type="text"
-              value={nafCode}
-              onChange={(e) => setNafCode(e.target.value)}
-              placeholder="62.01Z"
-              maxLength={20}
+          <Field id="sector" label="Secteur d'activité (optionnel)">
+            <select
+              id="sector"
+              value={sector}
+              onChange={(e) => setSector(e.target.value)}
               className="w-full rounded-lg px-3 py-2 text-sm outline-none"
               style={{
                 border: "1px solid var(--app-border-strong)",
                 backgroundColor: "var(--app-surface-soft)",
                 color: "var(--app-text-primary)",
               }}
-            />
+            >
+              <option value="">—</option>
+              {SECTOR_OPTIONS.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
           </Field>
 
           <Field id="sizeCategory" label="Taille (optionnel)">

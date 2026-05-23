@@ -58,8 +58,8 @@ export interface CompanyRecord {
   firmId?: string;
   name: string;
   siren?: string;
-  /** Code NAF / APE (ex. "62.01Z"). Auto-rempli depuis le SIREN, éditable. */
-  nafCode?: string;
+  /** Secteur d'activité (dropdown SECTOR_OPTIONS, saisi manuellement). */
+  sector?: string;
   /** Tranche d'effectif (bucket). Auto-remplie depuis le SIREN, éditable. */
   sizeCategory?: CompanySizeCategory;
   /** Niveau finance du dirigeant — pilote la vulgarisation IA / rendus. */

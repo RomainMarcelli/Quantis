@@ -6,7 +6,6 @@ import type { CompanySizeCategory } from "@/services/companies/types";
 
 export type SirenLookupResult = {
   name: string | null;
-  nafCode: string | null;
   sizeCategory: CompanySizeCategory | null;
 };
 
@@ -27,9 +26,7 @@ const TRANCHE_TO_CATEGORY: Record<string, CompanySizeCategory> = {
 type ApiCompany = {
   nom_raison_sociale?: string | null;
   nom_complet?: string | null;
-  activite_principale?: string | null;
   tranche_effectif_salarie?: string | null;
-  siege?: { activite_principale?: string | null } | null;
 };
 
 /**
@@ -50,7 +47,6 @@ export async function lookupSiren(siren: string): Promise<SirenLookupResult | nu
     const tranche = c.tranche_effectif_salarie ?? "";
     return {
       name: c.nom_raison_sociale || c.nom_complet || null,
-      nafCode: c.siege?.activite_principale || c.activite_principale || null,
       sizeCategory: TRANCHE_TO_CATEGORY[tranche] ?? null,
     };
   } catch {
