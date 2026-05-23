@@ -1,10 +1,7 @@
 // File: components/cabinet/FirmConnectPage.tsx
-// Role: page client de connexion OAuth Pennylane Firm (Sprint C Tâche 3).
-// Bouton qui POST /api/cabinet/oauth/start → récupère authorizeUrl →
-// window.location.href = authorizeUrl.
-//
-// Affiche aussi les erreurs renvoyées par le callback via query params
-// (?error=oauth_failed&detail=...).
+// Role: connexion OAuth Pennylane Firm (cabinet) — design system unifié.
+// Bouton → POST /api/cabinet/oauth/start → authorizeUrl → redirection.
+// Affiche les erreurs du callback (?error=...). Mock dev conservé.
 "use client";
 
 import { useState } from "react";
@@ -12,6 +9,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Building2, Loader2, Sparkles } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { ROUTES } from "@/lib/config/routes";
+import { AuthBackground } from "@/components/auth/AuthBackground";
+import { AuthBrand } from "@/components/auth/authChrome";
 
 const ERROR_MESSAGES: Record<string, string> = {
   user_denied: "Vous avez refusé l'autorisation sur Pennylane.",
@@ -41,7 +40,6 @@ export function FirmConnectPage() {
         headers: { Authorization: `Bearer ${idToken}` },
       });
       if (!res.ok) throw new Error("Failed to get OAuth URL");
-
       const { authorizeUrl } = (await res.json()) as { authorizeUrl: string };
       window.location.href = authorizeUrl;
     } catch {
@@ -50,8 +48,7 @@ export function FirmConnectPage() {
     }
   }
 
-  // Mock dev — simule le retour OAuth Firm et seed Firestore avec 3 dossiers fictifs.
-  // Visible uniquement si NEXT_PUBLIC_MOCK_OAUTH_ENABLED === "true".
+  // Mock dev — simule le retour OAuth Firm et seed 3 dossiers fictifs.
   async function startMockOAuth() {
     setError(null);
     setBusy(true);
@@ -78,136 +75,81 @@ export function FirmConnectPage() {
   const mockEnabled = process.env.NEXT_PUBLIC_MOCK_OAUTH_ENABLED === "true";
 
   return (
-    <div className="mx-auto w-full max-w-2xl py-8">
-      <div
-        className="rounded-2xl p-8"
-        style={{
-          backgroundColor: "rgb(var(--app-card-bg-rgb, 15 15 18) / 85%)",
-          border: "1px solid var(--app-border)",
-          backdropFilter: "blur(24px)",
-        }}
-      >
-        <span
-          className="inline-flex h-14 w-14 items-center justify-center rounded-2xl"
-          style={{
-            backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 14%)",
-            color: "var(--app-brand-gold-deep)",
-          }}
-        >
-          <Building2 className="h-7 w-7" />
-        </span>
-        <h1
-          className="mt-5 text-2xl font-semibold"
-          style={{ color: "var(--app-text-primary)" }}
-        >
-          Connecter votre cabinet Pennylane
-        </h1>
-        <p className="mt-2 text-sm leading-relaxed" style={{ color: "var(--app-text-secondary)" }}>
-          Nous allons vous rediriger vers Pennylane pour vous identifier en tant qu&apos;expert-comptable.
+    <AuthBackground>
+      <main className="vy-card" role="main">
+        <AuthBrand marginBottom={24} />
+
+        <span className="vy-hero-icon"><Building2 size={26} aria-hidden /></span>
+        <h1 className="vy-title">Connecter votre cabinet Pennylane</h1>
+        <p className="vy-subtitle">
+          Vous serez redirigé vers Pennylane pour vous identifier en tant qu&apos;expert-comptable.
           Vous accorderez à Vyzor un accès <strong>lecture seule</strong> à vos dossiers clients
           (écritures, comptes, factures). Aucune écriture côté Pennylane.
         </p>
 
-        <div className="mt-5 rounded-xl p-4" style={{ backgroundColor: "var(--app-surface-soft)" }}>
-          <p className="text-xs uppercase tracking-wider" style={{ color: "var(--app-text-tertiary)" }}>
-            Étapes
-          </p>
-          <ol className="mt-2 space-y-1.5 text-sm" style={{ color: "var(--app-text-secondary)" }}>
+        <div className="vy-steps">
+          <p className="vy-steps-label">Étapes</p>
+          <ol>
             <li>1. Authentification sur Pennylane</li>
-            <li>2. Autorisation des 11 scopes lecture seule</li>
-            <li>3. Sélection des dossiers à activer dans Vyzor</li>
-            <li>4. Accès à votre portefeuille de cabinets</li>
+            <li>2. Autorisation des scopes lecture seule</li>
+            <li>3. Sélection des dossiers à activer</li>
+            <li>4. Accès à votre portefeuille</li>
           </ol>
         </div>
 
-        {errorMessage ? (
-          <p
-            className="mt-4 rounded-lg p-3 text-xs"
-            style={{
-              backgroundColor: "rgb(var(--app-danger-rgb, 239 68 68) / 10%)",
-              color: "var(--app-danger, #EF4444)",
-              border: "1px solid rgb(var(--app-danger-rgb, 239 68 68) / 30%)",
-            }}
-          >
-            {errorMessage}
-          </p>
-        ) : null}
-        {error ? (
-          <p className="mt-3 text-xs" style={{ color: "var(--app-danger, #EF4444)" }}>
-            {error}
-          </p>
-        ) : null}
+        {errorMessage ? <div className="vy-error">{errorMessage}</div> : null}
+        {error ? <div className="vy-error">{error}</div> : null}
 
         {mockEnabled ? (
-          <div
-            className="mt-5 rounded-xl p-4"
-            style={{
-              backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 8%)",
-              border: "1px dashed rgb(var(--app-brand-gold-deep-rgb) / 40%)",
-            }}
-          >
-            <p
-              className="mb-2 text-[11px] font-semibold uppercase tracking-wider"
-              style={{ color: "var(--app-brand-gold-deep)" }}
-            >
-              ⚠️ Mode mock — données fictives
+          <div className="vy-mock">
+            <p className="vy-mock-label">⚠️ Mode mock — données fictives</p>
+            <p className="vy-mock-desc">
+              Saute l&apos;OAuth réel et seed 3 dossiers fictifs (Boulangerie / Plomberie /
+              Cabinet Médical) pour itérer sur l&apos;UX sans creds Pennylane.
             </p>
-            <p className="mb-3 text-xs" style={{ color: "var(--app-text-secondary)" }}>
-              Saute l&apos;OAuth réel et seed 3 dossiers Pennylane fictifs (Boulangerie / Plomberie /
-              Cabinet Médical) pour itérer sur l&apos;UX cabinet sans creds Pennylane.
-            </p>
-            <button
-              type="button"
-              onClick={() => void startMockOAuth()}
-              disabled={busy}
-              className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition disabled:opacity-50"
-              style={{
-                border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 60%)",
-                color: "var(--app-brand-gold-deep)",
-                backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 18%)",
-              }}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              {busy ? "Simulation…" : "Simuler connexion (mock)"}
+            <button type="button" onClick={() => void startMockOAuth()} disabled={busy} className="vy-mock-btn">
+              <Sparkles size={14} aria-hidden /> {busy ? "Simulation…" : "Simuler connexion (mock)"}
             </button>
           </div>
         ) : null}
 
-        <div className="mt-6 flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => router.push(ROUTES.CABINET_PORTFOLIO)}
-            disabled={busy}
-            className="rounded-lg px-3 py-2 text-xs transition disabled:opacity-50"
-            style={{
-              border: "1px solid var(--app-border)",
-              color: "var(--app-text-secondary)",
-            }}
-          >
-            Retour
+        <div className="vy-actions">
+          <button type="button" onClick={() => router.push(ROUTES.CABINET_PORTFOLIO)} disabled={busy} className="vy-ghost">
+            Plus tard
           </button>
-          <button
-            type="button"
-            onClick={() => void startOAuth()}
-            disabled={busy}
-            className="ml-auto inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition disabled:opacity-50"
-            style={{
-              border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
-              color: "var(--app-brand-gold-deep)",
-              backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
-            }}
-          >
-            {busy ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Redirection…
-              </>
-            ) : (
-              "Connecter Pennylane →"
-            )}
+          <button type="button" onClick={() => void startOAuth()} disabled={busy} className="vy-submit">
+            {busy ? <span className="vy-spinner" aria-hidden /> : <>Connecter Pennylane</>}
           </button>
         </div>
-      </div>
-    </div>
+      </main>
+
+      <style jsx>{`
+        .vy-card { width: 100%; max-width: 560px; padding: 36px 38px; border-radius: 22px; background: rgba(15,15,18,0.75); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border: 1px solid rgba(197,160,89,0.18); box-shadow: 0 0 52px rgba(197,160,89,0.06), 0 28px 64px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.05); animation: vy-card-in 0.6s cubic-bezier(0.16, 1, 0.3, 1); }
+        @keyframes vy-card-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+        .vy-hero-icon { display: inline-flex; width: 50px; height: 50px; align-items: center; justify-content: center; border-radius: 14px; color: #c5a059; background: rgba(197,160,89,0.10); border: 1px solid rgba(197,160,89,0.25); margin-bottom: 16px; }
+        .vy-title { color: #fff; font-size: 24px; font-weight: 600; margin: 0 0 8px; letter-spacing: -0.4px; }
+        .vy-subtitle { color: #9ca3af; font-size: 14px; line-height: 1.65; margin: 0 0 20px; }
+        .vy-subtitle strong { color: #d1d5db; font-weight: 500; }
+        .vy-steps { border-radius: 12px; padding: 14px 16px; background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); margin-bottom: 18px; }
+        .vy-steps-label { font-size: 11px; letter-spacing: 1.4px; text-transform: uppercase; color: #6b7280; margin: 0 0 8px; }
+        .vy-steps ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; color: #9ca3af; font-size: 13.5px; }
+        .vy-error { margin-bottom: 14px; padding: 10px 13px; border-radius: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25); color: #fca5a5; font-size: 13px; }
+        .vy-mock { border-radius: 12px; padding: 14px 16px; margin-bottom: 18px; background: rgba(197,160,89,0.08); border: 1px dashed rgba(197,160,89,0.4); }
+        .vy-mock-label { font-size: 11px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: #c5a059; margin: 0 0 6px; }
+        .vy-mock-desc { font-size: 12.5px; color: #9ca3af; line-height: 1.55; margin: 0 0 12px; }
+        .vy-mock-btn { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: 9px; font-size: 12.5px; font-weight: 500; font-family: inherit; cursor: pointer; color: #c5a059; background: rgba(197,160,89,0.14); border: 1px solid rgba(197,160,89,0.45); }
+        .vy-mock-btn:disabled { opacity: 0.5; cursor: default; }
+        .vy-actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+        .vy-ghost { padding: 0 16px; height: 48px; border-radius: 12px; font-size: 13px; font-family: inherit; cursor: pointer; color: #9ca3af; background: transparent; border: 1px solid rgba(255,255,255,0.08); }
+        .vy-ghost:hover:not(:disabled) { color: #fff; border-color: rgba(255,255,255,0.15); }
+        .vy-submit { flex: 1; height: 48px; border: none; border-radius: 12px; background: linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%); color: #1a1505; font-weight: 600; font-size: 15px; font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(197,160,89,0.25); transition: transform 0.15s, box-shadow 0.25s, filter 0.2s; }
+        .vy-submit:hover:not(:disabled) { box-shadow: 0 0 36px rgba(197,160,89,0.4); filter: brightness(1.05); }
+        .vy-submit:active:not(:disabled) { transform: scale(0.985); }
+        .vy-submit:disabled, .vy-ghost:disabled { opacity: 0.7; cursor: default; }
+        .vy-spinner { width: 18px; height: 18px; border: 2px solid rgba(26,21,5,0.3); border-top-color: #1a1505; border-radius: 50%; animation: vy-spin 0.7s linear infinite; }
+        @keyframes vy-spin { to { transform: rotate(360deg); } }
+        @media (max-width: 560px) { .vy-card { padding: 28px 22px; } }
+      `}</style>
+    </AuthBackground>
   );
 }

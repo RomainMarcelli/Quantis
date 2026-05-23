@@ -7,15 +7,14 @@ import { FirmConnectPage } from "@/components/cabinet/FirmConnectPage";
 import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 
 export default function CabinetOnboardingConnectPage() {
+  // FirmConnectPage fournit son propre fond (AuthBackground) — pas de wrapper.
   return (
-    <main className="premium-analysis-root relative min-h-screen w-full px-4 py-12">
-      <AuthGate>
-        <AccountTypeGuard allowed={[ACCOUNT_TYPES.FIRM_MEMBER]}>
-          <Suspense fallback={null}>
-            <FirmConnectPage />
-          </Suspense>
-        </AccountTypeGuard>
-      </AuthGate>
-    </main>
+    <AuthGate>
+      <AccountTypeGuard allowed={[ACCOUNT_TYPES.FIRM_MEMBER]}>
+        <Suspense fallback={null}>
+          <FirmConnectPage />
+        </Suspense>
+      </AccountTypeGuard>
+    </AuthGate>
   );
 }
