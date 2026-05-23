@@ -1,14 +1,15 @@
 // File: components/auth/InviteAcceptView.tsx
-// Landing d'invitation entreprise (/invite/[token]) — refonte visuelle Romain,
-// branchée sur notre flux : lookup public GET /api/invite/[token] (états
-// valid/expired/used/not_found gérés), puis "Activer mon accès" → /activate?token=
-// (page dédiée de création de mot de passe). Icônes lucide (Tabler non chargé).
+// Landing d'invitation entreprise (/invite/[token]) — design system unifié
+// (<AuthBackground> + marque partagée). Lookup public GET /api/invite/[token]
+// (états valid/expired/used/not_found), puis "Activer mon accès" → /activate?token=.
 "use client";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Building2, Check, Clock, Copy, Loader2 } from "lucide-react";
 import { ROUTES } from "@/lib/config/routes";
+import { AuthBackground } from "@/components/auth/AuthBackground";
+import { AuthBrand } from "@/components/auth/authChrome";
 
 type InviteState =
   | { status: "loading" }
@@ -79,24 +80,9 @@ export function InviteAcceptView({ token }: { token: string }) {
   }
 
   return (
-    <div className="vy-inv">
-      <div className="vy-inv-grid" aria-hidden />
-      <div className="vy-inv-glow vy-inv-glow-1" aria-hidden />
-      <div className="vy-inv-glow vy-inv-glow-2" aria-hidden />
-      <div className="vy-inv-vignette" aria-hidden />
-
+    <AuthBackground>
       <main className="vy-inv-card" role="main">
-        <div className="vy-inv-brand">
-          <div className="vy-inv-mark">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
-              <circle cx="12" cy="12" r="9" stroke="#C5A059" strokeWidth="1.6" />
-              <circle cx="12" cy="12" r="3" fill="#C5A059" />
-              <path d="M18 18l3.5 3.5" stroke="#C5A059" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-          </div>
-          <span className="vy-inv-wordmark">VYZOR</span>
-        </div>
-
+        <AuthBrand />
         <div className="vy-inv-sep" aria-hidden />
 
         {state.status === "loading" ? (
@@ -185,19 +171,8 @@ export function InviteAcceptView({ token }: { token: string }) {
       </main>
 
       <style jsx>{`
-        .vy-inv { position: relative; min-height: 100vh; width: 100%; display: flex; align-items: center; justify-content: center; padding: 32px 24px; background: #09090b; overflow: hidden; font-family: "Inter", system-ui, -apple-system, sans-serif; }
-        .vy-inv-grid { position: absolute; inset: -2px; background-image: linear-gradient(rgba(255,255,255,0.028) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.028) 1px, transparent 1px); background-size: 48px 48px; mask-image: radial-gradient(circle at 50% 45%, #000 0%, #000 30%, transparent 75%); -webkit-mask-image: radial-gradient(circle at 50% 45%, #000 0%, #000 30%, transparent 75%); animation: vy-inv-drift 32s linear infinite; }
-        @keyframes vy-inv-drift { to { background-position: 48px 48px, 48px 48px; } }
-        .vy-inv-glow { position: absolute; border-radius: 50%; filter: blur(48px); pointer-events: none; }
-        .vy-inv-glow-1 { top: -100px; right: -60px; width: 480px; height: 480px; background: radial-gradient(circle, rgba(197,160,89,0.16), rgba(197,160,89,0) 70%); animation: vy-inv-pulse 8s ease-in-out infinite; }
-        .vy-inv-glow-2 { bottom: -120px; left: -60px; width: 400px; height: 400px; background: radial-gradient(circle, rgba(197,160,89,0.09), rgba(197,160,89,0) 70%); animation: vy-inv-pulse 11s ease-in-out infinite 2s; }
-        @keyframes vy-inv-pulse { 0%, 100% { opacity: 0.5; transform: scale(1); } 50% { opacity: 1; transform: scale(1.07); } }
-        .vy-inv-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.6) 100%); }
-        .vy-inv-card { position: relative; z-index: 1; width: 100%; max-width: 520px; padding: 36px 38px; border-radius: 22px; background: rgba(15,15,18,0.75); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border: 1px solid rgba(197,160,89,0.18); box-shadow: 0 0 52px rgba(197,160,89,0.06), 0 28px 64px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.05); animation: vy-inv-in 0.65s cubic-bezier(0.16, 1, 0.3, 1); }
+        .vy-inv-card { width: 100%; max-width: 520px; padding: 36px 38px; border-radius: 22px; background: rgba(15,15,18,0.75); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border: 1px solid rgba(197,160,89,0.18); box-shadow: 0 0 52px rgba(197,160,89,0.06), 0 28px 64px rgba(0,0,0,0.55), inset 0 1px 0 rgba(255,255,255,0.05); animation: vy-inv-in 0.65s cubic-bezier(0.16, 1, 0.3, 1); }
         @keyframes vy-inv-in { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
-        .vy-inv-brand { display: flex; align-items: center; gap: 9px; margin-bottom: 24px; }
-        .vy-inv-mark { width: 30px; height: 30px; border-radius: 8px; border: 1px solid rgba(197,160,89,0.4); background: rgba(197,160,89,0.06); display: flex; align-items: center; justify-content: center; }
-        .vy-inv-wordmark { color: #fff; font-weight: 600; letter-spacing: 2.5px; font-size: 14px; }
         .vy-inv-sep { width: 100%; height: 1px; background: rgba(255,255,255,0.06); margin-bottom: 28px; }
         .vy-inv-loading { display: flex; justify-content: center; padding: 24px 0; color: #9ca3af; }
         .vy-inv-spin { animation: vy-inv-spin 0.8s linear infinite; }
@@ -226,8 +201,8 @@ export function InviteAcceptView({ token }: { token: string }) {
         .vy-inv-copy { flex-shrink: 0; width: 30px; height: 30px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); background: rgba(255,255,255,0.03); color: #9ca3af; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: background 0.2s, color 0.2s, border-color 0.2s; }
         .vy-inv-copy:hover { background: rgba(197,160,89,0.08); color: #c5a059; border-color: rgba(197,160,89,0.25); }
         @media (max-width: 560px) { .vy-inv-card { padding: 28px 22px; } .vy-inv-title { font-size: 24px; } .vy-inv-fallback-url { font-size: 10px; } }
-        @media (prefers-reduced-motion: reduce) { .vy-inv-grid, .vy-inv-glow-1, .vy-inv-glow-2, .vy-inv-card, .vy-inv-cursor, .vy-inv-spin { animation: none; } }
+        @media (prefers-reduced-motion: reduce) { .vy-inv-card, .vy-inv-cursor, .vy-inv-spin { animation: none; } }
       `}</style>
-    </div>
+    </AuthBackground>
   );
 }

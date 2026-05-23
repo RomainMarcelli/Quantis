@@ -1,22 +1,22 @@
 // File: components/auth/VyzorLoginPage.tsx
-// Page de connexion (refonte visuelle Romain), ADAPTÉE à l'architecture Vyzor :
-//  - auth via firebaseAuthGateway.signIn (gère la session + lève
-//    auth/email-not-verified → garde email),
+// Page de connexion (design system unifié), branchée sur l'archi Vyzor :
+//  - fond partagé via <AuthBackground>,
+//  - auth via firebaseAuthGateway.signIn (garde email vérifié),
 //  - destination via le routeur unique resolvePostAuthDestination (O2),
-//  - "Créer un compte" → /cabinet/setup (signup cabinet, O1),
-//  - "Oublié ?" → /forgot-password.
-// Icônes : lucide-react (Tabler n'est pas chargé dans le repo).
+//  - "Créer un compte" → /cabinet/setup, "Oublié ?" → /forgot-password.
 "use client";
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { doc, getDoc } from "firebase/firestore";
-import { AlertCircle, Eye, EyeOff, Lock, Mail, MapPin, ShieldCheck } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { firestoreDb } from "@/lib/firebase";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
 import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
 import { ROUTES } from "@/lib/config/routes";
+import { AuthBackground } from "@/components/auth/AuthBackground";
+import { AuthBrand, AuthTrustBadges } from "@/components/auth/authChrome";
 
 const FIREBASE_ERROR_FR: Record<string, string> = {
   "auth/invalid-email": "Adresse email invalide.",
@@ -82,23 +82,9 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
   }
 
   return (
-    <div className="vyzor-login">
-      <div className="vy-grid" aria-hidden />
-      <div className="vy-glow vy-glow-1" aria-hidden />
-      <div className="vy-glow vy-glow-2" aria-hidden />
-      <div className="vy-vignette" aria-hidden />
-
+    <AuthBackground>
       <main className="vy-card" role="main">
-        <div className="vy-brand">
-          <div className="vy-brand-mark">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden>
-              <circle cx="12" cy="12" r="9" stroke="#C5A059" strokeWidth="1.6" />
-              <circle cx="12" cy="12" r="3" fill="#C5A059" />
-              <path d="M18 18l3.5 3.5" stroke="#C5A059" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-          </div>
-          <span className="vy-brand-name">VYZOR</span>
-        </div>
+        <AuthBrand marginBottom={32} />
 
         <p className="vy-eyebrow">COCKPIT FINANCIER</p>
         <h1 className="vy-title">Connexion</h1>
@@ -176,27 +162,12 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
           </button>
         </p>
 
-        <div className="vy-badges">
-          <span><Lock size={13} aria-hidden /> AES-256</span>
-          <span><ShieldCheck size={13} aria-hidden /> RGPD</span>
-          <span><MapPin size={13} aria-hidden /> Hébergé en France</span>
-        </div>
+        <AuthTrustBadges />
       </main>
 
       <style jsx>{`
-        .vyzor-login { position: relative; min-height: 100vh; width: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; background: #09090b; overflow: hidden; font-family: "Inter", system-ui, -apple-system, sans-serif; }
-        .vy-grid { position: absolute; inset: -2px; background-image: linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px); background-size: 48px 48px; mask-image: radial-gradient(circle at 50% 45%, #000 0%, #000 35%, transparent 78%); -webkit-mask-image: radial-gradient(circle at 50% 45%, #000 0%, #000 35%, transparent 78%); animation: vy-grid-drift 32s linear infinite; }
-        @keyframes vy-grid-drift { 0% { background-position: 0 0, 0 0; } 100% { background-position: 48px 48px, 48px 48px; } }
-        .vy-glow { position: absolute; border-radius: 50%; filter: blur(40px); pointer-events: none; }
-        .vy-glow-1 { top: -140px; right: -80px; width: 460px; height: 460px; background: radial-gradient(circle, rgba(197,160,89,0.22), rgba(197,160,89,0) 70%); animation: vy-pulse 7s ease-in-out infinite; }
-        .vy-glow-2 { bottom: -160px; left: -90px; width: 420px; height: 420px; background: radial-gradient(circle, rgba(197,160,89,0.12), rgba(197,160,89,0) 70%); animation: vy-pulse 9s ease-in-out infinite 1.5s; }
-        @keyframes vy-pulse { 0%, 100% { opacity: 0.55; transform: scale(1); } 50% { opacity: 1; transform: scale(1.08); } }
-        .vy-vignette { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.55) 100%); }
-        .vy-card { position: relative; z-index: 1; width: 100%; max-width: 400px; padding: 40px 36px; border-radius: 22px; background: rgba(15,15,18,0.72); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border: 1px solid rgba(197,160,89,0.22); box-shadow: 0 0 48px rgba(197,160,89,0.08), 0 24px 60px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.05); animation: vy-card-in 0.6s cubic-bezier(0.16, 1, 0.3, 1); }
+        .vy-card { width: 100%; max-width: 400px; padding: 40px 36px; border-radius: 22px; background: rgba(15,15,18,0.72); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border: 1px solid rgba(197,160,89,0.20); box-shadow: 0 0 48px rgba(197,160,89,0.07), 0 24px 60px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.05); animation: vy-card-in 0.6s cubic-bezier(0.16, 1, 0.3, 1); }
         @keyframes vy-card-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
-        .vy-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 32px; }
-        .vy-brand-mark { width: 34px; height: 34px; border-radius: 9px; border: 1px solid rgba(197,160,89,0.45); display: flex; align-items: center; justify-content: center; background: rgba(197,160,89,0.06); }
-        .vy-brand-name { color: #fff; font-weight: 600; letter-spacing: 2.5px; font-size: 16px; }
         .vy-eyebrow { font-size: 11px; letter-spacing: 2px; color: #c5a059; font-weight: 600; margin: 0 0 8px; }
         .vy-title { color: #fff; font-size: 28px; font-weight: 600; margin: 0 0 6px; letter-spacing: -0.5px; }
         .vy-subtitle { color: #9ca3af; font-size: 14px; margin: 0 0 28px; }
@@ -226,10 +197,7 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
         .vy-link { background: none; border: none; color: #c5a059; font-size: inherit; font-family: inherit; cursor: pointer; padding: 0; transition: color 0.2s; }
         .vy-link:hover { color: #d4af6a; text-decoration: underline; }
         .vy-link-sm { font-size: 12px; }
-        .vy-badges { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; margin-top: 26px; padding-top: 20px; border-top: 1px solid rgba(255,255,255,0.06); }
-        .vy-badges span { display: inline-flex; align-items: center; gap: 5px; color: #6b7280; font-size: 11px; }
-        @media (prefers-reduced-motion: reduce) { .vy-grid, .vy-glow-1, .vy-glow-2, .vy-card { animation: none; } }
       `}</style>
-    </div>
+    </AuthBackground>
   );
 }

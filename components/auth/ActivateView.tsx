@@ -1,10 +1,8 @@
 // File: components/auth/ActivateView.tsx
-// Role: page d'ACTIVATION d'un compte entreprise (company_owner) depuis le lien
-// email d'invitation (refonte onboarding, décision : page /activate dédiée).
-// Parcours : lookup du token (GET /api/invite/[token]) → si valide, l'invité
-// crée son mot de passe → register(email DU TOKEN + mdp) → POST /api/invite/accept
-// → routeur unique (cockpit de SA company). L'email est figé par l'invitation
-// (jamais saisi), ce qui garantit la vérif D4 (email signup == invite.email).
+// Activation d'un compte entreprise (company_owner) depuis le lien email
+// (/activate?token=) — design system unifié (<AuthBackground> + carte + marque).
+// Lookup token → création mot de passe (email FIGÉ par l'invitation → garantit
+// la vérif D4) → register + POST /api/invite/accept → routeur unique.
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
@@ -14,11 +12,13 @@ import { firebaseAuthGateway } from "@/services/auth";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
 import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import { ROUTES } from "@/lib/config/routes";
+import { AuthBackground } from "@/components/auth/AuthBackground";
+import { AuthBrand, AuthTrustBadges } from "@/components/auth/authChrome";
 
 type LookupState =
   | { status: "loading" }
   | { status: "valid"; companyName: string; email: string }
-  | { status: "expired" | "used" | "not_found"; companyName?: string }
+  | { status: "expired" | "used" | "not_found" }
   | { status: "error"; message: string };
 
 type ApiResponse =
@@ -29,7 +29,6 @@ type ApiResponse =
 export function ActivateView({ token }: { token: string }) {
   const router = useRouter();
   const [lookup, setLookup] = useState<LookupState>({ status: "loading" });
-
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [password, setPassword] = useState("");
@@ -50,7 +49,7 @@ export function ActivateView({ token }: { token: string }) {
           "status" in payload &&
           (payload.status === "expired" || payload.status === "used" || payload.status === "not_found")
         ) {
-          setLookup({ status: payload.status, companyName: payload.companyName });
+          setLookup({ status: payload.status });
         } else {
           setLookup({ status: "error", message: ("error" in payload && payload.error) || "Réponse inattendue." });
         }
@@ -79,7 +78,6 @@ export function ActivateView({ token }: { token: string }) {
     }
     setSubmitting(true);
     try {
-      // 1) Création du compte Firebase (email FIGÉ par l'invitation).
       await firebaseAuthGateway.register({
         email: lookup.email,
         password,
@@ -91,7 +89,6 @@ export function ActivateView({ token }: { token: string }) {
         sector: "",
         usageObjectives: [],
       });
-      // 2) Acceptation de l'invitation (rattachement à la Company, type figé).
       const idToken = await firebaseAuthGateway.getIdToken();
       if (!idToken) throw new Error("Session indisponible. Réessayez.");
       const res = await fetch(ROUTES.API_INVITE_ACCEPT, {
@@ -103,7 +100,6 @@ export function ActivateView({ token }: { token: string }) {
         const detail = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(detail.error || "Activation impossible. Réessayez.");
       }
-      // 3) Routeur unique → cockpit de SA company.
       router.replace(
         resolvePostAuthDestination({
           authed: true,
@@ -113,87 +109,101 @@ export function ActivateView({ token }: { token: string }) {
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Activation impossible.";
-      // Email déjà utilisé = un compte existe déjà pour cet invité.
       setError(
         /email-already-in-use|already exists/i.test(msg)
           ? "Un compte existe déjà pour cet email. Connectez-vous."
           : msg,
       );
-    } finally {
       setSubmitting(false);
     }
   }
 
-  if (lookup.status === "loading") {
-    return (
-      <div className="grid min-h-[40vh] place-items-center">
-        <Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--app-text-tertiary)" }} />
-      </div>
-    );
-  }
-
-  if (lookup.status !== "valid") {
-    const message =
-      lookup.status === "expired"
-        ? "Cette invitation a expiré. Demandez-en une nouvelle à votre cabinet."
-        : lookup.status === "used"
-          ? "Cette invitation a déjà été utilisée."
-          : lookup.status === "not_found"
-            ? "Invitation introuvable."
-            : lookup.status === "error"
-              ? lookup.message
-              : "Invitation invalide.";
-    return (
-      <div className="mx-auto w-full max-w-md text-center">
-        <p style={{ color: "#9CA3AF", fontSize: 14 }}>{message}</p>
-      </div>
-    );
-  }
+  const invalidMessage =
+    lookup.status === "expired"
+      ? "Cette invitation a expiré. Demandez à votre cabinet d'en envoyer une nouvelle."
+      : lookup.status === "used"
+        ? "Cette invitation a déjà été utilisée. Connectez-vous directement."
+        : lookup.status === "not_found"
+          ? "Invitation introuvable. Vérifiez le lien reçu par email."
+          : lookup.status === "error"
+            ? `Erreur : ${lookup.message}`
+            : "";
 
   return (
-    <div className="mx-auto w-full max-w-md">
-      <div className="mb-6 flex items-center gap-2" style={{ color: "#C5A059" }}>
-        <Building2 className="h-5 w-5" />
-        <span style={{ fontSize: 13 }}>{lookup.companyName}</span>
-      </div>
-      <h1 className="text-white" style={{ fontSize: 26, fontWeight: 700, marginBottom: 6 }}>
-        Activez votre accès
-      </h1>
-      <p style={{ color: "#9CA3AF", fontSize: 14, marginBottom: 20 }}>
-        Créez votre mot de passe pour accéder au cockpit de {lookup.companyName}.
-      </p>
+    <AuthBackground>
+      <main className="vy-card" role="main">
+        <AuthBrand marginBottom={28} />
 
-      <form onSubmit={handleActivate} noValidate>
-        <input type="email" value={lookup.email} readOnly aria-label="Email"
-          className="mb-3 h-11 w-full rounded-lg px-3 text-sm"
-          style={{ border: "1px solid var(--app-border)", color: "#9CA3AF", backgroundColor: "rgba(255,255,255,0.03)" }} />
-        <div className="mb-3 flex gap-3">
-          <input value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder="Prénom"
-            className="h-11 w-full rounded-lg px-3 text-sm text-white"
-            style={{ border: "1px solid var(--app-border)", backgroundColor: "transparent" }} />
-          <input value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="Nom"
-            className="h-11 w-full rounded-lg px-3 text-sm text-white"
-            style={{ border: "1px solid var(--app-border)", backgroundColor: "transparent" }} />
-        </div>
-        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
-          placeholder="Mot de passe (8 caractères min.)" autoComplete="new-password"
-          className="mb-3 h-11 w-full rounded-lg px-3 text-sm text-white"
-          style={{ border: "1px solid var(--app-border)", backgroundColor: "transparent" }} />
-        <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
-          placeholder="Confirmez le mot de passe" autoComplete="new-password"
-          className="mb-4 h-11 w-full rounded-lg px-3 text-sm text-white"
-          style={{ border: "1px solid var(--app-border)", backgroundColor: "transparent" }} />
+        {lookup.status === "loading" ? (
+          <div className="vy-act-loading">
+            <Loader2 className="vy-act-spin" size={22} aria-hidden />
+          </div>
+        ) : lookup.status === "valid" ? (
+          <>
+            <p className="vy-eyebrow">ACTIVATION</p>
+            <h1 className="vy-title">Activez votre accès</h1>
+            <p className="vy-subtitle">
+              <span className="vy-act-company">
+                <Building2 size={14} aria-hidden /> {lookup.companyName}
+              </span>
+              <br />
+              Créez votre mot de passe pour accéder à votre cockpit.
+            </p>
 
-        {error ? (
-          <p className="mb-3" style={{ color: "#F87171", fontSize: 13 }}>{error}</p>
-        ) : null}
+            <form onSubmit={handleActivate} noValidate>
+              <input type="email" value={lookup.email} readOnly aria-label="Email" className="vy-input vy-input-ro" />
+              <div className="vy-row">
+                <input value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder="Prénom" className="vy-input" />
+                <input value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="Nom" className="vy-input" />
+              </div>
+              <input type="password" value={password} onChange={(e) => setPassword(e.target.value)}
+                placeholder="Mot de passe (8 caractères min.)" autoComplete="new-password" className="vy-input" />
+              <input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
+                placeholder="Confirmez le mot de passe" autoComplete="new-password" className="vy-input" />
 
-        <button type="submit" disabled={submitting || !password || !confirm}
-          className="flex h-11 w-full items-center justify-center rounded-lg text-sm font-medium disabled:opacity-50"
-          style={{ backgroundColor: "#C5A059", color: "#0b0b0d" }}>
-          {submitting ? "Activation…" : "Activer mon compte"}
-        </button>
-      </form>
-    </div>
+              {error ? <div className="vy-error" role="alert">{error}</div> : null}
+
+              <button type="submit" className="vy-submit" disabled={submitting || !password || !confirm}>
+                {submitting ? <span className="vy-spinner" aria-hidden /> : <>Activer mon compte</>}
+              </button>
+            </form>
+          </>
+        ) : (
+          <>
+            <p className="vy-eyebrow">ACTIVATION</p>
+            <h1 className="vy-title">Invitation indisponible</h1>
+            <p className="vy-subtitle">{invalidMessage}</p>
+            <button type="button" className="vy-submit" onClick={() => router.push(ROUTES.LOGIN)}>
+              Aller à la connexion
+            </button>
+          </>
+        )}
+
+        <AuthTrustBadges />
+      </main>
+
+      <style jsx>{`
+        .vy-card { width: 100%; max-width: 420px; padding: 38px 36px; border-radius: 22px; background: rgba(15,15,18,0.72); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border: 1px solid rgba(197,160,89,0.20); box-shadow: 0 0 48px rgba(197,160,89,0.07), 0 24px 60px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.05); animation: vy-card-in 0.6s cubic-bezier(0.16, 1, 0.3, 1); }
+        @keyframes vy-card-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+        .vy-act-loading { display: flex; justify-content: center; padding: 28px 0; color: #9ca3af; }
+        .vy-act-spin { animation: vy-act-spin 0.8s linear infinite; }
+        @keyframes vy-act-spin { to { transform: rotate(360deg); } }
+        .vy-eyebrow { font-size: 11px; letter-spacing: 2px; color: #c5a059; font-weight: 600; margin: 0 0 8px; }
+        .vy-title { color: #fff; font-size: 26px; font-weight: 600; margin: 0 0 8px; letter-spacing: -0.5px; }
+        .vy-subtitle { color: #9ca3af; font-size: 14px; line-height: 1.6; margin: 0 0 24px; }
+        .vy-act-company { display: inline-flex; align-items: center; gap: 6px; color: #c5a059; font-weight: 500; }
+        .vy-row { display: flex; gap: 12px; }
+        .vy-input { width: 100%; height: 48px; margin-bottom: 12px; padding: 0 14px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); color: #fff; font-size: 14px; font-family: inherit; outline: none; transition: border-color 0.2s, box-shadow 0.2s, background 0.2s; }
+        .vy-input::placeholder { color: #4b5563; }
+        .vy-input:focus { border-color: rgba(197,160,89,0.6); background: rgba(197,160,89,0.04); box-shadow: 0 0 0 3px rgba(197,160,89,0.12); }
+        .vy-input-ro { color: #9ca3af; cursor: default; }
+        .vy-error { margin-bottom: 12px; padding: 10px 13px; border-radius: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25); color: #fca5a5; font-size: 13px; }
+        .vy-submit { width: 100%; height: 50px; margin-top: 6px; border: none; border-radius: 12px; background: linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%); color: #1a1505; font-weight: 600; font-size: 15px; font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(197,160,89,0.25); transition: transform 0.15s, box-shadow 0.25s, filter 0.2s; }
+        .vy-submit:hover:not(:disabled) { box-shadow: 0 0 36px rgba(197,160,89,0.4); filter: brightness(1.05); }
+        .vy-submit:active:not(:disabled) { transform: scale(0.985); }
+        .vy-submit:disabled { opacity: 0.7; cursor: default; }
+        .vy-spinner { width: 18px; height: 18px; border: 2px solid rgba(26,21,5,0.3); border-top-color: #1a1505; border-radius: 50%; animation: vy-act-spin 0.7s linear infinite; }
+      `}</style>
+    </AuthBackground>
   );
 }

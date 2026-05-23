@@ -18,9 +18,6 @@ export default async function ActivatePage({ searchParams }: ActivatePageProps) 
   // Sans token exploitable, rien à activer → page d'accès.
   if (!token) redirect(ROUTES.HOME);
 
-  return (
-    <main className="premium-analysis-root relative min-h-screen w-full px-4 py-12 md:py-16">
-      <ActivateView token={token} />
-    </main>
-  );
+  // ActivateView fournit son propre fond (AuthBackground) — pas de wrapper.
+  return <ActivateView token={token} />;
 }
