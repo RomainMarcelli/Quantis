@@ -1,8 +1,8 @@
 // File: app/login/page.tsx
-// Role: page de connexion — bascule vers `AuthPage` (layout 2 colonnes,
-// branding gauche + form droit, modes login / register / forgot intégrés).
+// Role: page de connexion — rendu visuel VyzorLoginPage (refonte), branché sur
+// l'architecture d'auth/routage Vyzor (gateway + routeur unique).
 import { AccountTypeGuard } from "@/components/auth/AccountTypeGuard";
-import { AuthPage } from "@/components/auth/AuthPage";
+import { VyzorLoginPage } from "@/components/auth/VyzorLoginPage";
 
 type LoginPageProps = {
   searchParams?: Promise<{
@@ -13,13 +13,13 @@ type LoginPageProps = {
 export default async function LoginPage({ searchParams }: LoginPageProps) {
   const params = (await searchParams) ?? {};
   const rawNext = Array.isArray(params.next) ? params.next[0] ?? "" : params.next ?? "";
-  // postLoginRedirect="" → AuthPage redirige vers le dashboard selon accountType.
-  // Une valeur explicite via ?next= reste honorée (deep-link).
+  // postLoginRedirect="" → destination résolue par le routeur unique selon
+  // accountType. Une valeur explicite via ?next= reste honorée (deep-link).
   const postLoginRedirect = rawNext.startsWith("/") ? rawNext : "";
 
   return (
     <AccountTypeGuard publicOnly>
-      <AuthPage initialMode="login" postLoginRedirect={postLoginRedirect} />
+      <VyzorLoginPage postLoginRedirect={postLoginRedirect} />
     </AccountTypeGuard>
   );
 }

@@ -15,7 +15,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { firebaseAuth, firestoreDb } from "@/lib/firebase";
 import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
-import { AuthPage } from "@/components/auth/AuthPage";
+import { VyzorLoginPage } from "@/components/auth/VyzorLoginPage";
 
 type EntryRedirectProps = {
   nextRedirect: string | null;
@@ -72,9 +72,9 @@ export function EntryRedirect({ nextRedirect }: EntryRedirectProps) {
   }, [router, nextRedirect]);
 
   if (phase === "anon") {
-    // Page d'accès unique (Se connecter / Créer un compte). La Phase 2 raffinera
-    // l'UI (emplacement Google, CTA "Créer un compte" = signup cabinet).
-    return <AuthPage initialMode="login" />;
+    // Page d'accès unique (Se connecter / Créer un compte → /cabinet/setup ;
+    // Google réservé). Le deep-link ?next= est honoré après connexion.
+    return <VyzorLoginPage postLoginRedirect={nextRedirect ?? ""} />;
   }
 
   return (
