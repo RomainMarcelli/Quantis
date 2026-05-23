@@ -233,7 +233,7 @@ function InviteDirigeantModal({
         {inviteUrl ? (
           <div className="mt-4 space-y-3">
             <p className="text-xs font-medium" style={{ color: "var(--app-text-secondary)" }}>
-              Lien d'invitation créé — copiez-le pour l'envoyer au dirigeant :
+              Lien d&apos;invitation créé — copiez-le pour l&apos;envoyer au dirigeant :
             </p>
             <div
               className="rounded-lg p-3"
