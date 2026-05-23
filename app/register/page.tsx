@@ -1,9 +1,9 @@
 // File: app/register/page.tsx
-// Role: page d'inscription — bascule vers `AuthPage` (initialMode register).
-// Les `searchParams` company/sector ne sont plus consommés ici (le nouveau
-// flux d'inscription se limite à nom + email + mot de passe + CGU).
+// Role: création de compte cabinet — rendu VyzorSignupPage (design system,
+// wizard réduit identité + mot de passe + CGU). Le nom du cabinet vient de
+// /cabinet/setup (localStorage). `next` (deep-link) honoré après signup.
 import { AccountTypeGuard } from "@/components/auth/AccountTypeGuard";
-import { AuthPage } from "@/components/auth/AuthPage";
+import { VyzorSignupPage } from "@/components/auth/VyzorSignupPage";
 
 type RegisterPageProps = {
   searchParams?: Promise<{
@@ -14,12 +14,11 @@ type RegisterPageProps = {
 export default async function RegisterPage({ searchParams }: RegisterPageProps) {
   const params = (await searchParams) ?? {};
   const rawNext = Array.isArray(params.next) ? params.next[0] ?? "" : params.next ?? "";
-  // postLoginRedirect="" → AuthPage redirige vers le dashboard selon accountType.
-  const postLoginRedirect = rawNext.startsWith("/") ? rawNext : "";
+  const next = rawNext.startsWith("/") ? rawNext : "";
 
   return (
     <AccountTypeGuard publicOnly>
-      <AuthPage initialMode="register" postLoginRedirect={postLoginRedirect} />
+      <VyzorSignupPage next={next} />
     </AccountTypeGuard>
   );
 }

@@ -1,0 +1,206 @@
+// File: components/auth/VyzorSignupPage.tsx
+// Création de compte CABINET (refonte onboarding, wizard 2.3 réduit) — design
+// system unifié. Self-signup ⇒ firm_member (O1). Champs minimaux : identité +
+// mot de passe + CGU (plus de raison sociale/SIREN/profil financier). Le nom du
+// cabinet est saisi en amont sur /cabinet/setup (localStorage).
+// Fix D : si la création du cabinet échoue, erreur visible + blocage, retry sans
+// recréer le compte Firebase (pas de compte incohérent).
+"use client";
+
+import { useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { AlertCircle, Eye, EyeOff, Lock, Mail, User } from "lucide-react";
+import { firebaseAuthGateway } from "@/services/auth";
+import { applyAccountSetup, AccountSetupError } from "@/lib/auth/applyAccountSetup";
+import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
+import { ACCOUNT_TYPES } from "@/lib/config/account-types";
+import { ROUTES } from "@/lib/config/routes";
+import { AuthBackground } from "@/components/auth/AuthBackground";
+import { AuthBrand, AuthTrustBadges } from "@/components/auth/authChrome";
+
+const FIREBASE_ERROR_FR: Record<string, string> = {
+  "auth/email-already-in-use": "Un compte existe déjà pour cet email. Connectez-vous.",
+  "auth/invalid-email": "Adresse email invalide.",
+  "auth/weak-password": "Mot de passe trop faible (8 caractères minimum).",
+  "auth/network-request-failed": "Problème de connexion réseau.",
+};
+
+function emailValid(v: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
+}
+
+export function VyzorSignupPage({ next = "" }: { next?: string }) {
+  const router = useRouter();
+  const authCreatedRef = useRef(false);
+
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [acceptedCgu, setAcceptedCgu] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function validate(): string | null {
+    if (!firstName.trim() || !lastName.trim()) return "Prénom et nom requis.";
+    if (!emailValid(email)) return "Adresse email invalide.";
+    if (password.length < 8) return "Mot de passe : 8 caractères minimum.";
+    if (!acceptedCgu) return "Vous devez accepter les conditions d'utilisation.";
+    return null;
+  }
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (submitting) return;
+    const v = validate();
+    if (v) {
+      setError(v);
+      return;
+    }
+    setError(null);
+    setSubmitting(true);
+    try {
+      // 1) Compte Firebase (une seule fois — un retry après échec de config ne
+      //    rejoue PAS register()).
+      if (!authCreatedRef.current) {
+        await firebaseAuthGateway.register({
+          email: email.trim(),
+          password,
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          companyName: "",
+          siren: "",
+          companySize: "",
+          sector: "",
+          usageObjectives: [],
+        });
+        authCreatedRef.current = true;
+      }
+      // 2) Configuration : self-signup → création du cabinet (lève si échec, D).
+      await applyAccountSetup();
+      // 3) Destination : reprise de l'onboarding cabinet (connexion) si fournie,
+      //    sinon routeur unique.
+      const dest =
+        next && next.startsWith("/")
+          ? next
+          : resolvePostAuthDestination({
+              authed: true,
+              accountType: ACCOUNT_TYPES.FIRM_MEMBER,
+              onboardingComplete: false,
+            });
+      router.replace(dest);
+    } catch (err) {
+      if (err instanceof AccountSetupError) {
+        setError(err.message); // compte créé, config à réessayer (pas de re-register).
+        setSubmitting(false);
+        return;
+      }
+      const code = (err as { code?: string }).code ?? "";
+      setError(FIREBASE_ERROR_FR[code] ?? "Une erreur est survenue. Réessayez.");
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <AuthBackground>
+      <main className="vy-card" role="main">
+        <AuthBrand marginBottom={32} />
+
+        <p className="vy-eyebrow">CRÉATION DE COMPTE</p>
+        <h1 className="vy-title">Créer votre cabinet</h1>
+        <p className="vy-subtitle">Quelques secondes pour démarrer sur Vyzor.</p>
+
+        <form onSubmit={handleSubmit} noValidate>
+          <div className="vy-row">
+            <div className="vy-field">
+              <User className="vy-field-icon" size={18} aria-hidden />
+              <input value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder="Prénom" autoComplete="given-name" />
+            </div>
+            <div className="vy-field">
+              <input value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="Nom" autoComplete="family-name" />
+            </div>
+          </div>
+
+          <div className="vy-field vy-mt">
+            <Mail className="vy-field-icon" size={18} aria-hidden />
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="vous@cabinet.fr" autoComplete="email" />
+          </div>
+
+          <div className="vy-field vy-mt">
+            <Lock className="vy-field-icon" size={18} aria-hidden />
+            <input
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Mot de passe (8 caractères min.)"
+              autoComplete="new-password"
+            />
+            <button type="button" className="vy-eye" onClick={() => setShowPassword((s) => !s)}
+              aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}>
+              {showPassword ? <EyeOff size={17} aria-hidden /> : <Eye size={17} aria-hidden />}
+            </button>
+          </div>
+
+          <label className="vy-cgu">
+            <input type="checkbox" checked={acceptedCgu} onChange={(e) => setAcceptedCgu(e.target.checked)} />
+            <span>
+              J&apos;accepte les{" "}
+              <a href="/cgu" target="_blank" rel="noreferrer">conditions d&apos;utilisation</a> et la{" "}
+              <a href="/privacy" target="_blank" rel="noreferrer">politique de confidentialité</a>.
+            </span>
+          </label>
+
+          {error && (
+            <div className="vy-error" role="alert">
+              <AlertCircle size={16} aria-hidden /> {error}
+            </div>
+          )}
+
+          <button type="submit" className="vy-submit" disabled={submitting}>
+            {submitting ? <span className="vy-spinner" aria-hidden /> : <>Créer mon compte</>}
+          </button>
+        </form>
+
+        <p className="vy-foot-link">
+          Déjà un compte ?{" "}
+          <button type="button" className="vy-link" onClick={() => router.push(ROUTES.LOGIN)}>Se connecter</button>
+        </p>
+
+        <AuthTrustBadges />
+      </main>
+
+      <style jsx>{`
+        .vy-card { width: 100%; max-width: 420px; padding: 38px 36px; border-radius: 22px; background: rgba(15,15,18,0.72); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); border: 1px solid rgba(197,160,89,0.20); box-shadow: 0 0 48px rgba(197,160,89,0.07), 0 24px 60px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.05); animation: vy-card-in 0.6s cubic-bezier(0.16, 1, 0.3, 1); }
+        @keyframes vy-card-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+        .vy-eyebrow { font-size: 11px; letter-spacing: 2px; color: #c5a059; font-weight: 600; margin: 0 0 8px; }
+        .vy-title { color: #fff; font-size: 26px; font-weight: 600; margin: 0 0 6px; letter-spacing: -0.5px; }
+        .vy-subtitle { color: #9ca3af; font-size: 14px; margin: 0 0 24px; }
+        .vy-row { display: flex; gap: 12px; }
+        .vy-mt { margin-top: 12px; }
+        .vy-field { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 48px; width: 100%; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); transition: border-color 0.2s, box-shadow 0.2s, background 0.2s; }
+        .vy-field:focus-within { border-color: rgba(197,160,89,0.6); background: rgba(197,160,89,0.04); box-shadow: 0 0 0 3px rgba(197,160,89,0.12); }
+        .vy-field-icon { color: #6b7280; flex-shrink: 0; }
+        .vy-field input { flex: 1; background: transparent; border: none; outline: none; color: #fff; font-size: 14px; font-family: inherit; min-width: 0; }
+        .vy-field input::placeholder { color: #4b5563; }
+        .vy-eye { background: none; border: none; color: #6b7280; cursor: pointer; padding: 4px; display: flex; transition: color 0.2s; }
+        .vy-eye:hover { color: #9ca3af; }
+        .vy-cgu { display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; color: #9ca3af; font-size: 12.5px; line-height: 1.55; cursor: pointer; }
+        .vy-cgu input { margin-top: 2px; accent-color: #c5a059; width: 15px; height: 15px; flex-shrink: 0; }
+        .vy-cgu a { color: #c5a059; }
+        .vy-cgu a:hover { text-decoration: underline; }
+        .vy-error { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 10px 13px; border-radius: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25); color: #fca5a5; font-size: 13px; }
+        .vy-error :global(svg) { flex-shrink: 0; }
+        .vy-submit { width: 100%; height: 50px; margin-top: 22px; border: none; border-radius: 12px; background: linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%); color: #1a1505; font-weight: 600; font-size: 15px; font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(197,160,89,0.25); transition: transform 0.15s, box-shadow 0.25s, filter 0.2s; }
+        .vy-submit:hover:not(:disabled) { box-shadow: 0 0 36px rgba(197,160,89,0.4); filter: brightness(1.05); }
+        .vy-submit:active:not(:disabled) { transform: scale(0.985); }
+        .vy-submit:disabled { opacity: 0.7; cursor: default; }
+        .vy-spinner { width: 18px; height: 18px; border: 2px solid rgba(26,21,5,0.3); border-top-color: #1a1505; border-radius: 50%; animation: vy-spin 0.7s linear infinite; }
+        @keyframes vy-spin { to { transform: rotate(360deg); } }
+        .vy-foot-link { text-align: center; color: #6b7280; font-size: 13px; margin: 22px 0 0; }
+        .vy-link { background: none; border: none; color: #c5a059; font-size: inherit; font-family: inherit; cursor: pointer; padding: 0; }
+        .vy-link:hover { color: #d4af6a; text-decoration: underline; }
+      `}</style>
+    </AuthBackground>
+  );
+}
