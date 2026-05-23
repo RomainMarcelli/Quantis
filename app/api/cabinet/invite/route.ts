@@ -7,9 +7,10 @@
 //     email, status: "pending" | "accepted" | "expired",
 //     expiresAt: Timestamp, createdAt, acceptedBy?, acceptedAt? }
 //
-// L'envoi d'email réel est délégué au front (copier/coller du lien). Une
-// intégration Resend (déjà en deps) pourra être branchée plus tard sans
-// changer ce contrat.
+// L'email d'invitation est envoyé via Resend (lien d'activation tokenisé vers
+// /activate). L'envoi est best-effort : si RESEND_API_KEY n'est pas configuré
+// (dev) ou si l'envoi échoue, l'invitation est tout de même créée et l'URL est
+// retournée pour un partage manuel de secours (champ `emailSent`).
 
 import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
@@ -17,6 +18,9 @@ import { Timestamp } from "firebase-admin/firestore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 import { getCompany } from "@/services/companies/companyStore";
+import { getFirm } from "@/services/companies/firmStore";
+import { sendInvitationEmail } from "@/lib/server/invitationEmailService";
+import { ROUTES } from "@/lib/config/routes";
 
 export const runtime = "nodejs";
 
@@ -94,12 +98,23 @@ export async function POST(request: NextRequest) {
     createdAt: now,
   });
 
-  const baseUrl = process.env.APP_BASE_URL || "http://localhost:3000";
-  const inviteUrl = `${baseUrl.replace(/\/$/, "")}/invite/${token}`;
+  const baseUrl = (process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
+  const activationUrl = `${baseUrl}${ROUTES.ACTIVATE(token)}`;
+
+  // Envoi de l'email d'invitation (best-effort — ne bloque pas la création).
+  const firm = await getFirm(firmId).catch(() => null);
+  const emailResult = await sendInvitationEmail({
+    to: email,
+    companyName: company.name,
+    activationUrl,
+    firmName: firm?.name,
+    expiresInDays: INVITE_TTL_DAYS,
+  });
 
   return NextResponse.json({
     token,
-    inviteUrl,
+    inviteUrl: activationUrl,
     expiresAt: expiresAt.toDate().toISOString(),
+    emailSent: emailResult.sent,
   });
 }
