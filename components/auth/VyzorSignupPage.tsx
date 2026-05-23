@@ -36,6 +36,7 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [acceptedCgu, setAcceptedCgu] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,6 +45,7 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
     if (firmName.trim().length > 120) return "Nom du cabinet trop long (max 120).";
     if (!emailValid(email)) return "Adresse email invalide.";
     if (password.length < 8) return "Mot de passe : 8 caractères minimum.";
+    if (!acceptedCgu) return "Vous devez accepter les conditions d'utilisation.";
     return null;
   }
 
@@ -135,6 +137,15 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
             </button>
           </div>
 
+          <label className="vy-cgu">
+            <input type="checkbox" checked={acceptedCgu} onChange={(e) => setAcceptedCgu(e.target.checked)} />
+            <span>
+              J&apos;accepte les{" "}
+              <a href="/cgu" target="_blank" rel="noreferrer">conditions d&apos;utilisation</a> et la{" "}
+              <a href="/privacy" target="_blank" rel="noreferrer">politique de confidentialité</a>.
+            </span>
+          </label>
+
           {error && (
             <div className="vy-error" role="alert">
               <AlertCircle size={16} aria-hidden /> {error}
@@ -169,6 +180,10 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
         .vy-field input::placeholder { color: #4b5563; }
         .vy-eye { background: none; border: none; color: #6b7280; cursor: pointer; padding: 4px; display: flex; transition: color 0.2s; }
         .vy-eye:hover { color: #9ca3af; }
+        .vy-cgu { display: flex; align-items: flex-start; gap: 9px; margin-top: 18px; color: #9ca3af; font-size: 12.5px; line-height: 1.55; cursor: pointer; }
+        .vy-cgu input { margin-top: 2px; accent-color: #c5a059; width: 15px; height: 15px; flex-shrink: 0; }
+        .vy-cgu a { color: #c5a059; }
+        .vy-cgu a:hover { text-decoration: underline; }
         .vy-error { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 10px 13px; border-radius: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25); color: #fca5a5; font-size: 13px; }
         .vy-error :global(svg) { flex-shrink: 0; }
         .vy-submit { width: 100%; height: 50px; margin-top: 24px; border: none; border-radius: 12px; background: linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%); color: #1a1505; font-weight: 600; font-size: 15px; font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(197,160,89,0.25); transition: transform 0.15s, box-shadow 0.25s, filter 0.2s; }
