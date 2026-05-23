@@ -35,6 +35,8 @@ export const ROUTES = {
 
   // ─── Invitation dirigeant ──────────────────────────────────────────────
   INVITE_ACCEPT: (token: string) => `/invite/${token}`,
+  // Page d'activation entreprise (création mot de passe + rattachement).
+  ACTIVATE: (token: string) => `/activate?token=${encodeURIComponent(token)}`,
 
   // ─── API ───────────────────────────────────────────────────────────────
   API_MOCK_OAUTH: "/api/mock/oauth-firm-simulate",

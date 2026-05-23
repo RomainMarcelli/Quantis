@@ -11,7 +11,6 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, Loader2 } from "lucide-react";
 import { ROUTES } from "@/lib/config/routes";
-import { PRE_AUTH_STORAGE_KEYS, ACCOUNT_TYPES } from "@/lib/config/account-types";
 
 type InviteState =
   | { status: "loading" }
@@ -61,13 +60,9 @@ export function InviteAcceptView({ token }: { token: string }) {
 
   function accept(): void {
     if (state.status !== "valid") return;
-    if (typeof window !== "undefined") {
-      window.localStorage.setItem(PRE_AUTH_STORAGE_KEYS.accountType, ACCOUNT_TYPES.COMPANY_OWNER);
-      window.localStorage.setItem(PRE_AUTH_STORAGE_KEYS.inviteToken, token);
-      window.localStorage.setItem(PRE_AUTH_STORAGE_KEYS.inviteEmail, state.email);
-    }
-    const url = `${ROUTES.SIGNUP}?email=${encodeURIComponent(state.email)}&next=${encodeURIComponent(ROUTES.SYNTHESE)}`;
-    router.push(url);
+    // Refonte onboarding : l'activation se fait sur la page dédiée /activate
+    // (création du mot de passe + rattachement), plus via le détour /register.
+    router.push(ROUTES.ACTIVATE(token));
   }
 
   return (
