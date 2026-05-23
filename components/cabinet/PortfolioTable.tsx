@@ -14,7 +14,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Mail, Search } from "lucide-react";
+import { AlertTriangle, ArrowRight, Mail, Search } from "lucide-react";
 import { ROUTES } from "@/lib/config/routes";
 import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
 
@@ -78,7 +78,7 @@ export function formatSync(iso: string | null | undefined): string {
   return `il y a ${Math.floor(days / 365)} an${days >= 730 ? "s" : ""}`;
 }
 
-const GRID = "2.4fr 1fr 0.6fr 0.9fr 0.7fr";
+const GRID = "2.4fr 1.3fr 0.9fr 0.7fr";
 
 export function PortfolioTable({
   companies,
@@ -182,7 +182,6 @@ export function PortfolioTable({
         >
           <SortHeader label="Entreprise" k="name" current={sortKey} dir={sortDir} onClick={toggleSort} align="left" />
           <ColHeader label="Statut" align="left" />
-          <ColHeader label="Profil" align="center" />
           <SortHeader label="Sync" k="sync" current={sortKey} dir={sortDir} onClick={toggleSort} align="right" />
           <ColHeader label="" align="right" />
         </div>
@@ -229,23 +228,18 @@ export function PortfolioTable({
                       ) : null}
                     </div>
 
-                    {/* STATUT */}
-                    <div>
+                    {/* STATUT (+ alerte profil incomplet) */}
+                    <div className="flex items-center gap-2">
                       <StatusBadge status={status} />
-                    </div>
-
-                    {/* PROFIL */}
-                    <div className="flex justify-center">
-                      <span
-                        title={profileComplete ? "Profil complet" : "Profil incomplet — niveau finance manquant"}
-                        className="inline-block h-2.5 w-2.5 rounded-full"
-                        style={{
-                          backgroundColor: profileComplete ? "#22C55E" : "#F59E0B",
-                          boxShadow: profileComplete
-                            ? "0 0 8px rgba(34,197,94,0.5)"
-                            : "0 0 8px rgba(245,158,11,0.5)",
-                        }}
-                      />
+                      {!profileComplete ? (
+                        <span
+                          className="inline-flex shrink-0"
+                          title="Profil incomplet — cliquez pour compléter"
+                          aria-label="Profil incomplet — cliquez pour compléter"
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5" style={{ color: "#F59E0B" }} aria-hidden />
+                        </span>
+                      ) : null}
                     </div>
 
                     {/* SYNC */}
