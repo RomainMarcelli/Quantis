@@ -36,6 +36,12 @@ export type CompanySource =
 
 export type CompanyStatus = "active" | "archived";
 
+/** Tranche d'effectif salarié (bucket dérivé du SIREN / saisi manuellement). */
+export type CompanySizeCategory = "<10" | "10-49" | "50-249" | "250+";
+
+/** Niveau de connaissances financières du dirigeant (pilote la vulgarisation). */
+export type FinanceLevel = "debutant" | "intermediaire" | "expert";
+
 /**
  * Représentation persistée Firestore d'une Company. Tous les timestamps
  * sont des Firestore `Timestamp` (Admin SDK) — pas des ISO strings, pour
@@ -52,6 +58,12 @@ export interface CompanyRecord {
   firmId?: string;
   name: string;
   siren?: string;
+  /** Code NAF / APE (ex. "62.01Z"). Auto-rempli depuis le SIREN, éditable. */
+  nafCode?: string;
+  /** Tranche d'effectif (bucket). Auto-remplie depuis le SIREN, éditable. */
+  sizeCategory?: CompanySizeCategory;
+  /** Niveau finance du dirigeant — pilote la vulgarisation IA / rendus. */
+  financeLevel?: FinanceLevel;
   /**
    * ID externe côté provider (Pennylane company_id, MyU société_id, etc.).
    * Sprint A : peuplé depuis Connection.externalCompanyId si non vide,

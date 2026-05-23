@@ -11,7 +11,20 @@ import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 
 export const runtime = "nodejs";
 
-type Body = { token?: unknown };
+type Body = {
+  token?: unknown;
+  // Champs Company édités par le dirigeant à l'activation — écrasent les
+  // valeurs posées par le cabinet (source unique).
+  company?: {
+    name?: unknown;
+    nafCode?: unknown;
+    sizeCategory?: unknown;
+    financeLevel?: unknown;
+  };
+};
+
+const SIZE_CATEGORIES = ["<10", "10-49", "50-249", "250+"] as const;
+const FINANCE_LEVELS = ["debutant", "intermediaire", "expert"] as const;
 
 export async function POST(request: NextRequest) {
   let userId: string;
@@ -97,11 +110,24 @@ export async function POST(request: NextRequest) {
     { merge: true }
   );
 
-  // 2) Company.ownerUserId = uid (le dirigeant prend la propriété).
-  await db.collection("companies").doc(companyId).set(
-    { ownerUserId: userId, updatedAt: now },
-    { merge: true }
-  );
+  // 2) Company : transfert de propriété + écrasement des champs édités par le
+  //    dirigeant (name / nafCode / sizeCategory / financeLevel). Source unique.
+  const edits = body.company ?? {};
+  const companyPatch: Record<string, unknown> = { ownerUserId: userId, updatedAt: now };
+  if (typeof edits.name === "string" && edits.name.trim()) {
+    companyPatch.name = edits.name.trim().slice(0, 200);
+  }
+  if (typeof edits.nafCode === "string") {
+    const naf = edits.nafCode.trim().slice(0, 20);
+    if (naf) companyPatch.nafCode = naf;
+  }
+  if (typeof edits.sizeCategory === "string" && (SIZE_CATEGORIES as readonly string[]).includes(edits.sizeCategory)) {
+    companyPatch.sizeCategory = edits.sizeCategory;
+  }
+  if (typeof edits.financeLevel === "string" && (FINANCE_LEVELS as readonly string[]).includes(edits.financeLevel)) {
+    companyPatch.financeLevel = edits.financeLevel;
+  }
+  await db.collection("companies").doc(companyId).set(companyPatch, { merge: true });
 
   // 3) Invitation acceptée.
   await inviteRef.update({

@@ -14,7 +14,7 @@
 // Réservé aux firm_member (garde via useAccountType + redirect).
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Upload } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
@@ -25,7 +25,21 @@ import { getDataSourceByProvider } from "@/lib/config/data-sources";
 import { saveAnalysisDraft } from "@/services/analysisStore";
 import { createUserFolder } from "@/services/folderStore";
 import { writeActiveAccountingSource } from "@/services/dataSourcesStore";
+import { isValidSiren, lookupSiren } from "@/lib/onboarding/sirenLookup";
+import type { CompanySizeCategory, FinanceLevel } from "@/services/companies/types";
 import type { AnalysisDraft } from "@/types/analysis";
+
+const SIZE_OPTIONS: { value: CompanySizeCategory; label: string }[] = [
+  { value: "<10", label: "Moins de 10 salariés" },
+  { value: "10-49", label: "10 à 49 salariés" },
+  { value: "50-249", label: "50 à 249 salariés" },
+  { value: "250+", label: "250 salariés et plus" },
+];
+const FINANCE_OPTIONS: { value: FinanceLevel; label: string }[] = [
+  { value: "debutant", label: "Débutant" },
+  { value: "intermediaire", label: "Intermédiaire" },
+  { value: "expert", label: "Expert" },
+];
 
 export function AddCompanyManualView() {
   const router = useRouter();
@@ -37,9 +51,35 @@ export function AddCompanyManualView() {
 
   const [companyName, setCompanyName] = useState("");
   const [siren, setSiren] = useState("");
+  const [nafCode, setNafCode] = useState("");
+  const [sizeCategory, setSizeCategory] = useState<CompanySizeCategory | "">("");
+  const [financeLevel, setFinanceLevel] = useState<FinanceLevel | "">("");
+  const [sirenLoading, setSirenLoading] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Auto-complétion via l'API gouv quand le SIREN est valide (9 chiffres),
+  // debouncée. Remplit Nom + NAF + Taille ; tout reste éditable ensuite.
+  useEffect(() => {
+    if (!isValidSiren(siren)) return;
+    let cancelled = false;
+    setSirenLoading(true);
+    const timer = setTimeout(async () => {
+      const res = await lookupSiren(siren);
+      if (cancelled) return;
+      setSirenLoading(false);
+      if (!res) return;
+      if (res.name) setCompanyName((prev) => prev || res.name!);
+      if (res.nafCode) setNafCode((prev) => prev || res.nafCode!);
+      if (res.sizeCategory) setSizeCategory((prev) => prev || res.sizeCategory!);
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      setSirenLoading(false);
+    };
+  }, [siren]);
 
   if (!accountLoading && accountType !== ACCOUNT_TYPES.FIRM_MEMBER) {
     router.replace(ROUTES.SYNTHESE);
@@ -61,6 +101,10 @@ export function AddCompanyManualView() {
       setError("Le nom de l'entreprise est obligatoire.");
       return;
     }
+    if (!financeLevel) {
+      setError("Indiquez le niveau de connaissances en finance du dirigeant.");
+      return;
+    }
     if (!firmId) {
       setError("Aucun cabinet rattaché à votre compte.");
       return;
@@ -78,6 +122,9 @@ export function AddCompanyManualView() {
         body: JSON.stringify({
           name: trimmedName,
           siren: siren.replace(/\D/g, "").slice(0, 9) || null,
+          nafCode: nafCode.trim() || null,
+          sizeCategory: sizeCategory || null,
+          financeLevel,
           provider: sourceProvider,
         }),
       });
@@ -106,11 +153,16 @@ export function AddCompanyManualView() {
 
             // 2) Pipeline /api/analyses → AnalysisDraft.
             const formData = new FormData();
-            formData.append("userId", user.uid);
             formData.append("folderName", trimmedName);
+            formData.append("companyId", createPayload.companyId);
             formData.append("source", "upload");
             formData.append("files", file);
-            const res = await fetch("/api/analyses", { method: "POST", body: formData });
+            // D1 : /api/analyses exige l'auth serveur (userId dérivé du token).
+            const res = await fetch("/api/analyses", {
+              method: "POST",
+              headers: { Authorization: `Bearer ${idToken}` },
+              body: formData,
+            });
             const payload = (await res.json().catch(() => ({}))) as {
               analysisDraft?: AnalysisDraft;
               error?: string;
@@ -192,23 +244,31 @@ export function AddCompanyManualView() {
           <Field
             id="siren"
             label="SIREN (optionnel)"
-            hint="Auto-complétion via Pappers à venir."
+            hint="9 chiffres → auto-complétion (nom, NAF, taille) via l'API entreprises."
           >
-            <input
-              id="siren"
-              type="text"
-              value={siren}
-              onChange={(e) => setSiren(e.target.value.replace(/\D/g, "").slice(0, 9))}
-              placeholder="123 456 789"
-              inputMode="numeric"
-              maxLength={9}
-              className="w-full rounded-lg px-3 py-2 font-mono text-sm outline-none"
-              style={{
-                border: "1px solid var(--app-border-strong)",
-                backgroundColor: "var(--app-surface-soft)",
-                color: "var(--app-text-primary)",
-              }}
-            />
+            <div className="relative">
+              <input
+                id="siren"
+                type="text"
+                value={siren}
+                onChange={(e) => setSiren(e.target.value.replace(/\D/g, "").slice(0, 9))}
+                placeholder="123 456 789"
+                inputMode="numeric"
+                maxLength={9}
+                className="w-full rounded-lg px-3 py-2 pr-9 font-mono text-sm outline-none"
+                style={{
+                  border: "1px solid var(--app-border-strong)",
+                  backgroundColor: "var(--app-surface-soft)",
+                  color: "var(--app-text-primary)",
+                }}
+              />
+              {sirenLoading ? (
+                <Loader2
+                  className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin"
+                  style={{ color: "var(--app-brand-gold-deep)" }}
+                />
+              ) : null}
+            </div>
           </Field>
 
           <Field id="companyName" label="Nom de l'entreprise *">
@@ -226,6 +286,61 @@ export function AddCompanyManualView() {
                 color: "var(--app-text-primary)",
               }}
             />
+          </Field>
+
+          <Field id="nafCode" label="Code NAF / APE (optionnel)" hint="Auto-rempli depuis le SIREN, modifiable.">
+            <input
+              id="nafCode"
+              type="text"
+              value={nafCode}
+              onChange={(e) => setNafCode(e.target.value)}
+              placeholder="62.01Z"
+              maxLength={20}
+              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              style={{
+                border: "1px solid var(--app-border-strong)",
+                backgroundColor: "var(--app-surface-soft)",
+                color: "var(--app-text-primary)",
+              }}
+            />
+          </Field>
+
+          <Field id="sizeCategory" label="Taille (optionnel)">
+            <select
+              id="sizeCategory"
+              value={sizeCategory}
+              onChange={(e) => setSizeCategory(e.target.value as CompanySizeCategory | "")}
+              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              style={{
+                border: "1px solid var(--app-border-strong)",
+                backgroundColor: "var(--app-surface-soft)",
+                color: "var(--app-text-primary)",
+              }}
+            >
+              <option value="">—</option>
+              {SIZE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
+          </Field>
+
+          <Field id="financeLevel" label="Niveau en finance du dirigeant *" hint="Pilote la vulgarisation des analyses.">
+            <select
+              id="financeLevel"
+              value={financeLevel}
+              onChange={(e) => setFinanceLevel(e.target.value as FinanceLevel | "")}
+              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              style={{
+                border: "1px solid var(--app-border-strong)",
+                backgroundColor: "var(--app-surface-soft)",
+                color: "var(--app-text-primary)",
+              }}
+            >
+              <option value="">Sélectionnez…</option>
+              {FINANCE_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>{o.label}</option>
+              ))}
+            </select>
           </Field>
 
           <Field

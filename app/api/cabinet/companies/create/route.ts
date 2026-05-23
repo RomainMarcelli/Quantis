@@ -27,7 +27,13 @@ type Body = {
   name?: unknown;
   siren?: unknown;
   provider?: unknown;
+  nafCode?: unknown;
+  sizeCategory?: unknown;
+  financeLevel?: unknown;
 };
+
+const SIZE_CATEGORIES = ["<10", "10-49", "50-249", "250+"] as const;
+const FINANCE_LEVELS = ["debutant", "intermediaire", "expert"] as const;
 
 function resolveSource(provider: string): CompanySource {
   switch (provider) {
@@ -72,6 +78,15 @@ export async function POST(request: NextRequest) {
 
   const siren = typeof body.siren === "string" ? body.siren.replace(/\D/g, "").slice(0, 9) : "";
   const provider = typeof body.provider === "string" ? body.provider : "manual";
+  const nafCode = typeof body.nafCode === "string" ? body.nafCode.trim().slice(0, 20) || undefined : undefined;
+  const sizeCategory =
+    typeof body.sizeCategory === "string" && (SIZE_CATEGORIES as readonly string[]).includes(body.sizeCategory)
+      ? (body.sizeCategory as (typeof SIZE_CATEGORIES)[number])
+      : undefined;
+  const financeLevel =
+    typeof body.financeLevel === "string" && (FINANCE_LEVELS as readonly string[]).includes(body.financeLevel)
+      ? (body.financeLevel as (typeof FINANCE_LEVELS)[number])
+      : undefined;
 
   // Vérifie que l'user est bien firm_member.
   const db = getFirebaseAdminFirestore();
@@ -97,6 +112,9 @@ export async function POST(request: NextRequest) {
       firmId,
       name,
       siren: siren || undefined,
+      nafCode,
+      sizeCategory,
+      financeLevel,
       source: resolveSource(provider),
       status: "active",
       createdAtOverride: Timestamp.now(),

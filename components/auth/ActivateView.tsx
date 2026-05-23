@@ -1,31 +1,34 @@
 // File: components/auth/ActivateView.tsx
 // Activation d'un compte entreprise (company_owner) depuis le lien email
-// (/activate?token=) — design system unifié. Aligné sur le signup cabinet :
-// nom de l'entreprise + email (figé par l'invitation) + mot de passe, PLUS
-// secteur + taille + niveau de connaissances finance (profil cockpit).
-// Email FIGÉ → garantit la vérif D4 (email signup == invite.email).
-// Persistance : register (auth) + saveUserProfile (companyName/secteur/taille)
-// + setUserLevel (niveau finance) + invite/accept (rattachement Company).
+// (/activate?token=) — design system unifié. Aligné sur le formulaire cabinet :
+// nom de l'entreprise + email (figé, D4) + mot de passe, PLUS code NAF, taille,
+// niveau finance — PRÉ-REMPLIS depuis ce que le cabinet a saisi sur le doc
+// Company, éditables. À la validation, les valeurs du dirigeant ÉCRASENT celles
+// du cabinet sur le doc Company (source unique), via /api/invite/accept.
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, Eye, EyeOff, Loader2, Lock } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
-import { saveUserProfile } from "@/services/userProfileStore";
-import { setUserLevel, USER_LEVEL_META } from "@/lib/ai/userLevel";
-import type { UserLevel } from "@/lib/ai/types";
-import {
-  COMPANY_SIZE_OPTIONS,
-  SECTOR_OPTIONS,
-  OTHER_SECTOR_OPTION_VALUE,
-  type CompanySizeValue,
-} from "@/lib/onboarding/options";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
 import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import { ROUTES } from "@/lib/config/routes";
+import type { CompanySizeCategory, FinanceLevel } from "@/services/companies/types";
 import { AuthBackground } from "@/components/auth/AuthBackground";
 import { AuthBrand, AuthTrustBadges } from "@/components/auth/authChrome";
+
+const SIZE_OPTIONS: { value: CompanySizeCategory; label: string }[] = [
+  { value: "<10", label: "Moins de 10 salariés" },
+  { value: "10-49", label: "10 à 49 salariés" },
+  { value: "50-249", label: "50 à 249 salariés" },
+  { value: "250+", label: "250 salariés et plus" },
+];
+const FINANCE_OPTIONS: { value: FinanceLevel; label: string }[] = [
+  { value: "debutant", label: "Débutant" },
+  { value: "intermediaire", label: "Intermédiaire" },
+  { value: "expert", label: "Expert" },
+];
 
 type LookupState =
   | { status: "loading" }
@@ -34,11 +37,16 @@ type LookupState =
   | { status: "error"; message: string };
 
 type ApiResponse =
-  | { status: "valid"; companyName: string; email: string }
+  | {
+      status: "valid";
+      companyName: string;
+      email: string;
+      nafCode?: string | null;
+      sizeCategory?: string | null;
+      financeLevel?: string | null;
+    }
   | { status: "expired" | "used" | "not_found"; companyName?: string }
   | { error?: string };
-
-const LEVELS: UserLevel[] = ["beginner", "intermediate", "expert"];
 
 export function ActivateView({ token }: { token: string }) {
   const router = useRouter();
@@ -47,10 +55,9 @@ export function ActivateView({ token }: { token: string }) {
   const [companyName, setCompanyName] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [sector, setSector] = useState("");
-  const [customSector, setCustomSector] = useState("");
-  const [companySize, setCompanySize] = useState<CompanySizeValue | "">("");
-  const [level, setLevel] = useState<UserLevel | "">("");
+  const [nafCode, setNafCode] = useState("");
+  const [sizeCategory, setSizeCategory] = useState<CompanySizeCategory | "">("");
+  const [financeLevel, setFinanceLevel] = useState<FinanceLevel | "">("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -63,7 +70,11 @@ export function ActivateView({ token }: { token: string }) {
         if (cancelled) return;
         if ("status" in payload && payload.status === "valid") {
           setLookup({ status: "valid", companyName: payload.companyName, email: payload.email });
+          // Pré-remplissage depuis le doc Company (saisi par le cabinet).
           setCompanyName(payload.companyName);
+          if (payload.nafCode) setNafCode(payload.nafCode);
+          if (payload.sizeCategory) setSizeCategory(payload.sizeCategory as CompanySizeCategory);
+          if (payload.financeLevel) setFinanceLevel(payload.financeLevel as FinanceLevel);
         } else if (
           "status" in payload &&
           (payload.status === "expired" || payload.status === "used" || payload.status === "not_found")
@@ -83,68 +94,53 @@ export function ActivateView({ token }: { token: string }) {
     };
   }, [token]);
 
-  function validate(): string | null {
-    if (companyName.trim().length < 2) return "Le nom de l'entreprise est requis.";
-    if (password.length < 8) return "Mot de passe : 8 caractères minimum.";
-    const finalSector = sector === OTHER_SECTOR_OPTION_VALUE ? customSector.trim() : sector;
-    if (!finalSector) return "Veuillez choisir un secteur.";
-    if (!companySize) return "Veuillez choisir une taille d'entreprise.";
-    if (!level) return "Veuillez indiquer votre niveau en finance.";
-    return null;
-  }
-
   async function handleActivate(e: FormEvent) {
     e.preventDefault();
     if (lookup.status !== "valid" || submitting) return;
-    const v = validate();
-    if (v) {
-      setError(v);
+    setError(null);
+    if (companyName.trim().length < 2) {
+      setError("Le nom de l'entreprise est requis.");
       return;
     }
-    setError(null);
+    if (password.length < 8) {
+      setError("Mot de passe : 8 caractères minimum.");
+      return;
+    }
     setSubmitting(true);
-    const finalSector = sector === OTHER_SECTOR_OPTION_VALUE ? customSector.trim() : sector;
     try {
       // 1) Compte Firebase (email FIGÉ par l'invitation).
-      const user = await firebaseAuthGateway.register({
+      await firebaseAuthGateway.register({
         email: lookup.email,
         password,
         firstName: "",
         lastName: "",
         companyName: companyName.trim(),
         siren: "",
-        companySize: companySize as CompanySizeValue,
-        sector: finalSector,
+        companySize: "",
+        sector: "",
         usageObjectives: [],
       });
-      // 2) Profil cockpit (secteur / taille / nom entreprise).
-      if (user?.uid) {
-        await saveUserProfile(user.uid, {
-          firstName: "",
-          lastName: "",
-          companyName: companyName.trim(),
-          siren: "",
-          companySize,
-          sector: finalSector,
-          email: lookup.email,
-          usageObjectives: [],
-        });
-      }
-      // 3) Niveau de connaissances finance (personnalisation IA / rendus).
-      setUserLevel(level as UserLevel);
-      // 4) Acceptation de l'invitation (rattachement Company, type figé).
+      // 2) Acceptation + écrasement des champs Company par les valeurs dirigeant.
       const idToken = await firebaseAuthGateway.getIdToken();
       if (!idToken) throw new Error("Session indisponible. Réessayez.");
       const res = await fetch(ROUTES.API_INVITE_ACCEPT, {
         method: "POST",
         headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ token }),
+        body: JSON.stringify({
+          token,
+          company: {
+            name: companyName.trim(),
+            nafCode: nafCode.trim() || undefined,
+            sizeCategory: sizeCategory || undefined,
+            financeLevel: financeLevel || undefined,
+          },
+        }),
       });
       if (!res.ok) {
         const detail = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(detail.error || "Activation impossible. Réessayez.");
       }
-      // 5) Cockpit de SA company.
+      // 3) Cockpit de SA company.
       router.replace(
         resolvePostAuthDestination({
           authed: true,
@@ -185,7 +181,7 @@ export function ActivateView({ token }: { token: string }) {
           <>
             <p className="vy-eyebrow">ACTIVATION</p>
             <h1 className="vy-title">Activez votre accès</h1>
-            <p className="vy-subtitle">Créez votre mot de passe et complétez votre profil.</p>
+            <p className="vy-subtitle">Vérifiez les informations de votre entreprise et créez votre mot de passe.</p>
 
             <form onSubmit={handleActivate} noValidate>
               <label className="vy-label" htmlFor="vy-company">Nom de l&apos;entreprise</label>
@@ -209,32 +205,24 @@ export function ActivateView({ token }: { token: string }) {
                 </button>
               </div>
 
-              <label className="vy-label vy-mt" htmlFor="vy-sector">Secteur d&apos;activité</label>
-              <select id="vy-sector" className="vy-input" value={sector} onChange={(e) => setSector(e.target.value)}>
-                <option value="">Sélectionnez…</option>
-                {SECTOR_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
-                <option value={OTHER_SECTOR_OPTION_VALUE}>{OTHER_SECTOR_OPTION_VALUE}</option>
-              </select>
-              {sector === OTHER_SECTOR_OPTION_VALUE ? (
-                <input className="vy-input vy-mt-sm" value={customSector} onChange={(e) => setCustomSector(e.target.value)}
-                  placeholder="Précisez votre secteur" />
-              ) : null}
+              <label className="vy-label vy-mt" htmlFor="vy-naf">Code NAF / APE</label>
+              <input id="vy-naf" className="vy-input" value={nafCode} onChange={(e) => setNafCode(e.target.value)}
+                placeholder="62.01Z" maxLength={20} />
 
               <label className="vy-label vy-mt" htmlFor="vy-size">Taille de l&apos;entreprise</label>
-              <select id="vy-size" className="vy-input" value={companySize}
-                onChange={(e) => setCompanySize(e.target.value as CompanySizeValue | "")}>
-                <option value="">Sélectionnez…</option>
-                {COMPANY_SIZE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>{o.label} · {o.range}</option>
-                ))}
+              <select id="vy-size" className="vy-input" value={sizeCategory}
+                onChange={(e) => setSizeCategory(e.target.value as CompanySizeCategory | "")}>
+                <option value="">—</option>
+                {SIZE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
 
               <label className="vy-label vy-mt">Votre niveau en finance</label>
               <div className="vy-levels">
-                {LEVELS.map((lv) => (
-                  <button key={lv} type="button" title={USER_LEVEL_META[lv].description}
-                    className={`vy-level ${level === lv ? "active" : ""}`} onClick={() => setLevel(lv)}>
-                    {USER_LEVEL_META[lv].label}
+                {FINANCE_OPTIONS.map((o) => (
+                  <button key={o.value} type="button"
+                    className={`vy-level ${financeLevel === o.value ? "active" : ""}`}
+                    onClick={() => setFinanceLevel(o.value)}>
+                    {o.label}
                   </button>
                 ))}
               </div>
@@ -271,7 +259,6 @@ export function ActivateView({ token }: { token: string }) {
         .vy-subtitle { color: #9ca3af; font-size: 14px; line-height: 1.6; margin: 0 0 22px; }
         .vy-label { display: block; color: #9ca3af; font-size: 12px; font-weight: 500; margin-bottom: 8px; }
         .vy-mt { margin-top: 16px; }
-        .vy-mt-sm { margin-top: 8px; }
         .vy-field { display: flex; align-items: center; gap: 10px; padding: 0 14px; height: 48px; border-radius: 12px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); transition: border-color 0.2s, box-shadow 0.2s, background 0.2s; }
         .vy-field:focus-within { border-color: rgba(197,160,89,0.6); background: rgba(197,160,89,0.04); box-shadow: 0 0 0 3px rgba(197,160,89,0.12); }
         .vy-field-icon { color: #6b7280; flex-shrink: 0; }
