@@ -1,8 +1,13 @@
 // File: lib/auth/applyAccountSetup.ts
-// Configuration du compte APRÈS création du compte Firebase (refonte onboarding).
-// Détermine le type via le chemin d'entrée (O3) :
-//   - token d'invitation en localStorage → company_owner (accept invitation) ;
-//   - sinon (self-signup) → TOUJOURS un cabinet firm_member (O1) → crée la Firm.
+// Configuration du compte APRÈS création du compte Firebase, pour le SELF-SIGNUP
+// CABINET uniquement (O1 : un self-signup crée TOUJOURS un cabinet firm_member).
+//
+// IMPORTANT : l'activation d'une entreprise (company_owner) NE passe PAS par ici
+// — elle se fait sur la page dédiée /activate (ActivateView), qui appelle
+// directement /api/invite/accept avec le token de l'URL. On ne décide donc PAS
+// le type de compte depuis le localStorage (un token d'invitation résiduel ne
+// doit jamais transformer un self-signup en entreprise).
+//
 // LÈVE une AccountSetupError en cas d'échec (fix D : pas de continuation
 // silencieuse, pas de compte incohérent). Le localStorage n'est nettoyé qu'au
 // succès → un retry ne rejoue que la configuration (pas le register()).
@@ -29,46 +34,27 @@ async function readApiError(res: Response): Promise<string> {
 }
 
 /**
- * À appeler une fois le compte Firebase créé (utilisateur authentifié).
- * @param firmNameFallback nom de cabinet par défaut si rien en localStorage.
- * @throws AccountSetupError si l'invitation/la création de cabinet échoue.
+ * À appeler une fois le compte Firebase créé (self-signup cabinet).
+ * Crée TOUJOURS un cabinet (firm_member). @param firmNameFallback nom par défaut
+ * si rien en localStorage. @throws AccountSetupError si la création échoue.
  */
 export async function applyAccountSetup(firmNameFallback = ""): Promise<void> {
   if (typeof window === "undefined") return;
   const ls = window.localStorage;
+
+  // Hygiène : purge tout token d'invitation résiduel (l'activation entreprise
+  // passe exclusivement par /activate, jamais par le self-signup).
+  ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteToken);
+  ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteCompanyId);
+  ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteEmail);
 
   const idToken = await firebaseAuthGateway.getIdToken();
   if (!idToken) {
     throw new AccountSetupError("Session expirée. Reconnectez-vous et réessayez.");
   }
 
-  // Cas 1 : invitation dirigeant → company_owner rattaché à la Company invitée.
-  const inviteToken = ls.getItem(PRE_AUTH_STORAGE_KEYS.inviteToken);
-  if (inviteToken) {
-    let res: Response;
-    try {
-      res = await fetch(ROUTES.API_INVITE_ACCEPT, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ token: inviteToken }),
-      });
-    } catch {
-      throw new AccountSetupError("Activation de votre accès impossible (réseau). Réessayez.");
-    }
-    if (!res.ok) {
-      throw new AccountSetupError(
-        (await readApiError(res)) || "Activation de l'invitation impossible. Réessayez.",
-      );
-    }
-    ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteToken);
-    ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteCompanyId);
-    ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteEmail);
-    ls.removeItem(PRE_AUTH_STORAGE_KEYS.accountType);
-    return;
-  }
-
-  // Cas 2 : self-signup → toujours un cabinet (firm_member, O1). Création de la
-  // Firm atomique côté serveur ; échec ⇒ on lève (fix D).
+  // Self-signup → toujours un cabinet (firm_member, O1). Création de la Firm
+  // atomique côté serveur ; échec ⇒ on lève (fix D).
   const firmName =
     ls.getItem(PRE_AUTH_STORAGE_KEYS.firmName) || firmNameFallback.trim() || "Mon cabinet";
   let res: Response;
