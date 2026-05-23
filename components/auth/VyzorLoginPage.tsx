@@ -13,6 +13,7 @@ import { AlertCircle, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { firestoreDb } from "@/lib/firebase";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
+import { applyAccountSetup } from "@/lib/auth/applyAccountSetup";
 import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
 import { ROUTES } from "@/lib/config/routes";
 import { AuthBackground } from "@/components/auth/AuthBackground";
@@ -51,6 +52,16 @@ async function destinationForUser(uid: string, postLoginRedirect?: string): Prom
           : false;
   } catch {
     /* defaults — destination déterministe par le routeur. */
+  }
+  // Compte sans accountType = cabinet incomplet (jamais une entreprise) :
+  // on (re)crée la Firm puis on reprend l'onboarding cabinet.
+  if (!accountType) {
+    try {
+      await applyAccountSetup();
+    } catch {
+      /* best-effort */
+    }
+    return ROUTES.CABINET_CONNECT;
   }
   return resolvePostAuthDestination({ authed: true, accountType, onboardingComplete });
 }

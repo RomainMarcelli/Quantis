@@ -15,6 +15,8 @@ import { doc, getDoc } from "firebase/firestore";
 import { firebaseAuth, firestoreDb } from "@/lib/firebase";
 import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
+import { applyAccountSetup } from "@/lib/auth/applyAccountSetup";
+import { ROUTES } from "@/lib/config/routes";
 import { VyzorLoginPage } from "@/components/auth/VyzorLoginPage";
 
 type EntryRedirectProps = {
@@ -57,6 +59,22 @@ export function EntryRedirect({ nextRedirect }: EntryRedirectProps) {
         /* defaults — le routeur tranchera une destination déterministe. */
       }
       if (cancelled) return;
+
+      // Auto-réparation : un compte authentifié SANS accountType est un cabinet
+      // dont la création de Firm n'a pas abouti (une entreprise a toujours son
+      // accountType posé par invite/accept). On (re)crée la Firm puis on route
+      // en cabinet — jamais en entreprise.
+      if (!accountType) {
+        try {
+          await applyAccountSetup();
+        } catch {
+          /* best-effort : on route quand même vers la reprise onboarding cabinet */
+        }
+        if (cancelled) return;
+        setPhase("redirecting");
+        router.replace(ROUTES.CABINET_CONNECT);
+        return;
+      }
 
       const dest =
         nextRedirect && nextRedirect.startsWith("/")
