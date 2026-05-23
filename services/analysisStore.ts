@@ -177,17 +177,22 @@ export async function listUserAnalyses(
 ): Promise<AnalysisRecord[]> {
   const collectionRef = collection(firestoreDb, COLLECTION);
 
-  const constraints: QueryConstraint[] = [where("userId", "==", userId)];
-  if (typeof fiscalYear === "number") {
-    constraints.push(where("fiscalYear", "==", fiscalYear));
-  }
-  // Scope multi-tenant — quand un companyId actif est fourni (firm_member
-  // ayant sélectionné un dossier), on filtre côté Firestore pour ne
-  // retourner que les analyses rattachées à cette Company. Les analyses
-  // legacy sans champ companyId sont exclues — c'est le comportement
-  // voulu : elles n'appartiennent à aucun dossier précis.
+  // D3 (Option A) — scope multi-tenant par companyId SEUL quand un dossier est
+  // ciblé. On retire le filtre userId : l'isolation repose sur le companyId +
+  // le contrôle d'accès en frontière (requireCompanyAccess / Firestore rules).
+  // Ainsi un dossier montre les MÊMES analyses quel que soit le compte qui le
+  // consulte (cabinet ou dirigeant), y compris des analyses créées par l'un et
+  // par l'autre — continuité préservée au transfert de propriété.
+  // Sans companyId (legacy company_owner sans dossier actif), on retombe sur le
+  // scope par userId.
+  const constraints: QueryConstraint[] = [];
   if (typeof companyId === "string" && companyId.length > 0) {
     constraints.push(where("companyId", "==", companyId));
+  } else {
+    constraints.push(where("userId", "==", userId));
+  }
+  if (typeof fiscalYear === "number") {
+    constraints.push(where("fiscalYear", "==", fiscalYear));
   }
 
   const snapshot = await getDocs(query(collectionRef, ...constraints));
