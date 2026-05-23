@@ -56,7 +56,16 @@ export function FirmPortfolioView() {
   useEffect(() => {
     void reload();
     const user = firebaseAuthGateway.getCurrentUser();
-    if (user?.displayName) setFirstName(user.displayName.split(" ")[0]);
+    // Nom affiché dans la carte Compte : displayName, sinon préfixe de l'email
+    // (un compte cabinet n'a pas forcément de prénom). Garantit l'affichage de
+    // la carte Compte sur le portefeuille (alignement avec DocumentsView).
+    if (user?.displayName?.trim()) {
+      setFirstName(user.displayName.trim().split(" ")[0] || "Utilisateur");
+    } else if (user?.email) {
+      setFirstName(user.email.split("@")[0] || "Utilisateur");
+    } else {
+      setFirstName("Utilisateur");
+    }
   }, []);
 
   const companyCount = data?.dossiers.length ?? 0;
