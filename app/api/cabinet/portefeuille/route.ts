@@ -190,10 +190,13 @@ async function enrichCompany(
           ? (dsData.activeFecFolderName as string)
           : null;
 
+      // D3 (Option A) — scope par companyId SEUL (filtre userId retiré) : un
+      // dossier montre toutes ses analyses, créées par le cabinet ET par le
+      // dirigeant (continuité au transfert). L'accès est déjà borné en amont
+      // (companies filtrées par firmId du cabinet).
       const analysesSnap = await db
         .collection("analyses")
         .where("companyId", "==", companyId)
-        .where("userId", "==", userId)
         .get();
       const analysesAll: Array<Record<string, unknown> & { id: string }> =
         analysesSnap.docs.map((d) => ({

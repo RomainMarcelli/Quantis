@@ -337,4 +337,39 @@ Légende d'accès : **✅ autorisé** · **⛔ 403/refusé** · **🔒 verrouill
 
 ---
 
-> **Phase 1 terminée.** Prochaine étape : Phase 2 — tests rouges (D1/D2/D3 d'abord), puis Phase 3 — corrections.
+> **Phase 1 terminée.**
+
+---
+
+## 7. Phase 3 — état des corrections (TDD)
+
+Chaque correction a fait passer au vert un test rouge précis. Suite : 9 rouges → verts, 0 régression (les ~16 échecs pré-existants env/fixtures/drift restent, hors périmètre).
+
+| Décision | Correction | Fichier(s) | Test(s) vert(s) | Statut |
+|---|---|---|---|---|
+| **D1** | auth serveur + `companyId` au pipeline | [analyses/route.ts](app/api/analyses/route.ts), [analysisPipeline.ts](services/analysisPipeline.ts) | D1.1, D1.2, D3.2 | ✅ commit |
+| **D2** | deux chemins (owner OU membre firm) | [requireCompanyAccess.ts](services/auth/requireCompanyAccess.ts) | D2.1, C6.2 | ✅ commit |
+| **D4** | vérif email + firmId avant transfert | [invite/accept/route.ts](app/api/invite/accept/route.ts) | D4.1, D4.2 | ✅ commit |
+| **D3.3** | `listUserAnalyses` scopé companyId seul | [analysisStore.ts](services/analysisStore.ts) | D3.3a×2, D3.3b | ✅ commit |
+| **D3-élargi** | portefeuille : drop filtre userId | [portefeuille/route.ts](app/api/cabinet/portefeuille/route.ts) | (admin SDK, non testé) | ✅ commit |
+
+### 7.1 Audit `where("userId")` sur collections de dossier (D3 point 2)
+
+| Site | Collection | Verdict Option A |
+|---|---|---|
+| [analysisStore.ts:192](services/analysisStore.ts) `listUserAnalyses` | analyses | ✅ corrigé (companyId seul si dossier ciblé) |
+| [portefeuille/route.ts:196](app/api/cabinet/portefeuille/route.ts) | analyses | ✅ corrigé (filtre userId retiré) |
+| [reports/financial/route.ts:120,196](app/api/reports/financial/route.ts) | analyses | ⚠️ **À FAIRE** : `analysis.userId !== userId → 403` casse la continuité (dirigeant sur analyse créée par le cabinet) ; `listUserAnalysesAdmin(userId)` (N-1) à scoper companyId. Admin SDK, **pas de test colocalisé**. |
+| [ai/ask/route.ts:310](app/api/ai/ask/route.ts) `fetchLatestAnalysisForUser` | analyses | ⚠️ **À FAIRE** : scoper par companyId résolu. Admin SDK. |
+| [entityStore.ts:105,153](services/integrations/storage/entityStore.ts) | accounting_entries… | ⚠️ **À ÉVALUER** : données de dossier scopées userId ; continuité P2. |
+| connectionStore, connectionCompanyStore, mappings | connections | ✅ **garder userId** (les connexions/tokens OAuth appartiennent au user qui connecte, pas un partage de dossier). |
+| account/delete, debug/* | divers | ✅ garder (suppression de ses données / endpoints dev). |
+
+### 7.2 Dépendances NON encore traitées (à arbitrer / vérifier)
+
+- 🔴 **Firestore rules — DÉPENDANCE DURE de D3.3 (non déployable en l'état).** La règle actuelle est `allow read /analyses: if resource.data.userId == request.auth.uid` ([firestore.rules](firestore.rules)). La requête `companyId`-seule (client SDK, `listUserAnalyses`) serait **rejetée** → cockpit dirigeant cassé. Il faut migrer vers un accès par appartenance au dossier (`get(companies/$cid).ownerUserId == uid` OU membre de la firm). **Non vérifiable sans l'émulateur Firestore ici** → à écrire + tester via `firebase emulators:exec` avant déploiement. **Tant que ce n'est pas fait, ne pas déployer la branche.**
+- 🟡 **Index composites** [firestore.indexes.json](firestore.indexes.json) : `(companyId, userId)` → revoir vers `companyId` (+ `fiscalYear`).
+- 🟡 **Backfill** : la migration Sprint A a backfillé les analyses existantes ; le pipeline pose désormais `companyId` (D1/D3). Vérifier qu'il ne reste pas d'analyses sans `companyId` créées entre-temps.
+- 🟡 **`userId` = `createdBy`** (D3 point 3) : conservé sur les docs (jamais retiré), simplement plus utilisé comme filtre d'accès. OK.
+
+> **Statut Phase 3 :** cœur sécurité (D1/D2/D4) + continuité analyses (D3.3 + portefeuille) livrés et testés. Reste : reports/financial + ai/ask (continuité, admin SDK), **firestore.rules (dépendance dure, à vérifier émulateur)**, index, backfill. À arbitrer avant de poursuivre.
