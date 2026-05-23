@@ -7,13 +7,16 @@
 // continuation silencieuse).
 //
 // Appelée après le self-signup (parcours cabinet). Le firmId créé permet
-// ensuite /cabinet/onboarding/connect → OAuth Pennylane Firm → portefeuille.
+// ensuite de connecter Pennylane Firm depuis « Ajouter une entreprise ».
 
 import { NextResponse, type NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
-import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
+import { getFirebaseAdminAuth, getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 import { ACCOUNT_TYPES } from "@/lib/config/account-types";
+import { createAuthActionToken } from "@/lib/server/authActionTokens";
+import { sendVerifyEmail } from "@/lib/server/customAuthEmailService";
+import { resolveAppBaseUrl } from "@/lib/server/appBaseUrl";
 
 export const runtime = "nodejs";
 
@@ -72,6 +75,32 @@ export async function POST(request: NextRequest) {
       { merge: true }
     );
     await batch.commit();
+
+    // Email de vérification (niveau 2) — envoyé SERVER-SIDE pour être à l'abri
+    // des courses de navigation client (le AccountTypeGuard peut rediriger
+    // /register juste après register(), avant que le client ait pu appeler
+    // send-verification). Best-effort + uniquement si l'email n'est pas déjà
+    // vérifié (→ vrai nouveau signup, pas une self-réparation d'un compte
+    // existant déjà vérifié).
+    try {
+      const auth = getFirebaseAdminAuth();
+      const userRecord = await auth.getUser(userId);
+      const email = userRecord.email?.trim().toLowerCase();
+      if (email && !userRecord.emailVerified) {
+        const token = await createAuthActionToken({ type: "verify_email", userId, email });
+        const baseUrl = resolveAppBaseUrl(request.headers.get("origin") ?? undefined);
+        await sendVerifyEmail({
+          to: email,
+          verifyUrl: `${baseUrl}/verify-email?token=${encodeURIComponent(token)}`,
+          firstName: userRecord.displayName?.trim().split(/\s+/)[0],
+        });
+      }
+    } catch (err) {
+      console.warn(
+        "[firm/create] envoi email de vérification échoué (best-effort):",
+        err instanceof Error ? err.message : err
+      );
+    }
 
     return NextResponse.json({ firmId: firmRef.id, name }, { status: 201 });
   } catch (error) {

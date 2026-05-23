@@ -72,7 +72,7 @@ export function EntryRedirect({ nextRedirect }: EntryRedirectProps) {
         }
         if (cancelled) return;
         setPhase("redirecting");
-        router.replace(ROUTES.CABINET_CONNECT);
+        router.replace(ROUTES.CABINET_PORTFOLIO);
         return;
       }
 

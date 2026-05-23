@@ -38,6 +38,7 @@ import {
 } from "@/lib/ui/sidebarPreference";
 import { LegalFooter } from "@/components/layout/LegalFooter";
 import { useAccountType } from "@/hooks/useAccountType";
+import { useEntityName } from "@/hooks/useEntityName";
 
 export type SidebarRoute =
   | "synthese"
@@ -139,7 +140,7 @@ export function AppSidebar({
 }: AppSidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
-  const { accountType } = useAccountType();
+  const { accountType, firmId, companyId } = useAccountType();
   const visibleNav = PRIMARY_NAV.filter((item) => !item.onlyFor || item.onlyFor === accountType);
   const accountTypeLabel =
     accountType === "firm_member"
@@ -147,6 +148,14 @@ export function AppSidebar({
       : accountType === "company_owner"
         ? "Entreprise"
         : accountPlan;
+  // Bloc Compte : on affiche le NOM DE L'ENTITÉ de rattachement (cabinet pour un
+  // firm_member, entreprise pour un company_owner), sur toutes les pages, pas le
+  // prénom. Fallback sur accountFirstName tant que le nom n'est pas résolu.
+  const entityName = useEntityName(
+    accountType === "firm_member" ? "firms" : accountType === "company_owner" ? "companies" : null,
+    accountType === "firm_member" ? firmId : accountType === "company_owner" ? companyId : null,
+  );
+  const accountDisplayName = entityName || accountFirstName || "";
   const [collapsed, setCollapsed] = useState(false);
   const [ready, setReady] = useState(false);
   // L'AppSidebar est rendue À L'INTÉRIEUR de chaque page (pas dans un
@@ -344,17 +353,17 @@ export function AppSidebar({
         >
           {collapsed ? (
             <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-white/10 text-sm font-semibold text-white">
-              {accountFirstName.charAt(0).toUpperCase()}
+              {accountDisplayName.charAt(0).toUpperCase()}
             </span>
           ) : (
             <>
               <p className="text-[11px] uppercase tracking-wide text-white/50">Compte</p>
               <div className="mt-2 flex items-center gap-3">
                 <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-white/10 text-sm font-semibold text-white">
-                  {accountFirstName.charAt(0).toUpperCase()}
+                  {accountDisplayName.charAt(0).toUpperCase()}
                 </span>
                 <div>
-                  <p className="text-sm font-medium text-white">{accountFirstName}</p>
+                  <p className="truncate text-sm font-medium text-white">{accountDisplayName}</p>
                   <p className="text-xs text-white/55">{accountTypeLabel}</p>
                 </div>
               </div>

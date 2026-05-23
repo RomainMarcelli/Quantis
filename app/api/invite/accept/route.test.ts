@@ -51,6 +51,15 @@ function fakeDb() {
 
 vi.mock("@/lib/server/firebaseAdmin", () => ({
   getFirebaseAdminFirestore: () => fakeDb(),
+  // Email autoritaire = Firebase Auth (le token), pas le doc Firestore. Le test
+  // dérive l'email du compte depuis store.users (seedé par seedScenario).
+  getFirebaseAdminAuth: () => ({
+    async getUser(uid: string) {
+      const email = store.users.get(uid)?.email;
+      if (email === undefined) throw new Error("auth/user-not-found");
+      return { email };
+    },
+  }),
 }));
 
 vi.mock("@/lib/server/requireAuth", () => ({

@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Building2, Check, Circle, Loader2 } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
+import { ROUTES } from "@/lib/config/routes";
 import { AuthBackground } from "@/components/auth/AuthBackground";
 import { AuthBrand } from "@/components/auth/authChrome";
 
@@ -166,7 +167,7 @@ export function FirmDossierPicker() {
 
             <div className="vy-actions">
               <button type="button" className="vy-ghost" disabled={busy}
-                onClick={() => router.push("/cabinet/onboarding/connect")}>
+                onClick={() => router.push(ROUTES.CABINET_ADD_COMPANY)}>
                 Retour
               </button>
               <button type="button" className="vy-submit" disabled={busy || selectedCount === 0}

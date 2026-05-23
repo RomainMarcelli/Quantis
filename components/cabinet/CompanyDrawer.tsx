@@ -18,7 +18,7 @@ import { firebaseAuthGateway } from "@/services/auth";
 import { ROUTES } from "@/lib/config/routes";
 import { OTHER_SECTOR_OPTION_VALUE, SECTOR_OPTIONS, isSectorValue } from "@/lib/onboarding/options";
 import type { CompanySizeCategory, FinanceLevel } from "@/services/companies/types";
-import { sourceLabel, formatSync, StatusBadge, type PortfolioCompany } from "@/components/cabinet/PortfolioTable";
+import { sourceLabel, formatSync, StatusBadge, missingProfileFields, type PortfolioCompany } from "@/components/cabinet/PortfolioTable";
 
 const SIZE_OPTIONS: { value: CompanySizeCategory; label: string }[] = [
   { value: "<10", label: "Moins de 10 salariés" },
@@ -85,7 +85,17 @@ export function CompanyDrawer({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const profileComplete = !!financeLevel;
+  // Complétude live (réagit aux champs du formulaire) — même critère que la
+  // liste du portefeuille : secteur + taille + niveau en finance.
+  const resolvedSectorLive =
+    sector === OTHER_SECTOR_OPTION_VALUE ? customSector.trim() : sector.trim();
+  const missing = missingProfileFields({
+    siren: siren.trim() || null,
+    sector: resolvedSectorLive || null,
+    sizeCategory: sizeCategory || null,
+    financeLevel: financeLevel || null,
+  });
+  const profileComplete = missing.length === 0;
 
   async function handleSave() {
     if (saving) return;
@@ -164,7 +174,7 @@ export function CompanyDrawer({
           {!profileComplete ? (
             <div className="vy-banner" role="status">
               <AlertTriangle size={15} className="vy-banner-icon" />
-              <span>Profil incomplet — renseignez le niveau en finance pour activer les KPIs.</span>
+              <span>Profil incomplet — renseignez {missing.join(", ")}.</span>
             </div>
           ) : null}
 

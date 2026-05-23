@@ -288,6 +288,14 @@ service cloud.firestore {
 
       allow delete: if request.auth != null
         && resource.data.ownerUserId == request.auth.uid;
+
+      // Réglages PARTAGÉS du dossier (ex: source comptable active) — lisibles
+      // et modifiables par quiconque a accès au dossier (owner OU membre du
+      // cabinet). Permet au cabinet et au dirigeant invité de partager la même
+      // source active. Pas de secrets ici (juste des préférences de dossier).
+      match /settings/{docId} {
+        allow read, write: if request.auth != null && canAccessCompany(companyId);
+      }
     }
 
     // Journal d'audit des appels API tierces (MyUnisoft, Pennylane, Bridge,

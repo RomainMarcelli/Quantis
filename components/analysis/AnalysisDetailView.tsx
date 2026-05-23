@@ -65,7 +65,7 @@ import { firebaseAuthGateway } from "@/services/auth";
 import { persistPendingAnalysisForUser } from "@/services/pendingAnalysisSync";
 import { getUserProfile } from "@/services/userProfileStore";
 import { useTemporality } from "@/lib/temporality/temporalityContext";
-import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
+import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import { recomputeKpisForPeriod } from "@/lib/temporality/recomputeKpisForPeriod";
 import { computePreviousPeriod } from "@/lib/temporality/computePreviousPeriod";
 import { computeAvailableRange, shouldShowTemporalityBar } from "@/lib/temporality/availableRange";
@@ -181,7 +181,8 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
 
   // Scope multi-tenant — déclaré tôt pour pouvoir être utilisé dans les
   // useEffect plus bas (loadDashboardData filtre par activeCompanyId).
-  const { activeCompanyId } = useActiveCompany();
+  // Dossier effectif : dirigeant → sa company ; cabinet → dossier actif du store.
+  const activeCompanyId = useEffectiveCompanyId();
 
   // L'onglet Trésorerie n'apparaît que si LES TROIS conditions sont vraies :
   //   1. l'utilisateur a activé Bridge via le toggle de /documents
@@ -704,8 +705,11 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
       formData.append("source", "analysis");
       files.forEach((file) => formData.append("files", file));
 
+      // D1 — /api/analyses exige le Bearer token (userId dérivé du token).
+      const idToken = await firebaseAuthGateway.getIdToken();
       const response = await fetch("/api/analyses", {
         method: "POST",
+        headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
         body: formData
       });
 

@@ -10,6 +10,7 @@ import { Timestamp } from "firebase-admin/firestore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 import { getUserConnectionById } from "@/services/integrations/storage/connectionStore";
+import { getCompany, archiveCompany, updateCompany } from "@/services/companies/companyStore";
 
 export const runtime = "nodejs";
 
@@ -143,9 +144,47 @@ export async function PATCH(
   }
   await batch.commit();
 
+  // Respect du choix du picker : un dossier NON sélectionné ne doit pas rester
+  // dans le portefeuille. Le callback firm crée 1 Company par société Pennylane
+  // (eager) — on ARCHIVE (status=archived → exclu du portefeuille) celles qui ne
+  // sont pas sélectionnées, et on DÉSARCHIVE celles qu'on (ré)active.
+  // Gardes anti-casse : on ne touche QU'aux dossiers d'import cabinet
+  // (source "pennylane_oauth"), VIDES (aucune analyse) et TOUJOURS possédés par
+  // le cabinet (jamais un dossier transféré à un dirigeant ou contenant des données).
+  let archivedCount = 0;
+  let unarchivedCount = 0;
+  for (const doc of snap.docs) {
+    const companyId = String(doc.data().companyId ?? "");
+    if (!companyId) continue;
+    const wantActive = activated.has(doc.id);
+    try {
+      const company = await getCompany(companyId);
+      if (!company || company.ownerUserId !== userId) continue; // transféré dirigeant → on garde
+      if (wantActive) {
+        if (company.status === "archived") {
+          await updateCompany(companyId, { status: "active" });
+          unarchivedCount += 1;
+        }
+        continue;
+      }
+      // Non sélectionné : archive seulement si import cabinet vide.
+      if (company.status !== "active") continue;
+      if (company.source !== "pennylane_oauth") continue;
+      const hasAnalyses = !(
+        await db.collection("analyses").where("companyId", "==", companyId).limit(1).get()
+      ).empty;
+      if (hasAnalyses) continue;
+      await archiveCompany(companyId);
+      archivedCount += 1;
+    } catch {
+      /* best-effort : ne bloque pas l'activation */
+    }
+  }
+
   console.info(
     `[cabinet/mappings] connection=${connectionId} userId=${userId} ` +
-      `→ activated=${activatedCount} deactivated=${deactivatedCount}`
+      `→ activated=${activatedCount} deactivated=${deactivatedCount} ` +
+      `archived=${archivedCount} unarchived=${unarchivedCount}`
   );
 
   // Audit 18/05/2026 : sans trigger explicite, l'activation n'écrit que

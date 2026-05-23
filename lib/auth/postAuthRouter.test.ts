@@ -30,10 +30,10 @@ describe("resolvePostAuthDestination — routeur unique post-auth", () => {
     ).toBe(ROUTES.CABINET_PORTFOLIO);
   });
 
-  it("firm_member + onboarding incomplet → reprise onboarding cabinet (connect)", () => {
+  it("firm_member + onboarding incomplet → portefeuille (connexion Pennylane = in-app)", () => {
     expect(
       resolvePostAuthDestination({ authed: true, accountType: FM, onboardingComplete: false }),
-    ).toBe(ROUTES.CABINET_CONNECT);
+    ).toBe(ROUTES.CABINET_PORTFOLIO);
   });
 
   // ── Entreprise (company_owner) ────────────────────────────────────────

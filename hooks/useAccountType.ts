@@ -7,6 +7,7 @@
 //   - `accountType: "firm_member" | "company_owner" | null` (null = pas
 //     encore résolu, ou pas d'user connecté)
 //   - `firmId: string | null` (uniquement si firm_member)
+//   - `companyId: string | null` (uniquement si company_owner)
 //   - `loading: boolean`
 "use client";
 
@@ -20,6 +21,7 @@ export type AccountTypeValue = AccountType;
 interface AccountTypeState {
   accountType: AccountTypeValue | null;
   firmId: string | null;
+  companyId: string | null;
   loading: boolean;
 }
 
@@ -27,6 +29,7 @@ export function useAccountType(): AccountTypeState {
   const [state, setState] = useState<AccountTypeState>({
     accountType: null,
     firmId: null,
+    companyId: null,
     loading: true,
   });
 
@@ -35,7 +38,7 @@ export function useAccountType(): AccountTypeState {
     const unsubscribe = firebaseAuth.onAuthStateChanged(async (user) => {
       if (cancelled) return;
       if (!user) {
-        setState({ accountType: null, firmId: null, loading: false });
+        setState({ accountType: null, firmId: null, companyId: null, loading: false });
         return;
       }
       try {
@@ -47,10 +50,11 @@ export function useAccountType(): AccountTypeState {
             ? ACCOUNT_TYPES.FIRM_MEMBER
             : ACCOUNT_TYPES.COMPANY_OWNER;
         const fid = typeof data.firmId === "string" ? data.firmId : null;
-        setState({ accountType: at, firmId: fid, loading: false });
+        const cid = typeof data.companyId === "string" ? data.companyId : null;
+        setState({ accountType: at, firmId: fid, companyId: cid, loading: false });
       } catch {
         if (!cancelled) {
-          setState({ accountType: ACCOUNT_TYPES.COMPANY_OWNER, firmId: null, loading: false });
+          setState({ accountType: ACCOUNT_TYPES.COMPANY_OWNER, firmId: null, companyId: null, loading: false });
         }
       }
     });

@@ -38,10 +38,10 @@ export function resolvePostAuthDestination(state: RoutingState): string {
     return ROUTES.HOME;
   }
 
-  // Cabinet : portefeuille si l'onboarding est bouclé, sinon reprise de
-  // l'onboarding cabinet (connexion OAuth Pennylane Firm).
+  // Cabinet : toujours le portefeuille. La connexion Pennylane Firm n'est plus
+  // un gate post-login — elle se fait depuis « Ajouter une entreprise ».
   if (state.accountType === ACCOUNT_TYPES.FIRM_MEMBER) {
-    return state.onboardingComplete ? ROUTES.CABINET_PORTFOLIO : ROUTES.CABINET_CONNECT;
+    return ROUTES.CABINET_PORTFOLIO;
   }
 
   // Entreprise (invitée) : son cockpit. Elle a toujours sa Company rattachée

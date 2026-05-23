@@ -13,6 +13,7 @@ import {
   X
 } from "lucide-react";
 import { useProductTour } from "@/hooks/useProductTour";
+import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import { VyzorSelect } from "@/components/ui/VyzorSelect";
 import { VyzorLogo } from "@/components/ui/VyzorLogo";
 import { UploadProcessingOverlay } from "@/components/upload/UploadProcessingOverlay";
@@ -44,6 +45,10 @@ export function UploadPageView() {
   const selectedFilesRef = useRef<File[]>([]);
   const hasDispatchedContextStepRef = useRef(false);
   const { currentStep } = useProductTour();
+  // Dossier actif — l'analyse doit être scopée dessus (D3 : la Synthèse lit par
+  // companyId). Sans ça, l'analyse est créée sans companyId → invisible dans le
+  // dossier (cabinet) qui filtre par companyId.
+  const activeCompanyId = useEffectiveCompanyId();
 
   const [user, setUser] = useState<AuthenticatedUser | null>(() => firebaseAuthGateway.getCurrentUser());
   const [isDragging, setIsDragging] = useState(false);
@@ -183,6 +188,13 @@ export function UploadPageView() {
     const folderName = DEFAULT_FOLDER_NAME;
     registerKnownFolderName(folderName);
 
+    // D1 — /api/analyses exige le Bearer token (userId dérivé du token serveur,
+    // jamais du body). Sans ce header : « Authentification manquante ».
+    const idToken = await firebaseAuthGateway.getIdToken();
+    const authHeader: Record<string, string> = idToken
+      ? { Authorization: `Bearer ${idToken}` }
+      : {};
+
     const uploadedFiles: { pdfUrl: string; fileName: string; fileSize: number }[] = [];
     const nonPdfFiles: File[] = [];
 
@@ -200,6 +212,7 @@ export function UploadPageView() {
       const formData = new FormData();
       formData.append("userId", targetUserId);
       formData.append("folderName", folderName);
+      if (activeCompanyId) formData.append("companyId", activeCompanyId);
       formData.append("companySize", companySize);
       formData.append("sector", sectorValue);
       formData.append("source", "upload");
@@ -207,14 +220,17 @@ export function UploadPageView() {
         formData.append("storageFiles", JSON.stringify(uploadedFiles));
       }
       nonPdfFiles.forEach((file) => formData.append("files", file));
-      response = await fetch("/api/analyses", { method: "POST", body: formData });
+      // Pas de Content-Type manuel sur le FormData (le navigateur pose le
+      // boundary multipart) — uniquement le header d'auth.
+      response = await fetch("/api/analyses", { method: "POST", headers: authHeader, body: formData });
     } else {
       response = await fetch("/api/analyses", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeader },
         body: JSON.stringify({
           userId: targetUserId,
           folderName,
+          ...(activeCompanyId ? { companyId: activeCompanyId } : {}),
           companySize,
           sector: sectorValue,
           source: "upload",
@@ -301,9 +317,8 @@ export function UploadPageView() {
       // mais on n'empêche PAS la redirection — la liste des analyses est
       // sauvée, l'utilisateur pourra activer manuellement plus tard.
       try {
-        await writeActiveAccountingSource(user.uid, "fec", persistedDraft.folderName);
+        await writeActiveAccountingSource(user.uid, "fec", persistedDraft.folderName, activeCompanyId);
       } catch (err) {
-        // eslint-disable-next-line no-console -- monitoring temporaire
         console.warn("[upload] auto-activate FEC source failed", err);
       }
       setLocalAnalysisHint(true);

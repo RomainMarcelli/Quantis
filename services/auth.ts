@@ -5,8 +5,6 @@ import {
   createUserWithEmailAndPassword,
   deleteUser,
   onAuthStateChanged,
-  sendPasswordResetEmail as firebaseSendPasswordResetEmail,
-  sendEmailVerification,
   signInWithEmailAndPassword,
   signOut,
   updateProfile,
@@ -34,6 +32,13 @@ export type AuthStateListener = (user: AuthenticatedUser | null) => void;
 
 export interface AuthGateway {
   signIn(credentials: LoginCredentials): Promise<AuthenticatedUser>;
+  /**
+   * Connexion SANS la garde « email vérifié » — réservée au flux d'activation
+   * tokenisé (/activate) : le lien d'invitation prouve déjà la possession de
+   * l'email. Permet de reprendre une activation dont le compte a été créé mais
+   * dont l'acceptation a échoué (idempotence), sans rester bloqué.
+   */
+  signInForActivation(credentials: LoginCredentials): Promise<AuthenticatedUser>;
   register(credentials: RegisterCredentials): Promise<AuthenticatedUser>;
   signOut(): Promise<void>;
   deleteCurrentUser(): Promise<void>;
@@ -66,6 +71,18 @@ const realFirebaseAuthGateway: AuthGateway = {
     return toAuthenticatedUser(userCredential.user);
   },
 
+  async signInForActivation(credentials) {
+    // Pas de garde emailVerified : le token d'invitation fait foi (cf. interface).
+    const userCredential = await signInWithEmailAndPassword(
+      auth,
+      credentials.email,
+      credentials.password
+    );
+    ensureSessionStartedAt();
+    scheduleSessionAutoLogout();
+    return toAuthenticatedUser(userCredential.user);
+  },
+
   async register(credentials) {
     const userCredential = await createUserWithEmailAndPassword(
       auth,
@@ -81,8 +98,9 @@ const realFirebaseAuthGateway: AuthGateway = {
       });
     }
 
-    // Envoi natif Firebase de l'email de verification.
-    await sendEmailVerification(userCredential.user);
+    // NIVEAU 2 : l'email de vérification n'est PLUS envoyé par Firebase ici.
+    // Le flux signup (VyzorSignupPage) déclenche POST /api/auth/send-verification
+    // (token maison Resend → page /verify-email) une fois la session établie.
 
     ensureSessionStartedAt();
     scheduleSessionAutoLogout();
@@ -109,21 +127,14 @@ const realFirebaseAuthGateway: AuthGateway = {
   },
 
   async sendPasswordReset(email) {
-    const trimmedEmail = email.trim();
-
-    // On demande a Firebase de rediriger vers notre ecran applicatif apres
-    // validation du lien, pour garder un parcours UX coherent.
-    const continueUrl =
-      typeof window !== "undefined" ? `${window.location.origin}/reset-password` : undefined;
-
-    if (continueUrl) {
-      await firebaseSendPasswordResetEmail(auth, trimmedEmail, {
-        url: continueUrl
-      });
-      return;
-    }
-
-    await firebaseSendPasswordResetEmail(auth, trimmedEmail);
+    // NIVEAU 2 : plus de sendPasswordResetEmail Firebase. On délègue à notre
+    // route maison (token Firestore + Resend → page /reset-password). La route
+    // répond toujours 200 générique (anti-énumération) ; on n'expose donc rien.
+    await fetch("/api/auth/send-reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: email.trim() }),
+    });
   },
 
   async verifyPasswordResetCode(oobCode) {
@@ -313,6 +324,11 @@ function createE2eMockAuthGateway(): AuthGateway {
       persistE2eUser(e2eCurrentUser);
       notifyE2eAuthListeners();
       return e2eCurrentUser;
+    },
+
+    async signInForActivation(credentials) {
+      // Mock E2E : identique à signIn (l'email mock est déjà « vérifié »).
+      return this.signIn(credentials);
     },
 
     async register(credentials) {

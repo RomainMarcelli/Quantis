@@ -6,10 +6,11 @@
 //  - "Créer un compte" → /cabinet/setup, "Oublié ?" → /forgot-password.
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { doc, getDoc } from "firebase/firestore";
-import { AlertCircle, Eye, EyeOff, Lock, Mail } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, Mail } from "lucide-react";
+import { consumePendingVerification } from "@/lib/auth/signupVerification";
 import { firebaseAuthGateway } from "@/services/auth";
 import { firestoreDb } from "@/lib/firebase";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
@@ -61,7 +62,7 @@ async function destinationForUser(uid: string, postLoginRedirect?: string): Prom
     } catch {
       /* best-effort */
     }
-    return ROUTES.CABINET_CONNECT;
+    return ROUTES.CABINET_PORTFOLIO;
   }
   return resolvePostAuthDestination({ authed: true, accountType, onboardingComplete });
 }
@@ -73,6 +74,19 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Email à confirmer après un signup (déposé en sessionStorage avant signOut).
+  const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
+
+  // Lecture one-shot du sessionStorage au montage (système externe, pas une
+  // synchro d'état React) — effet requis pour éviter un mismatch d'hydratation.
+  useEffect(() => {
+    const pending = consumePendingVerification();
+    if (pending) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- init depuis un système externe (sessionStorage), pas une cascade de rendus
+      setVerificationEmail(pending);
+      setEmail(pending); // pré-remplit le champ pour la connexion post-vérif.
+    }
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -100,6 +114,17 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
         <p className="vy-eyebrow">COCKPIT FINANCIER</p>
         <h1 className="vy-title">Connexion</h1>
         <p className="vy-subtitle">Accédez à votre tableau de bord</p>
+
+        {verificationEmail && (
+          <div className="vy-sent" role="status">
+            <CheckCircle2 size={18} aria-hidden />
+            <span>
+              Compte créé. Un email de confirmation a été envoyé à{" "}
+              <strong>{verificationEmail}</strong>. Cliquez sur le lien reçu pour
+              activer votre compte, puis connectez-vous.
+            </span>
+          </div>
+        )}
 
         <form onSubmit={handleSubmit} noValidate>
           <label className="vy-label" htmlFor="vy-email">Email</label>
@@ -193,6 +218,9 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
         .vy-eye:hover { color: #9ca3af; }
         .vy-error { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 10px 13px; border-radius: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25); color: #fca5a5; font-size: 13px; }
         .vy-error :global(svg) { flex-shrink: 0; }
+        .vy-sent { display: flex; align-items: flex-start; gap: 11px; margin: 4px 0 24px; padding: 13px 15px; border-radius: 12px; background: rgba(34,197,94,0.08); border: 1px solid rgba(34,197,94,0.28); color: #bbf7d0; font-size: 13px; line-height: 1.55; }
+        .vy-sent :global(svg) { flex-shrink: 0; color: #4ade80; margin-top: 1px; }
+        .vy-sent strong { color: #fff; font-weight: 600; }
         .vy-submit { width: 100%; height: 50px; margin-top: 26px; border: none; border-radius: 12px; background: linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%); color: #1a1505; font-weight: 600; font-size: 15px; font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(197,160,89,0.25); transition: transform 0.15s, box-shadow 0.25s, filter 0.2s; }
         .vy-submit:hover:not(:disabled) { box-shadow: 0 0 36px rgba(197,160,89,0.4); filter: brightness(1.05); }
         .vy-submit:active:not(:disabled) { transform: scale(0.985); }

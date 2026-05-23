@@ -13,6 +13,7 @@ import {
   createConnection,
 } from "@/services/integrations/storage/connectionStore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
+import { CompanyAccessError, requireCompanyAccess } from "@/services/auth/requireCompanyAccess";
 
 export const runtime = "nodejs";
 
@@ -21,6 +22,9 @@ type ConnectRequestBody = {
   /** Optionnel — auto-déduit depuis le JWT si absent. Conservé pour compat
    *  d'éventuels appels programmatiques anciens. */
   externalCompanyId?: string;
+  /** Dossier (Company) auquel rattacher la connexion — le dossier ouvert côté
+   *  client. Si absent : fallback createConnection (1re company du user). */
+  companyId?: string;
 };
 
 /**
@@ -111,6 +115,21 @@ export async function POST(request: NextRequest) {
   const externalCompanyId =
     body.externalCompanyId?.trim() || deriveExternalCompanyIdFromJwt(accessToken);
 
+  // Rattachement au dossier ouvert : si le client fournit un companyId, on
+  // vérifie l'accès (owner ou membre du cabinet) puis on scope la connexion
+  // dessus — au lieu de créer/retomber sur une autre Company (évite les doublons).
+  const targetCompanyId = body.companyId?.trim() || undefined;
+  if (targetCompanyId) {
+    try {
+      await requireCompanyAccess(userId, targetCompanyId);
+    } catch (error) {
+      if (error instanceof CompanyAccessError) {
+        return NextResponse.json({ error: error.message }, { status: error.status });
+      }
+      throw error;
+    }
+  }
+
   try {
     const auth = await buildPartnerJwtAuth({
       accessToken,
@@ -120,6 +139,7 @@ export async function POST(request: NextRequest) {
       userId,
       provider: "myunisoft",
       providerSub: null,
+      companyId: targetCompanyId,
       auth,
     });
     return NextResponse.json(

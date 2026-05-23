@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   FileText,
@@ -33,7 +33,7 @@ import { AccountingDetailsPanel } from "@/components/documents/AccountingDetails
 import { BankingDetailsPanel } from "@/components/documents/BankingDetailsPanel";
 import { ConnectSourceModal } from "@/components/documents/ConnectSourceModal";
 import { SourceSwitchConfirmModal } from "@/components/documents/SourceSwitchConfirmModal";
-import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
+import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import type { ProviderId } from "@/components/integrations/AccountingConnectionWizard";
 import type { AccountingSource } from "@/types/dataSources";
 import type { ConnectionDto } from "@/app/api/integrations/connections/route";
@@ -70,7 +70,8 @@ type DeleteFolderConfirm = {
 
 export function DocumentsView() {
   const router = useRouter();
-  const { activeCompanyId } = useActiveCompany();
+  // Dossier effectif : dirigeant → sa company ; cabinet → dossier actif du store.
+  const activeCompanyId = useEffectiveCompanyId();
   // Une entreprise (company_owner), même invitée par un cabinet, peut connecter
   // elle-même ses propres sources (upload Excel/FEC, Pennylane company, etc.).
   const [user, setUser] = useState<AuthenticatedUser | null>(() => firebaseAuthGateway.getCurrentUser());
@@ -198,6 +199,40 @@ export function DocumentsView() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  // Retour OAuth Pennylane Company (?pennylane_oauth=success&connection_id=...) :
+  // la connexion a été rattachée à CE dossier par le callback. On active la
+  // source + on lance une sync scopée (companyId requis : un cabinet n'OWN pas
+  // le dossier, l'accès passe par le firm) puis on nettoie l'URL. Attend que le
+  // dossier soit résolu (activeCompanyId) pour ne pas 404 sur sync/trigger.
+  const oauthHandledRef = useRef(false);
+  useEffect(() => {
+    if (oauthHandledRef.current || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("pennylane_oauth") !== "success") return;
+    if (!activeCompanyId) return; // attend la résolution du dossier
+    oauthHandledRef.current = true;
+    const connectionId = params.get("connection_id");
+    window.history.replaceState({}, "", window.location.pathname);
+    void (async () => {
+      try {
+        await setActiveAccountingSource("pennylane");
+        if (connectionId) {
+          const idToken = await firebaseAuthGateway.getIdToken();
+          if (idToken) {
+            await fetch("/api/sync/trigger", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+              body: JSON.stringify({ connectionId, companyId: activeCompanyId }),
+            });
+          }
+        }
+        await loadData();
+      } catch {
+        /* best-effort : la connexion est créée, l'user peut sync manuellement */
+      }
+    })();
+  }, [activeCompanyId, setActiveAccountingSource, loadData]);
 
   const folderItems = useMemo(() => {
     return folderNames.map((name) => ({
@@ -530,6 +565,7 @@ export function DocumentsView() {
                 <AccountingDetailsPanel
                   source={activeAccountingSource}
                   connection={activeAccountingConnection()}
+                  companyId={activeCompanyId}
                   fecFolderName={activeFolderName}
                   fecAnalysisCount={
                     activeAccountingSource === "fec"
@@ -712,6 +748,7 @@ export function DocumentsView() {
       <ConnectSourceModal
         open={connectModalProvider !== null}
         provider={connectModalProvider}
+        companyId={activeCompanyId}
         onClose={() => setConnectModalProvider(null)}
         onConnected={async () => {
           // Map ProviderId (wizard) → AccountingSource (Firestore).

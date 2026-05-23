@@ -26,7 +26,9 @@ export const ROUTES = {
 
   // ─── Cabinet (firm_member) ─────────────────────────────────────────────
   CABINET_SETUP: "/cabinet/setup",
-  CABINET_CONNECT: "/cabinet/onboarding/connect",
+  // La connexion Pennylane Firm passe par « Ajouter une entreprise »
+  // (CABINET_ADD_COMPANY) — l'ancienne étape /cabinet/onboarding/connect a été
+  // supprimée (redondante, plus jamais un gate post-login).
   CABINET_PICKER: "/cabinet/onboarding/picker",
   CABINET_PORTFOLIO: "/cabinet/portefeuille",
   CABINET_DOSSIER: (companyId: string) => `/cabinet/dossier/${companyId}`,

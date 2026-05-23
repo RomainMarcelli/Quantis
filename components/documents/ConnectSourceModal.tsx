@@ -19,6 +19,8 @@ type ConnectSourceModalProps = {
   open: boolean;
   /** Provider à pré-sélectionner dans le wizard. */
   provider: ProviderId | null;
+  /** Dossier (Company) ouvert — la connexion s'y rattache. */
+  companyId?: string | null;
   onClose: () => void;
   /** Appelé à la fin d'une sync réussie pour rafraîchir le parent. */
   onConnected?: () => void | Promise<void>;
@@ -27,6 +29,7 @@ type ConnectSourceModalProps = {
 export function ConnectSourceModal({
   open,
   provider,
+  companyId = null,
   onClose,
   onConnected,
 }: ConnectSourceModalProps) {
@@ -87,6 +90,7 @@ export function ConnectSourceModal({
         <div className="p-6">
           <AccountingConnectionWizard
             initialProvider={provider}
+            companyId={companyId}
             onSyncCompleted={async () => {
               if (onConnected) await onConnected();
             }}

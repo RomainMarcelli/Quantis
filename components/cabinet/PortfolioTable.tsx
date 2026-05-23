@@ -194,7 +194,8 @@ export function PortfolioTable({
           <ul>
             {visible.map((c) => {
               const status = c.lifecycleStatus ?? "pending";
-              const profileComplete = !!c.financeLevel;
+              const missing = missingProfileFields(c);
+              const profileComplete = missing.length === 0;
               return (
                 <li key={c.companyId}>
                   <div
@@ -234,8 +235,8 @@ export function PortfolioTable({
                       {!profileComplete ? (
                         <span
                           className="inline-flex shrink-0"
-                          title="Profil incomplet — cliquez pour compléter"
-                          aria-label="Profil incomplet — cliquez pour compléter"
+                          title={`Profil incomplet (manque : ${missing.join(", ")}) — cliquez pour compléter`}
+                          aria-label={`Profil incomplet, manque : ${missing.join(", ")}. Cliquez pour compléter`}
                         >
                           <AlertTriangle className="h-3.5 w-3.5" style={{ color: "#F59E0B" }} aria-hidden />
                         </span>
@@ -319,9 +320,26 @@ function SourceBadge({ source }: { source: string | null | undefined }) {
   );
 }
 
+// Complétude du dossier entreprise : tous les champs renseignables (SIREN +
+// secteur + taille + niveau en finance ; le nom est requis dès la création).
+// Renvoie la liste (FR) des champs manquants — vide = profil complet.
+export function missingProfileFields(c: {
+  siren?: string | null;
+  sector?: string | null;
+  sizeCategory?: string | null;
+  financeLevel?: string | null;
+}): string[] {
+  const missing: string[] = [];
+  if (!c.siren) missing.push("SIREN");
+  if (!c.sector) missing.push("secteur");
+  if (!c.sizeCategory) missing.push("taille");
+  if (!c.financeLevel) missing.push("niveau en finance");
+  return missing;
+}
+
 const STATUS_STYLE: Record<LifecycleStatus, { label: string; color: string; bg: string; border: string }> = {
   pending: {
-    label: "En attente",
+    label: "À inviter",
     color: "#9CA3AF",
     bg: "rgba(156,163,175,0.10)",
     border: "rgba(156,163,175,0.30)",

@@ -7,7 +7,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
-import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
+import { getFirebaseAdminAuth, getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 
 export const runtime = "nodejs";
 
@@ -70,12 +70,17 @@ export async function POST(request: NextRequest) {
 
   // D4 — vérif (1) : l'email du compte signupé doit correspondre à l'email
   // invité. Empêche un tiers d'accepter une invitation adressée à autrui.
+  // On lit l'email AUTORITAIRE depuis Firebase Auth (le token vérifié), et NON
+  // depuis users/{uid} : ce doc n'existe pas encore au moment de l'acceptation
+  // (il est créé juste après, à l'étape 1) pour un compte fraîchement créé.
   const inviteEmail = typeof invite.email === "string" ? invite.email.trim().toLowerCase() : "";
-  const userSnap = await db.collection("users").doc(userId).get();
-  const userEmail =
-    typeof userSnap.data()?.email === "string"
-      ? (userSnap.data()!.email as string).trim().toLowerCase()
-      : "";
+  let userEmail = "";
+  try {
+    const userRecord = await getFirebaseAdminAuth().getUser(userId);
+    userEmail = (userRecord.email ?? "").trim().toLowerCase();
+  } catch {
+    /* compte introuvable côté Auth → userEmail reste vide → refus ci-dessous */
+  }
   if (!inviteEmail || !userEmail || inviteEmail !== userEmail) {
     return NextResponse.json(
       { error: "L'email du compte ne correspond pas à l'invitation." },

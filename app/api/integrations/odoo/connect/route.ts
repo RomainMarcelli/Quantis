@@ -9,6 +9,7 @@ import {
   createConnection,
 } from "@/services/integrations/storage/connectionStore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
+import { CompanyAccessError, requireCompanyAccess } from "@/services/auth/requireCompanyAccess";
 
 export const runtime = "nodejs";
 
@@ -17,6 +18,7 @@ type ConnectRequestBody = {
   login?: string;
   apiKey?: string;
   database?: string; // optionnel pour SaaS odoo.com (auto-détecté), requis pour self-hosted
+  companyId?: string; // dossier ouvert auquel rattacher la connexion
 };
 
 export async function POST(request: NextRequest) {
@@ -47,6 +49,19 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "apiKey (ou mot de passe) manquant." }, { status: 400 });
   }
 
+  // Rattachement au dossier ouvert (sinon fallback createConnection).
+  const targetCompanyId = body.companyId?.trim() || undefined;
+  if (targetCompanyId) {
+    try {
+      await requireCompanyAccess(userId, targetCompanyId);
+    } catch (error) {
+      if (error instanceof CompanyAccessError) {
+        return NextResponse.json({ error: error.message }, { status: error.status });
+      }
+      throw error;
+    }
+  }
+
   try {
     const auth = await buildOdooSessionAuth({
       instanceUrl: body.instanceUrl,
@@ -58,6 +73,7 @@ export async function POST(request: NextRequest) {
       userId,
       provider: "odoo",
       providerSub: null,
+      companyId: targetCompanyId,
       auth,
     });
     return NextResponse.json(

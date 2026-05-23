@@ -12,6 +12,7 @@ import { writeActiveAccountingSource } from "@/services/dataSourcesStore";
 import { createEmptyMappedFinancialData } from "@/services/mapping/financialDataMapper";
 import { saveAnalysisDraft } from "@/services/analysisStore";
 import { firebaseAuthGateway } from "@/services/auth";
+import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import type { AnalysisDraft } from "@/types/analysis";
 import type { AuthenticatedUser } from "@/types/auth";
 
@@ -65,6 +66,7 @@ const REQUIRED_FIELDS: Array<keyof ManualFormState> = ["ca", "ebe", "resultatNet
 
 export function ManualKpiEntryView() {
   const router = useRouter();
+  const activeCompanyId = useEffectiveCompanyId();
   const [user, setUser] = useState<AuthenticatedUser | null>(() => firebaseAuthGateway.getCurrentUser());
   const [formState, setFormState] = useState<ManualFormState>(INITIAL_STATE);
   const [fieldErrors, setFieldErrors] = useState<ManualValidationErrors>({});
@@ -155,6 +157,7 @@ export function ManualKpiEntryView() {
 
       const draft: AnalysisDraft = {
         userId: user.uid,
+        ...(activeCompanyId ? { companyId: activeCompanyId } : {}),
         folderName: DEFAULT_FOLDER_NAME,
         createdAt: new Date().toISOString(),
         fiscalYear: new Date().getFullYear(),
@@ -204,9 +207,8 @@ export function ManualKpiEntryView() {
       // pour que la synthèse affiche les données saisies (sinon
       // activeAccountingSource = null → "Aucune synthèse disponible").
       try {
-        await writeActiveAccountingSource(user.uid, "fec", DEFAULT_FOLDER_NAME);
+        await writeActiveAccountingSource(user.uid, "fec", DEFAULT_FOLDER_NAME, activeCompanyId);
       } catch (err) {
-        // eslint-disable-next-line no-console -- monitoring temporaire
         console.warn("[manual-entry] auto-activate FEC source failed", err);
       }
       router.push("/synthese");

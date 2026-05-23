@@ -72,11 +72,14 @@ type WizardProps = {
    * spécifique de la grille /documents.
    */
   initialProvider?: ProviderId | null;
+  /** Dossier (Company) ouvert — la connexion s'y rattache (sinon fallback serveur). */
+  companyId?: string | null;
 };
 
 export function AccountingConnectionWizard({
   onSyncCompleted,
   initialProvider = null,
+  companyId = null,
 }: WizardProps) {
   const [chosen, setChosen] = useState<ProviderId | null>(initialProvider);
   const [recap, setRecap] = useState<ConnectedRecap | null>(null);
@@ -176,13 +179,13 @@ export function AccountingConnectionWizard({
     <WizardShell>
       <BackButton onBack={() => setChosen(null)} />
       {chosen === "pennylane" && (
-        <PennylaneStep onConnected={setRecap} onSyncCompleted={onSyncCompleted} />
+        <PennylaneStep onConnected={setRecap} onSyncCompleted={onSyncCompleted} companyId={companyId} />
       )}
       {chosen === "myunisoft" && (
-        <MyUnisoftStep onConnected={setRecap} onSyncCompleted={onSyncCompleted} />
+        <MyUnisoftStep onConnected={setRecap} onSyncCompleted={onSyncCompleted} companyId={companyId} />
       )}
       {chosen === "odoo" && (
-        <OdooStep onConnected={setRecap} onSyncCompleted={onSyncCompleted} />
+        <OdooStep onConnected={setRecap} onSyncCompleted={onSyncCompleted} companyId={companyId} />
       )}
       {chosen === "tiime" && <TiimeStep />}
       {chosen === "other" && <OtherStep />}
@@ -406,9 +409,11 @@ type ConnectedHandler = (recap: ConnectedRecap) => void;
 function PennylaneStep({
   onConnected,
   onSyncCompleted,
+  companyId,
 }: {
   onConnected: ConnectedHandler;
   onSyncCompleted?: () => void | Promise<void>;
+  companyId?: string | null;
 }) {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -552,6 +557,8 @@ function PennylaneStep({
       const connect = await callApi("/api/integrations/pennylane/connect", {
         mode: "company_token",
         accessToken: token.trim(),
+        // Rattache la connexion au dossier ouvert (sinon fallback serveur).
+        ...(companyId ? { companyId } : {}),
       });
       if (!connect.ok) throw new Error(extractError(connect.data, "Connexion refusée"));
       const connectionId = (connect.data as { connectionId: string }).connectionId;
@@ -718,7 +725,12 @@ function PennylaneStep({
           Authorization: `Bearer ${idToken}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ mode: "oauth2", kind }),
+        // kind="company" depuis Documents : on rattache au dossier ouvert.
+        body: JSON.stringify({
+          mode: "oauth2",
+          kind,
+          ...(kind === "company" && companyId ? { companyId } : {}),
+        }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(extractError(data, "Initialisation OAuth échouée"));
@@ -738,46 +750,26 @@ function PennylaneStep({
     return (
       <div className="flex flex-col gap-4">
         <Header
-          title="Connectez votre Pennylane"
-          subtitle="Choisissez la méthode adaptée à votre profil."
+          title="Connecter Pennylane à ce dossier"
+          subtitle="La source sera rattachée au dossier ouvert."
         />
 
-        {/* Gating par accountType (sprint pennylane-oauth-company 18/05/2026) :
-            un dirigeant (company_owner) ne voit PAS la tuile Cabinet —
-            elle n'a aucun sens pour son profil (un dirigeant n'a pas N
-            dossiers clients à gérer). Inversement, un cabinet (firm_member)
-            ne voit PAS la tuile Entreprise — son token Firm couvre déjà
-            tous ses dossiers, pas besoin d'un OAuth Company séparé.
-            Tant que `accountType` est null (chargement), on masque les 2
-            pour éviter le flash visuel d'une tuile qui disparaîtrait. */}
-        {firmOAuthVisible && accountType === ACCOUNT_TYPES.FIRM_MEMBER ? (
-          <button
-            type="button"
-            onClick={() => void startOAuth("firm")}
-            disabled={busy}
-            className="flex flex-col items-start gap-1.5 rounded-xl border border-quantis-gold/30 bg-quantis-gold/[0.06] px-4 py-3 text-left transition hover:border-quantis-gold/60 hover:bg-quantis-gold/[0.1] disabled:opacity-50"
-          >
-            <span className="text-sm font-semibold text-quantis-gold">
-              Connecter mon cabinet Pennylane
-            </span>
-            <span className="text-xs text-white/70">
-              Recommandé si vous êtes expert-comptable et souhaitez connecter plusieurs dossiers clients.
-            </span>
-          </button>
-        ) : null}
-
-        {companyOAuthEnabled && accountType === ACCOUNT_TYPES.COMPANY_OWNER ? (
+        {/* Contexte /documents : un dossier est TOUJOURS ouvert (companyId).
+            On rattache donc Pennylane À CE dossier via l'OAuth Company scopé —
+            pour un cabinet comme pour un dirigeant. L'import multi-dossiers du
+            cabinet (OAuth Firm) vit ailleurs : « Ajouter une entreprise ». */}
+        {companyOAuthEnabled ? (
           <button
             type="button"
             onClick={() => void startOAuth("company")}
             disabled={busy}
-            className="flex flex-col items-start gap-1.5 rounded-xl border border-white/15 bg-white/[0.03] px-4 py-3 text-left transition hover:border-white/30 hover:bg-white/[0.06] disabled:opacity-50"
+            className="flex flex-col items-start gap-1.5 rounded-xl border border-quantis-gold/30 bg-quantis-gold/[0.06] px-4 py-3 text-left transition hover:border-quantis-gold/60 hover:bg-quantis-gold/[0.1] disabled:opacity-50"
           >
-            <span className="text-sm font-semibold text-white">
-              Connecter mon entreprise
+            <span className="text-sm font-semibold text-quantis-gold">
+              Connecter Pennylane à ce dossier
             </span>
-            <span className="text-xs text-white/65">
-              Recommandé si vous êtes dirigeant et souhaitez connecter votre propre dossier.
+            <span className="text-xs text-white/70">
+              Vous serez redirigé vers Pennylane (lecture seule). Les données alimenteront ce dossier.
             </span>
           </button>
         ) : null}
@@ -843,9 +835,11 @@ function PennylaneStep({
 function MyUnisoftStep({
   onConnected,
   onSyncCompleted,
+  companyId,
 }: {
   onConnected: ConnectedHandler;
   onSyncCompleted?: () => void | Promise<void>;
+  companyId?: string | null;
 }) {
   const [jwt, setJwt] = useState("");
   const [busy, setBusy] = useState(false);
@@ -863,6 +857,8 @@ function MyUnisoftStep({
       // (claim `sub`/`cabinet_id`) — l'utilisateur n'a pas à le saisir.
       const connect = await callApi("/api/integrations/myunisoft/connect", {
         accessToken: jwt.trim(),
+        // Rattache la connexion au dossier ouvert (sinon fallback serveur).
+        ...(companyId ? { companyId } : {}),
       });
       if (!connect.ok) throw new Error(extractError(connect.data, "Connexion refusée"));
       const connectionId = (connect.data as { connectionId: string }).connectionId;
@@ -923,9 +919,11 @@ function MyUnisoftStep({
 function OdooStep({
   onConnected,
   onSyncCompleted,
+  companyId,
 }: {
   onConnected: ConnectedHandler;
   onSyncCompleted?: () => void | Promise<void>;
+  companyId?: string | null;
 }) {
   const [instanceUrl, setInstanceUrl] = useState("");
   const [login, setLogin] = useState("");
@@ -948,6 +946,7 @@ function OdooStep({
         apiKey: apiKey.trim(),
       };
       if (database.trim()) body.database = database.trim();
+      if (companyId) body.companyId = companyId; // rattache au dossier ouvert
       const connect = await callApi("/api/integrations/odoo/connect", body);
       if (!connect.ok) throw new Error(extractError(connect.data, "Connexion refusée"));
       const connectionId = (connect.data as { connectionId: string }).connectionId;

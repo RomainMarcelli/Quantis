@@ -11,7 +11,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Mail, Plus, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, Mail, Plus, X } from "lucide-react";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { firebaseAuthGateway } from "@/services/auth";
@@ -242,7 +242,8 @@ function InviteDirigeantModal({
 }) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
-  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  // Résultat de l'envoi : url = lien d'activation (secours), emailSent = email parti.
+  const [result, setResult] = useState<{ url: string; emailSent: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -258,11 +259,15 @@ function InviteDirigeantModal({
         headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({ companyId, email }),
       });
-      const payload = (await res.json().catch(() => ({}))) as { inviteUrl?: string; error?: string };
+      const payload = (await res.json().catch(() => ({}))) as {
+        inviteUrl?: string;
+        emailSent?: boolean;
+        error?: string;
+      };
       if (!res.ok || !payload.inviteUrl) {
-        throw new Error(payload.error || "Création de l'invitation échouée.");
+        throw new Error(payload.error || "Envoi de l'invitation échoué.");
       }
-      setInviteUrl(payload.inviteUrl);
+      setResult({ url: payload.inviteUrl, emailSent: Boolean(payload.emailSent) });
       onInvited?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erreur inconnue.");
@@ -305,38 +310,66 @@ function InviteDirigeantModal({
           </button>
         </div>
 
-        {inviteUrl ? (
+        {result ? (
           <div className="mt-4 space-y-3">
-            <p className="text-xs font-medium" style={{ color: "var(--app-text-secondary)" }}>
-              Lien d&apos;invitation créé — copiez-le pour l&apos;envoyer au dirigeant :
-            </p>
-            <div
-              className="rounded-lg p-3"
-              style={{
-                backgroundColor: "var(--app-surface-soft)",
-                border: "1px solid var(--app-border)",
-              }}
-            >
-              <p className="break-all font-mono text-[11px]" style={{ color: "var(--app-text-primary)" }}>
-                {inviteUrl}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={async () => {
-                await navigator.clipboard.writeText(inviteUrl);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              }}
-              className="inline-flex w-full items-center justify-center rounded-lg px-3 py-2 text-xs font-medium transition"
-              style={{
-                border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
-                color: "var(--app-brand-gold-deep)",
-                backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
-              }}
-            >
-              {copied ? "Lien copié ✓" : "Copier le lien"}
-            </button>
+            {result.emailSent ? (
+              <div
+                className="flex items-start gap-2.5 rounded-lg p-3"
+                style={{
+                  backgroundColor: "rgba(34,197,94,0.10)",
+                  border: "1px solid rgba(34,197,94,0.30)",
+                }}
+              >
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "#22C55E" }} />
+                <p className="text-xs leading-relaxed" style={{ color: "#bbf7d0" }}>
+                  Invitation envoyée à <strong style={{ color: "#fff" }}>{email}</strong>. Le
+                  dirigeant va recevoir un email avec un lien pour activer son accès (valable 7 jours).
+                </p>
+              </div>
+            ) : (
+              <>
+                <div
+                  className="flex items-start gap-2.5 rounded-lg p-3"
+                  style={{
+                    backgroundColor: "rgba(245,158,11,0.10)",
+                    border: "1px solid rgba(245,158,11,0.30)",
+                  }}
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "#F59E0B" }} />
+                  <p className="text-xs leading-relaxed" style={{ color: "var(--app-text-secondary)" }}>
+                    Invitation créée, mais l&apos;email n&apos;a pas pu être envoyé (service email
+                    non configuré). Copiez le lien ci-dessous et transmettez-le au dirigeant :
+                  </p>
+                </div>
+                <div
+                  className="rounded-lg p-3"
+                  style={{
+                    backgroundColor: "var(--app-surface-soft)",
+                    border: "1px solid var(--app-border)",
+                  }}
+                >
+                  <p className="break-all font-mono text-[11px]" style={{ color: "var(--app-text-primary)" }}>
+                    {result.url}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(result.url);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1500);
+                  }}
+                  className="inline-flex w-full items-center justify-center rounded-lg px-3 py-2 text-xs font-medium transition"
+                  style={{
+                    border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
+                    color: "var(--app-brand-gold-deep)",
+                    backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+                  }}
+                >
+                  {copied ? "Lien copié ✓" : "Copier le lien"}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -379,7 +412,7 @@ function InviteDirigeantModal({
               }}
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
-              {busy ? "Génération du lien…" : "Créer le lien d'invitation"}
+              {busy ? "Envoi…" : "Envoyer l'invitation"}
             </button>
             <button
               type="button"

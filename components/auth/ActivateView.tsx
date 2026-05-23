@@ -109,18 +109,34 @@ export function ActivateView({ token }: { token: string }) {
     }
     setSubmitting(true);
     try {
-      // 1) Compte Firebase (email FIGÉ par l'invitation).
-      await firebaseAuthGateway.register({
-        email: lookup.email,
-        password,
-        firstName: "",
-        lastName: "",
-        companyName: companyName.trim(),
-        siren: "",
-        companySize: "",
-        sector: "",
-        usageObjectives: [],
-      });
+      // 1) Compte Firebase (email FIGÉ par l'invitation). Idempotent : si le
+      //    compte existe déjà (tentative précédente où l'acceptation a échoué),
+      //    on reprend la session au lieu d'échouer définitivement.
+      try {
+        await firebaseAuthGateway.register({
+          email: lookup.email,
+          password,
+          firstName: "",
+          lastName: "",
+          companyName: companyName.trim(),
+          siren: "",
+          companySize: "",
+          sector: "",
+          usageObjectives: [],
+        });
+      } catch (regErr) {
+        const code = (regErr as { code?: string }).code ?? "";
+        const regMsg = regErr instanceof Error ? regErr.message : "";
+        if (!/email-already-in-use/.test(code) && !/already.in.use|already exists/i.test(regMsg)) {
+          throw regErr;
+        }
+        // Compte déjà créé : si on est déjà connecté avec cet email, on continue ;
+        // sinon on se reconnecte (sans garde emailVerified — le token fait foi).
+        const current = firebaseAuthGateway.getCurrentUser();
+        if (current?.email?.trim().toLowerCase() !== lookup.email.trim().toLowerCase()) {
+          await firebaseAuthGateway.signInForActivation({ email: lookup.email, password });
+        }
+      }
       // 2) Acceptation + écrasement des champs Company par les valeurs dirigeant.
       const idToken = await firebaseAuthGateway.getIdToken();
       if (!idToken) throw new Error("Session indisponible. Réessayez.");
@@ -150,10 +166,11 @@ export function ActivateView({ token }: { token: string }) {
         }),
       );
     } catch (err) {
+      const code = (err as { code?: string }).code ?? "";
       const msg = err instanceof Error ? err.message : "Activation impossible.";
       setError(
-        /email-already-in-use|already exists/i.test(msg)
-          ? "Un compte existe déjà pour cet email. Connectez-vous."
+        /wrong-password|invalid-credential/.test(code)
+          ? "Un compte existe déjà pour cet email. Entrez le mot de passe que vous aviez choisi."
           : msg,
       );
       setSubmitting(false);

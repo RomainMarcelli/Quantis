@@ -11,8 +11,7 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, Building2, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { applyAccountSetup, AccountSetupError } from "@/lib/auth/applyAccountSetup";
-import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
-import { ACCOUNT_TYPES } from "@/lib/config/account-types";
+import { markPendingVerification } from "@/lib/auth/signupVerification";
 import { ROUTES } from "@/lib/config/routes";
 import { AuthBackground } from "@/components/auth/AuthBackground";
 import { AuthBrand, AuthTrustBadges } from "@/components/auth/authChrome";
@@ -77,18 +76,23 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
         authCreatedRef.current = true;
       }
       // 2) Création du cabinet (atomique côté serveur ; lève si échec — fix D).
+      //    C'est CE endpoint (firm/create) qui envoie l'email de vérification
+      //    MAISON côté serveur (race-free) — pas d'appel client ici (le
+      //    AccountTypeGuard redirige /register trop tôt pour un fetch fiable).
       await applyAccountSetup(firmName.trim());
-      // 3) Destination : reprise onboarding cabinet (connexion) si fournie, sinon
-      //    routeur unique (firm_member, onboarding non terminé → connexion).
-      const dest =
+      // 3) On mémorise l'email à confirmer AVANT le signOut : /login affichera la
+      //    bannière « email de vérification envoyé » quel que soit le chemin de
+      //    redirection (le AccountTypeGuard peut éjecter la page avant nous).
+      markPendingVerification(email.trim());
+      // 4) On se déconnecte : la connexion exige un email vérifié
+      //    (services/auth.signIn → auth/email-not-verified). On bascule ensuite
+      //    sur /login (en conservant le deep-link éventuel pour l'après-vérif).
+      await firebaseAuthGateway.signOut();
+      router.replace(
         next && next.startsWith("/")
-          ? next
-          : resolvePostAuthDestination({
-              authed: true,
-              accountType: ACCOUNT_TYPES.FIRM_MEMBER,
-              onboardingComplete: false,
-            });
-      router.replace(dest);
+          ? `${ROUTES.LOGIN}?next=${encodeURIComponent(next)}`
+          : ROUTES.LOGIN
+      );
     } catch (err) {
       if (err instanceof AccountSetupError) {
         setError(err.message); // compte créé, config à réessayer (pas de re-register).
