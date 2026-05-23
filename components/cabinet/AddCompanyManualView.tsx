@@ -70,9 +70,11 @@ export function AddCompanyManualView() {
       if (cancelled) return;
       setSirenLoading(false);
       if (!res) return;
-      if (res.name) setCompanyName((prev) => prev || res.name!);
-      if (res.nafCode) setNafCode((prev) => prev || res.nafCode!);
-      if (res.sizeCategory) setSizeCategory((prev) => prev || res.sizeCategory!);
+      // Auto-remplissage : on écrase les champs (le cabinet a saisi un SIREN
+      // justement pour récupérer ces infos). Ils restent éditables ensuite.
+      if (res.name) setCompanyName(res.name);
+      if (res.nafCode) setNafCode(res.nafCode);
+      if (res.sizeCategory) setSizeCategory(res.sizeCategory);
     }, 450);
     return () => {
       cancelled = true;
