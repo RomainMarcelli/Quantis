@@ -19,6 +19,10 @@ import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
 export interface PortfolioCompany {
   companyId: string;
   name: string;
+  siren?: string | null;
+  nafCode?: string | null;
+  sizeCategory?: string | null;
+  financeLevel?: string | null;
   externalCompanyName?: string | null;
   source?: string | null;
   lastSyncedAt?: string | null;
@@ -222,6 +226,18 @@ export function PortfolioTable({
                       <p className="mt-0.5 truncate text-[11px]" style={{ color: "var(--app-text-tertiary)" }}>
                         {providerLabel}
                       </p>
+                      {(() => {
+                        const meta = [
+                          c.siren ? `SIREN ${c.siren}` : null,
+                          c.nafCode ? `NAF ${c.nafCode}` : null,
+                          c.sizeCategory ? `${c.sizeCategory} sal.` : null,
+                        ].filter(Boolean).join("  ·  ");
+                        return meta ? (
+                          <p className="mt-0.5 truncate text-[11px]" style={{ color: "var(--app-text-tertiary)" }}>
+                            {meta}
+                          </p>
+                        ) : null;
+                      })()}
                     </div>
 
                     <p

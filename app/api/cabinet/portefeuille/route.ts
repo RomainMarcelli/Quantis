@@ -25,6 +25,10 @@ export const runtime = "nodejs";
 type DossierDto = {
   companyId: string;
   name: string;
+  siren: string | null;
+  nafCode: string | null;
+  sizeCategory: string | null;
+  financeLevel: string | null;
   externalCompanyId: string | null;
   externalCompanyName: string | null;
   connectionId: string | null;
@@ -260,6 +264,10 @@ async function enrichCompany(
     return {
       companyId,
       name,
+      siren: typeof company.siren === "string" ? company.siren : null,
+      nafCode: typeof company.nafCode === "string" ? company.nafCode : null,
+      sizeCategory: typeof company.sizeCategory === "string" ? company.sizeCategory : null,
+      financeLevel: typeof company.financeLevel === "string" ? company.financeLevel : null,
       externalCompanyId,
       externalCompanyName,
       connectionId,
