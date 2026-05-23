@@ -44,6 +44,7 @@ export const ROUTES = {
   API_OAUTH_CALLBACK: "/api/integrations/pennylane/callback",
   API_CABINET_FIRM_CREATE: "/api/cabinet/firm/create",
   API_CABINET_PORTEFEUILLE: "/api/cabinet/portefeuille",
+  API_CABINET_COMPANY: (companyId: string) => `/api/cabinet/companies/${companyId}`,
   API_CABINET_INVITE: "/api/cabinet/invite",
   API_INVITE_ACCEPT: "/api/invite/accept",
 } as const;

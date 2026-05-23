@@ -1,20 +1,24 @@
 // File: components/cabinet/PortfolioTable.tsx
-// Role: table filtrable du portefeuille cabinet.
-//   - Tri colonne au clic (asc/desc) sur Entreprise / CA / Résultat / Sync
+// Role: table du portefeuille cabinet (redesign drawer-ux).
+//   Colonnes : ENTREPRISE (nom + source + SIREN) · STATUT (cycle de vie) ·
+//   PROFIL (dot complet/incomplet) · SYNC · ACTIONS (inviter / cockpit).
+//   - Tri au clic sur Entreprise / Sync
 //   - Recherche par nom
-//   - Avatar dérivé du nom (couleur stable)
-//   - Click ligne → /cabinet/dossier/{id}
-//   - Icône mail → onInvite callback (prop facultative)
+//   - Clic sur la ligne → ouvre le drawer entreprise (onSelect)
+//   - ✉ inviter (si pas encore active) · → ouvre le cockpit du dossier
 //
-// La forme attendue des companies est `PortfolioCompany` ci-dessous,
-// alignée sur le DTO renvoyé par /api/cabinet/portefeuille.
+// CA / Résultat retirés (vides avant sync — reviendront avec de la vraie
+// donnée). La forme attendue est `PortfolioCompany` ci-dessous, alignée sur
+// le DTO de /api/cabinet/portefeuille.
 "use client";
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Mail, Search } from "lucide-react";
+import { ArrowRight, Mail, Search } from "lucide-react";
 import { ROUTES } from "@/lib/config/routes";
 import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
+
+export type LifecycleStatus = "pending" | "invited" | "active";
 
 export interface PortfolioCompany {
   companyId: string;
@@ -23,6 +27,8 @@ export interface PortfolioCompany {
   sector?: string | null;
   sizeCategory?: string | null;
   financeLevel?: string | null;
+  ownerUserId?: string | null;
+  lifecycleStatus?: LifecycleStatus;
   externalCompanyName?: string | null;
   source?: string | null;
   lastSyncedAt?: string | null;
@@ -35,25 +41,24 @@ export interface PortfolioCompany {
   } | null;
 }
 
-type SortKey = "name" | "ca" | "net" | "sync";
+type SortKey = "name" | "sync";
 type SortDir = "asc" | "desc";
 
 const PROVIDER_LABELS: Record<string, string> = {
   pennylane_oauth: "Pennylane",
+  pennylane_manual: "Pennylane",
   pennylane: "Pennylane",
   myu: "MyUnisoft",
   myunisoft: "MyUnisoft",
-  fec: "Import FEC",
-  manual: "Import fichier",
-  static_file: "Import fichier",
+  fec: "FEC",
+  manual: "Manuel",
+  static_file: "Manuel",
   bridge: "Bridge",
 };
 
-function formatEUR(n: number | null | undefined): string {
-  if (typeof n !== "number") return "—";
-  if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1)} M€`;
-  if (Math.abs(n) >= 1_000) return `${Math.round(n / 1_000)} K€`;
-  return `${Math.round(n)} €`;
+export function sourceLabel(source: string | null | undefined): string {
+  if (!source) return "Manuel";
+  return PROVIDER_LABELS[source] ?? source;
 }
 
 function daysSince(iso: string | null | undefined): number {
@@ -63,33 +68,38 @@ function daysSince(iso: string | null | undefined): number {
   return Math.floor((Date.now() - d.getTime()) / (1000 * 60 * 60 * 24));
 }
 
-function formatSync(iso: string | null | undefined): string {
+export function formatSync(iso: string | null | undefined): string {
   const days = daysSince(iso);
-  if (days === Infinity) return "Jamais";
-  if (days === 0) return "Aujourd'hui";
-  if (days === 1) return "Hier";
-  if (days < 30) return `il y a ${days} j`;
+  if (days === Infinity) return "—";
+  if (days === 0) return "aujourd'hui";
+  if (days === 1) return "hier";
+  if (days < 30) return `il y a ${days}j`;
   if (days < 365) return `il y a ${Math.floor(days / 30)} mois`;
   return `il y a ${Math.floor(days / 365)} an${days >= 730 ? "s" : ""}`;
 }
 
+const GRID = "2.4fr 1fr 0.6fr 0.9fr 0.7fr";
+
 export function PortfolioTable({
   companies,
   onInvite,
+  onSelect,
 }: {
   companies: PortfolioCompany[];
   onInvite?: (company: PortfolioCompany) => void;
+  onSelect?: (company: PortfolioCompany) => void;
 }) {
   const router = useRouter();
   const { setActiveCompanyId } = useActiveCompany();
 
-  function openDossier(companyId: string): void {
-    // Set le store global AVANT la navigation : sinon /synthese
-    // monte avec l'ancien activeCompanyId pendant que CabinetDossierEntry
-    // fait son setActiveCompanyId au mount → race condition.
+  function openCockpit(companyId: string): void {
+    // Set le store global AVANT la navigation : sinon /synthese monte avec
+    // l'ancien activeCompanyId pendant que CabinetDossierEntry fait son
+    // setActiveCompanyId au mount → race condition.
     setActiveCompanyId(companyId);
     router.push(ROUTES.CABINET_DOSSIER(encodeURIComponent(companyId)));
   }
+
   const [search, setSearch] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
@@ -107,30 +117,17 @@ export function PortfolioTable({
     let list = [...companies];
     if (search.trim()) {
       const s = search.toLowerCase();
-      list = list.filter((c) =>
-        (c.externalCompanyName || c.name).toLowerCase().includes(s)
-      );
+      list = list.filter((c) => (c.externalCompanyName || c.name).toLowerCase().includes(s));
     }
     list.sort((a, b) => {
       let va: number | string;
       let vb: number | string;
-      switch (sortKey) {
-        case "name":
-          va = (a.externalCompanyName || a.name).toLowerCase();
-          vb = (b.externalCompanyName || b.name).toLowerCase();
-          break;
-        case "ca":
-          va = a.kpis?.ca ?? -Infinity;
-          vb = b.kpis?.ca ?? -Infinity;
-          break;
-        case "net":
-          va = a.kpis?.resultatNet ?? -Infinity;
-          vb = b.kpis?.resultatNet ?? -Infinity;
-          break;
-        case "sync":
-          va = daysSince(a.lastSyncedAt);
-          vb = daysSince(b.lastSyncedAt);
-          break;
+      if (sortKey === "name") {
+        va = (a.externalCompanyName || a.name).toLowerCase();
+        vb = (b.externalCompanyName || b.name).toLowerCase();
+      } else {
+        va = daysSince(a.lastSyncedAt);
+        vb = daysSince(b.lastSyncedAt);
       }
       if (va < vb) return sortDir === "asc" ? -1 : 1;
       if (va > vb) return sortDir === "asc" ? 1 : -1;
@@ -178,16 +175,16 @@ export function PortfolioTable({
         <div
           className="grid items-center gap-3 px-5 py-3"
           style={{
-            gridTemplateColumns: "2.2fr 1fr 1fr 1fr 0.4fr",
+            gridTemplateColumns: GRID,
             borderBottom: "1px solid var(--app-border)",
             backgroundColor: "var(--app-surface-soft)",
           }}
         >
           <SortHeader label="Entreprise" k="name" current={sortKey} dir={sortDir} onClick={toggleSort} align="left" />
-          <SortHeader label="CA" k="ca" current={sortKey} dir={sortDir} onClick={toggleSort} align="right" />
-          <SortHeader label="Résultat" k="net" current={sortKey} dir={sortDir} onClick={toggleSort} align="right" />
+          <ColHeader label="Statut" align="left" />
+          <ColHeader label="Profil" align="center" />
           <SortHeader label="Sync" k="sync" current={sortKey} dir={sortDir} onClick={toggleSort} align="right" />
-          <span />
+          <ColHeader label="" align="right" />
         </div>
 
         {visible.length === 0 ? (
@@ -197,21 +194,19 @@ export function PortfolioTable({
         ) : (
           <ul>
             {visible.map((c) => {
-              const ca = c.kpis?.ca;
-              const net = c.kpis?.resultatNet;
-              const syncDays = daysSince(c.lastSyncedAt);
-              const providerLabel = c.source ? PROVIDER_LABELS[c.source] ?? c.source : "—";
+              const status = c.lifecycleStatus ?? "pending";
+              const profileComplete = !!c.financeLevel;
               return (
                 <li key={c.companyId}>
                   <div
-                    onClick={() => openDossier(c.companyId)}
+                    onClick={() => onSelect?.(c)}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") openDossier(c.companyId);
+                      if (e.key === "Enter") onSelect?.(c);
                     }}
                     className="grid w-full cursor-pointer items-center gap-3 px-5 py-3.5 text-left transition"
-                    style={{ gridTemplateColumns: "2.2fr 1fr 1fr 1fr 0.4fr", borderBottom: "1px solid var(--app-border)" }}
+                    style={{ gridTemplateColumns: GRID, borderBottom: "1px solid var(--app-border)" }}
                     onMouseEnter={(e) => {
                       e.currentTarget.style.backgroundColor = "rgb(var(--app-brand-gold-deep-rgb) / 4%)";
                     }}
@@ -219,55 +214,51 @@ export function PortfolioTable({
                       e.currentTarget.style.backgroundColor = "transparent";
                     }}
                   >
+                    {/* ENTREPRISE */}
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-medium" style={{ color: "var(--app-text-primary)" }}>
-                        {c.externalCompanyName || c.name}
-                      </p>
-                      <p className="mt-0.5 truncate text-[11px]" style={{ color: "var(--app-text-tertiary)" }}>
-                        {providerLabel}
-                      </p>
-                      {(() => {
-                        const meta = [
-                          c.siren ? `SIREN ${c.siren}` : null,
-                          c.sector || null,
-                          c.sizeCategory ? `${c.sizeCategory} sal.` : null,
-                        ].filter(Boolean).join("  ·  ");
-                        return meta ? (
-                          <p className="mt-0.5 truncate text-[11px]" style={{ color: "var(--app-text-tertiary)" }}>
-                            {meta}
-                          </p>
-                        ) : null;
-                      })()}
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-medium" style={{ color: "var(--app-text-primary)" }}>
+                          {c.externalCompanyName || c.name}
+                        </p>
+                        <SourceBadge source={c.source} />
+                      </div>
+                      {c.siren ? (
+                        <p className="mt-0.5 truncate text-[11px]" style={{ color: "var(--app-text-tertiary)" }}>
+                          SIREN {c.siren}
+                        </p>
+                      ) : null}
                     </div>
 
-                    <p
-                      className="text-right font-mono text-sm tabular-nums"
-                      style={{ color: "var(--app-text-primary)" }}
-                    >
-                      {formatEUR(ca)}
-                    </p>
+                    {/* STATUT */}
+                    <div>
+                      <StatusBadge status={status} />
+                    </div>
 
-                    <p
-                      className="text-right font-mono text-sm tabular-nums"
-                      style={{
-                        color:
-                          typeof net === "number" && net < 0
-                            ? "var(--app-danger, #EF4444)"
-                            : "var(--app-text-primary)",
-                      }}
-                    >
-                      {formatEUR(net)}
-                    </p>
+                    {/* PROFIL */}
+                    <div className="flex justify-center">
+                      <span
+                        title={profileComplete ? "Profil complet" : "Profil incomplet — niveau finance manquant"}
+                        className="inline-block h-2.5 w-2.5 rounded-full"
+                        style={{
+                          backgroundColor: profileComplete ? "#22C55E" : "#F59E0B",
+                          boxShadow: profileComplete
+                            ? "0 0 8px rgba(34,197,94,0.5)"
+                            : "0 0 8px rgba(245,158,11,0.5)",
+                        }}
+                      />
+                    </div>
 
+                    {/* SYNC */}
                     <p
                       className="text-right font-mono text-[11px] tabular-nums"
-                      style={{ color: syncDays >= 14 ? "#F59E0B" : "var(--app-text-tertiary)" }}
+                      style={{ color: "var(--app-text-tertiary)" }}
                     >
                       {formatSync(c.lastSyncedAt)}
                     </p>
 
-                    <div className="flex items-center justify-end">
-                      {onInvite ? (
+                    {/* ACTIONS */}
+                    <div className="flex items-center justify-end gap-1.5">
+                      {onInvite && status !== "active" ? (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -277,10 +268,7 @@ export function PortfolioTable({
                           aria-label="Inviter le dirigeant"
                           title="Inviter le dirigeant"
                           className="inline-flex h-7 w-7 items-center justify-center rounded-md transition"
-                          style={{
-                            color: "var(--app-text-tertiary)",
-                            border: "1px solid var(--app-border)",
-                          }}
+                          style={{ color: "var(--app-text-tertiary)", border: "1px solid var(--app-border)" }}
                           onMouseEnter={(e) => {
                             (e.currentTarget as HTMLButtonElement).style.color = "var(--app-brand-gold-deep)";
                           }}
@@ -291,6 +279,25 @@ export function PortfolioTable({
                           <Mail className="h-3.5 w-3.5" />
                         </button>
                       ) : null}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openCockpit(c.companyId);
+                        }}
+                        aria-label="Ouvrir le cockpit"
+                        title="Ouvrir le cockpit"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-md transition"
+                        style={{ color: "var(--app-text-tertiary)", border: "1px solid var(--app-border)" }}
+                        onMouseEnter={(e) => {
+                          (e.currentTarget as HTMLButtonElement).style.color = "var(--app-brand-gold-deep)";
+                        }}
+                        onMouseLeave={(e) => {
+                          (e.currentTarget as HTMLButtonElement).style.color = "var(--app-text-tertiary)";
+                        }}
+                      >
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   </div>
                 </li>
@@ -300,6 +307,69 @@ export function PortfolioTable({
         )}
       </div>
     </div>
+  );
+}
+
+function SourceBadge({ source }: { source: string | null | undefined }) {
+  return (
+    <span
+      className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide"
+      style={{
+        color: "var(--app-text-tertiary)",
+        border: "1px solid var(--app-border)",
+        backgroundColor: "var(--app-surface-soft)",
+      }}
+    >
+      {sourceLabel(source)}
+    </span>
+  );
+}
+
+const STATUS_STYLE: Record<LifecycleStatus, { label: string; color: string; bg: string; border: string }> = {
+  pending: {
+    label: "En attente",
+    color: "#9CA3AF",
+    bg: "rgba(156,163,175,0.10)",
+    border: "rgba(156,163,175,0.30)",
+  },
+  invited: {
+    label: "Invitée",
+    color: "#C5A059",
+    bg: "rgba(197,160,89,0.10)",
+    border: "rgba(197,160,89,0.35)",
+  },
+  active: {
+    label: "Active",
+    color: "#22C55E",
+    bg: "rgba(34,197,94,0.10)",
+    border: "rgba(34,197,94,0.30)",
+  },
+};
+
+export function StatusBadge({ status }: { status: LifecycleStatus }) {
+  const s = STATUS_STYLE[status];
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
+      style={{ color: s.color, backgroundColor: s.bg, border: `1px solid ${s.border}` }}
+    >
+      <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ backgroundColor: s.color }} />
+      {s.label}
+    </span>
+  );
+}
+
+function ColHeader({ label, align }: { label: string; align: "left" | "right" | "center" }) {
+  return (
+    <span
+      className="text-[10px] font-semibold uppercase tracking-[0.12em]"
+      style={{
+        color: "var(--app-text-tertiary)",
+        textAlign: align,
+      }}
+    >
+      {label}
+    </span>
   );
 }
 

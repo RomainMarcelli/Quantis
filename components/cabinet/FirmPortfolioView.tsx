@@ -16,7 +16,9 @@ import { AppHeader } from "@/components/layout/AppHeader";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { firebaseAuthGateway } from "@/services/auth";
 import { ROUTES } from "@/lib/config/routes";
+import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
 import { PortfolioTable, type PortfolioCompany } from "@/components/cabinet/PortfolioTable";
+import { CompanyDrawer, type CompanyPatch } from "@/components/cabinet/CompanyDrawer";
 
 type PortfolioData = {
   firm: { firmId: string; name: string };
@@ -26,10 +28,64 @@ type PortfolioData = {
 
 export function FirmPortfolioView() {
   const router = useRouter();
+  const { setActiveCompanyId } = useActiveCompany();
   const [data, setData] = useState<PortfolioData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [firstName, setFirstName] = useState<string | undefined>(undefined);
   const [inviteTarget, setInviteTarget] = useState<{ companyId: string; companyName: string } | null>(null);
+  const [selected, setSelected] = useState<PortfolioCompany | null>(null);
+
+  // Patch local de la ligne après enregistrement dans le drawer (pas de reload).
+  function applyPatch(companyId: string, patch: CompanyPatch) {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            dossiers: prev.dossiers.map((d) =>
+              d.companyId === companyId
+                ? {
+                    ...d,
+                    name: patch.name,
+                    siren: patch.siren,
+                    sector: patch.sector,
+                    sizeCategory: patch.sizeCategory,
+                    financeLevel: patch.financeLevel,
+                  }
+                : d
+            ),
+          }
+        : prev
+    );
+  }
+
+  // Retrait local de la ligne après archivage.
+  function removeRow(companyId: string) {
+    setData((prev) =>
+      prev ? { ...prev, dossiers: prev.dossiers.filter((d) => d.companyId !== companyId), total: prev.total - 1 } : prev
+    );
+    setSelected(null);
+  }
+
+  function openCockpit(companyId: string) {
+    setActiveCompanyId(companyId);
+    router.push(ROUTES.CABINET_DOSSIER(encodeURIComponent(companyId)));
+  }
+
+  // Bascule optimiste de la ligne en "Invitée" dès l'invitation créée.
+  function markInvited(companyId: string) {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            dossiers: prev.dossiers.map((d) =>
+              d.companyId === companyId && d.lifecycleStatus !== "active"
+                ? { ...d, lifecycleStatus: "invited" }
+                : d
+            ),
+          }
+        : prev
+    );
+  }
 
   async function reload() {
     setError(null);
@@ -133,6 +189,7 @@ export function FirmPortfolioView() {
             <>
               <PortfolioTable
                 companies={data.dossiers}
+                onSelect={(c) => setSelected(c)}
                 onInvite={(c) =>
                   setInviteTarget({
                     companyId: c.companyId,
@@ -145,11 +202,26 @@ export function FirmPortfolioView() {
         </section>
       </div>
 
+      {selected ? (
+        <CompanyDrawer
+          company={selected}
+          onClose={() => setSelected(null)}
+          onSaved={applyPatch}
+          onDeleted={removeRow}
+          onOpenCockpit={openCockpit}
+          onInvite={(c) => {
+            setSelected(null);
+            setInviteTarget({ companyId: c.companyId, companyName: c.externalCompanyName || c.name });
+          }}
+        />
+      ) : null}
+
       {inviteTarget ? (
         <InviteDirigeantModal
           companyId={inviteTarget.companyId}
           companyName={inviteTarget.companyName}
           onClose={() => setInviteTarget(null)}
+          onInvited={() => markInvited(inviteTarget.companyId)}
         />
       ) : null}
     </div>
@@ -161,10 +233,12 @@ function InviteDirigeantModal({
   companyId,
   companyName,
   onClose,
+  onInvited,
 }: {
   companyId: string;
   companyName: string;
   onClose: () => void;
+  onInvited?: () => void;
 }) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -189,6 +263,7 @@ function InviteDirigeantModal({
         throw new Error(payload.error || "Création de l'invitation échouée.");
       }
       setInviteUrl(payload.inviteUrl);
+      onInvited?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erreur inconnue.");
     } finally {
