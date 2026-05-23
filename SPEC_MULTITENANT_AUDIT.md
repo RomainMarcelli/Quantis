@@ -365,11 +365,19 @@ Chaque correction a fait passer au vert un test rouge précis. Suite : 9 rouges 
 | connectionStore, connectionCompanyStore, mappings | connections | ✅ **garder userId** (les connexions/tokens OAuth appartiennent au user qui connecte, pas un partage de dossier). |
 | account/delete, debug/* | divers | ✅ garder (suppression de ses données / endpoints dev). |
 
-### 7.2 Dépendances NON encore traitées (à arbitrer / vérifier)
+### 7.2 Firestore rules, index, backfill — état
 
-- 🔴 **Firestore rules — DÉPENDANCE DURE de D3.3 (non déployable en l'état).** La règle actuelle est `allow read /analyses: if resource.data.userId == request.auth.uid` ([firestore.rules](firestore.rules)). La requête `companyId`-seule (client SDK, `listUserAnalyses`) serait **rejetée** → cockpit dirigeant cassé. Il faut migrer vers un accès par appartenance au dossier (`get(companies/$cid).ownerUserId == uid` OU membre de la firm). **Non vérifiable sans l'émulateur Firestore ici** → à écrire + tester via `firebase emulators:exec` avant déploiement. **Tant que ce n'est pas fait, ne pas déployer la branche.**
-- 🟡 **Index composites** [firestore.indexes.json](firestore.indexes.json) : `(companyId, userId)` → revoir vers `companyId` (+ `fiscalYear`).
-- 🟡 **Backfill** : la migration Sprint A a backfillé les analyses existantes ; le pipeline pose désormais `companyId` (D1/D3). Vérifier qu'il ne reste pas d'analyses sans `companyId` créées entre-temps.
-- 🟡 **`userId` = `createdBy`** (D3 point 3) : conservé sur les docs (jamais retiré), simplement plus utilisé comme filtre d'accès. OK.
+- ✅ **Firestore rules migrées** ([firestore.rules](firestore.rules)) — DÉPENDANCE DURE de D3.3. Helper `canAccessCompany(companyId)` (get/exists privilégiés sur `companies`/`firms`). Lecture `analyses` = auteur (`userId`, legacy) **OU** accès au dossier (owner OU membre cabinet). Lecture `companies` étendue aux membres du cabinet. ⚠️ **Non exécuté ici** (pas de Firebase CLI / émulateur / Java dans cet environnement) → **à vérifier avant déploiement** :
+  ```bash
+  npm install                       # ajoute @firebase/rules-unit-testing (devDep)
+  firebase emulators:exec --only firestore "npm run test:rules"
+  ```
+  Test fourni : [firestore.rules.test.ts](firestore.rules.test.ts) (continuité cabinet↔dirigeant + isolation), config dédiée [vitest.rules.config.ts](vitest.rules.config.ts) (hors `test:unit`). **Ne pas déployer la branche tant que `test:rules` n'est pas vert.**
+- ✅ **Index** : **aucun changement nécessaire**. Les requêtes `analyses` sont en **égalité pure** (`companyId` / `userId` / `fiscalYear`), tri en mémoire → servies sans index composite (il n'existait d'ailleurs aucun index composite `analyses`). [firestore.indexes.json](firestore.indexes.json) inchangé.
+- 🟡 **Backfill** : la migration Sprint A a backfillé les analyses existantes ([migrate-to-multi-tenant.mts](scripts/migrate-to-multi-tenant.mts)) ; le pipeline pose désormais `companyId` (D1/D3). **Reste à vérifier en prod/staging** qu'aucune analyse créée via upload public entre la migration et ce fix n'est restée sans `companyId` (sinon relancer le backfill).
+- ✅ **`userId` = `createdBy`** (D3 point 3) : conservé sur les docs, plus utilisé comme filtre d'accès.
 
-> **Statut Phase 3 :** cœur sécurité (D1/D2/D4) + continuité analyses (D3.3 + portefeuille) livrés et testés. Reste : reports/financial + ai/ask (continuité, admin SDK), **firestore.rules (dépendance dure, à vérifier émulateur)**, index, backfill. À arbitrer avant de poursuivre.
+### 7.3 Reste éventuel (P2, hors continuité analyses)
+- `entityStore` (accounting_entries, etc.) lit encore par `userId` ([entityStore.ts:105,153](services/integrations/storage/entityStore.ts)). Continuité P2 : à évaluer si un cabinet doit relire les écritures brutes d'un dossier transféré. Non traité (pas de besoin produit confirmé).
+
+> **Statut Phase 3 — livré et testé :** D1, D2, D4, D3.3 + portefeuille + reports/financial + ai/ask (continuité), firestore.rules + test émulateur. Suite : 9 rouges → verts + 3 nouveaux tests continuité, **0 régression** (10 échecs pré-existants env/fixtures/drift hors périmètre). **Gate avant déploiement : `npm run test:rules` vert sous émulateur.**

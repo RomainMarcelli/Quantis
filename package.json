@@ -11,6 +11,7 @@
     "lint": "eslint . --max-warnings=0",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
+    "test:rules": "vitest run --config vitest.rules.config.ts",
     "test:e2e": "playwright test",
     "seed:demo": "tsx --env-file=.env.local scripts/seed-demo.mts",
     "demo": "npm run seed:demo && npm run dev",
@@ -41,6 +42,7 @@
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.1",
     "@playwright/test": "^1.58.2",
     "@types/node": "^25.5.0",
     "@types/react": "^19.2.14",
