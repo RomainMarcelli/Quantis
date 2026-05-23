@@ -55,6 +55,34 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invitation corrompue." }, { status: 500 });
   }
 
+  // D4 — vérif (1) : l'email du compte signupé doit correspondre à l'email
+  // invité. Empêche un tiers d'accepter une invitation adressée à autrui.
+  const inviteEmail = typeof invite.email === "string" ? invite.email.trim().toLowerCase() : "";
+  const userSnap = await db.collection("users").doc(userId).get();
+  const userEmail =
+    typeof userSnap.data()?.email === "string"
+      ? (userSnap.data()!.email as string).trim().toLowerCase()
+      : "";
+  if (!inviteEmail || !userEmail || inviteEmail !== userEmail) {
+    return NextResponse.json(
+      { error: "L'email du compte ne correspond pas à l'invitation." },
+      { status: 403 }
+    );
+  }
+
+  // D4 — vérif (2) : la Company ciblée doit toujours appartenir au cabinet
+  // émetteur (firmId de l'invitation). Re-validation au moment de l'acceptation.
+  const companySnap = await db.collection("companies").doc(companyId).get();
+  if (!companySnap.exists) {
+    return NextResponse.json({ error: "Dossier introuvable." }, { status: 404 });
+  }
+  if ((companySnap.data()?.firmId as string | undefined) !== firmId) {
+    return NextResponse.json(
+      { error: "Invitation incohérente avec le dossier ciblé." },
+      { status: 409 }
+    );
+  }
+
   const now = Timestamp.now();
   const nowIso = new Date().toISOString();
 
