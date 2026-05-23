@@ -15,6 +15,7 @@
 // générique).
 
 import { getCompany } from "@/services/companies/companyStore";
+import { getFirm } from "@/services/companies/firmStore";
 import type { CompanyRecord } from "@/services/companies/types";
 
 export class CompanyAccessError extends Error {
@@ -68,9 +69,21 @@ export async function requireCompanyAccess(
     );
   }
 
-  // Sprint A : seul l'ownerUserId est autorisé.
-  // Sprint C : ajouter ici la vérification firm_members.
-  if (company.ownerUserId !== userId) {
+  // D2 — deux chemins d'accès sur le MÊME document Company :
+  //   (1) l'ownerUserId (dirigeant propriétaire / company_owner) ;
+  //   (2) tout membre du cabinet propriétaire (company.firmId pointe vers une
+  //       Firm dont l'uid est membre). Réutilise le pattern firm.memberUserIds
+  //       déjà employé par /api/cabinet/portefeuille & companies-list.
+  // Les deux chemins sont indépendants : le transfert de propriété
+  // (invite/accept) ne retire jamais l'accès cabinet tant que firmId est posé.
+  const isOwner = company.ownerUserId === userId;
+  let isFirmMember = false;
+  if (!isOwner && company.firmId) {
+    const firm = await getFirm(company.firmId);
+    isFirmMember = firm?.memberUserIds.includes(userId) ?? false;
+  }
+
+  if (!isOwner && !isFirmMember) {
     throw new CompanyAccessError(
       `User ${userId} n'a pas accès à la company ${companyId}.`,
       403,
