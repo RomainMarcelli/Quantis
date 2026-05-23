@@ -6,6 +6,8 @@ import { detectSupportedUploadType } from "@/services/parsers/fileParser";
 import type { UploadedBinaryFile } from "@/services/parsers/fileParser";
 import { enforceRouteRateLimit } from "@/lib/server/rateLimit";
 import { safeLogSecurityEventFromRequest } from "@/lib/server/securityAudit";
+import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
+import { CompanyAccessError, requireCompanyAccess } from "@/services/auth/requireCompanyAccess";
 
 export const runtime = "nodejs";
 
@@ -34,10 +36,29 @@ export async function POST(request: NextRequest) {
     return rateLimitedResponse;
   }
 
+  // D1 — auth serveur obligatoire. Le userId est dérivé du Bearer token
+  // Firebase vérifié côté serveur : il ne provient JAMAIS du body / formData.
+  let userId: string;
+  try {
+    userId = await requireAuthenticatedUser(request);
+  } catch (error) {
+    if (error instanceof AuthenticationError) {
+      await safeLogSecurityEventFromRequest(request, {
+        source: "api",
+        eventType: "upload_validation_failed",
+        statusCode: error.status,
+        userId: null,
+        message: "Upload refusé: authentification requise."
+      });
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   try {
     const contentType = request.headers.get("content-type") ?? "";
-    let userId: string;
     let folderName: string;
+    let companyId: string | null;
     let companySize: string | null;
     let sector: string | null;
     let source: "dashboard" | "analysis" | "upload" | "manual";
@@ -46,8 +67,8 @@ export async function POST(request: NextRequest) {
 
     if (contentType.includes("application/json")) {
       const body = await request.json();
-      userId = String(body.userId ?? "");
       folderName = String(body.folderName ?? "").trim() || "Dossier principal";
+      companyId = body.companyId ? String(body.companyId).trim() || null : null;
       companySize = body.companySize ? String(body.companySize).trim() : null;
       sector = body.sector ? String(body.sector).trim() : null;
       const sourceRaw = String(body.source ?? "").trim();
@@ -55,8 +76,8 @@ export async function POST(request: NextRequest) {
       storageFiles = Array.isArray(body.storageFiles) ? body.storageFiles : [];
     } else {
       const formData = await request.formData();
-      userId = String(formData.get("userId") ?? "");
       folderName = String(formData.get("folderName") ?? "").trim() || "Dossier principal";
+      companyId = String(formData.get("companyId") ?? "").trim() || null;
       companySize = String(formData.get("companySize") ?? "").trim() || null;
       sector = String(formData.get("sector") ?? "").trim() || null;
       const sourceRaw = String(formData.get("source") ?? "").trim();
@@ -71,15 +92,18 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (!userId) {
-      await safeLogSecurityEventFromRequest(request, {
-        source: "api",
-        eventType: "upload_validation_failed",
-        statusCode: 400,
-        userId: null,
-        message: "Upload refusé: userId manquant."
-      });
-      return NextResponse.json({ error: "Le champ userId est obligatoire." }, { status: 400 });
+    // D3 — si un companyId est ciblé, on vérifie l'accès en frontière
+    // (les deux chemins : owner OU membre du cabinet propriétaire) avant de
+    // scoper l'analyse à ce dossier.
+    if (companyId) {
+      try {
+        await requireCompanyAccess(userId, companyId);
+      } catch (error) {
+        if (error instanceof CompanyAccessError) {
+          return NextResponse.json({ error: error.message }, { status: error.status });
+        }
+        throw error;
+      }
     }
 
     if (!formDataFiles.length && !storageFiles.length) {
@@ -142,6 +166,7 @@ export async function POST(request: NextRequest) {
     const analysisDraft = await runAnalysisPipeline({
       userId,
       folderName,
+      companyId: companyId ?? undefined,
       files: binaryFiles,
       uploadContext: { companySize, sector, source }
     });

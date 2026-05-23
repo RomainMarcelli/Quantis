@@ -30,6 +30,8 @@ import type {
 export async function runAnalysisPipeline(params: {
   userId: string;
   folderName: string;
+  // D3 — dossier ciblé : scope multi-tenant de l'analyse produite.
+  companyId?: string;
   files: UploadedBinaryFile[];
   uploadContext?: {
     companySize?: string | null;
@@ -176,6 +178,7 @@ export async function runAnalysisPipeline(params: {
 
   return {
     userId: params.userId,
+    companyId: params.companyId,
     folderName: params.folderName,
     createdAt: new Date().toISOString(),
     fiscalYear,
@@ -228,6 +231,7 @@ async function runFecPipeline(
   params: {
     userId: string;
     folderName: string;
+    companyId?: string;
     files: UploadedBinaryFile[];
     uploadContext?: {
       companySize?: string | null;
@@ -296,6 +300,7 @@ async function runFecPipeline(
 
   return {
     userId: params.userId,
+    companyId: params.companyId,
     folderName: params.folderName,
     createdAt: new Date().toISOString(),
     fiscalYear,
