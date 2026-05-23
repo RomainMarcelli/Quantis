@@ -166,10 +166,16 @@ export function AuthPage({
   }, [router, postLoginRedirect]);
 
   function switchMode(next: AuthMode) {
+    // Nouveau flux (O1) : « Créer un compte » = signup cabinet, qui démarre par
+    // /cabinet/setup (saisie du nom du cabinet) avant le wizard. Plus de
+    // carrefour de type de compte ni de bascule register in-page depuis le login.
+    if (next === "register") {
+      router.push(ROUTES.CABINET_SETUP);
+      return;
+    }
     setMode(next);
     setGlobalError(null);
     setFieldErrors({});
-    if (next === "register") setRegisterStep(1);
   }
 
   function setError(key: string, message: string | null) {
@@ -791,6 +797,20 @@ function LoginFormBody(props: LoginBodyProps) {
         disabled={!props.email || !props.password}
         submitting={props.submitting}
       />
+
+      {/* O5 — emplacement réservé pour « Continuer avec Google » (chantier
+          ultérieur, non implémenté). Désactivé pour l'instant. */}
+      <button
+        type="button"
+        disabled
+        aria-disabled
+        title="Bientôt disponible"
+        className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-lg text-sm disabled:cursor-not-allowed disabled:opacity-50"
+        style={{ border: "1px solid var(--app-border)", color: "#9CA3AF" }}
+      >
+        Continuer avec Google
+        <span style={{ fontSize: 11, opacity: 0.7 }}>· bientôt</span>
+      </button>
 
       <SwitchLink
         text="Pas encore de compte ?"
