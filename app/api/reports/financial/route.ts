@@ -17,7 +17,7 @@ import { enforceRouteRateLimit } from "@/lib/server/rateLimit";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 import { findPreviousAnalysisByFiscalYear } from "@/services/analysisHistory";
 import { resolveCompanyContext } from "@/services/auth/resolveCompanyContext";
-import { CompanyAccessError } from "@/services/auth/requireCompanyAccess";
+import { CompanyAccessError, requireCompanyAccess } from "@/services/auth/requireCompanyAccess";
 import type { AnalysisRecord } from "@/types/analysis";
 import type { DashboardLayout, WidgetInstance } from "@/types/dashboard";
 
@@ -90,7 +90,20 @@ export async function POST(request: NextRequest) {
   if (!analysis) {
     return NextResponse.json({ error: "Analyse introuvable." }, { status: 404 });
   }
-  if (analysis.userId !== userId) {
+  // D2/D3 — accès par dossier : si l'analyse est rattachée à une Company, on
+  // valide via requireCompanyAccess (owner OU membre du cabinet propriétaire),
+  // ce qui préserve la continuité après transfert de propriété. Fallback legacy
+  // par userId pour les analyses sans companyId.
+  if (analysis.companyId) {
+    try {
+      await requireCompanyAccess(userId, analysis.companyId);
+    } catch (error) {
+      if (error instanceof CompanyAccessError) {
+        return NextResponse.json({ error: error.message }, { status: error.status });
+      }
+      throw error;
+    }
+  } else if (analysis.userId !== userId) {
     return NextResponse.json({ error: "Accès refusé." }, { status: 403 });
   }
 
@@ -117,7 +130,7 @@ export async function POST(request: NextRequest) {
   // Lecture Admin pour ne pas dépendre du client SDK côté serveur.
   let previousAnalysis: AnalysisRecord | null = null;
   try {
-    const allAnalyses = await listUserAnalysesAdmin(userId);
+    const allAnalyses = await listAnalysesForScopeAdmin(userId, analysis.companyId ?? null);
     previousAnalysis = findPreviousAnalysisByFiscalYear({
       analyses: allAnalyses,
       currentAnalysis: analysis,
@@ -191,9 +204,18 @@ async function readAnalysis(analysisId: string): Promise<AnalysisRecord | null> 
   return hydrateAnalysis(snap.id, snap.data() as Record<string, unknown>);
 }
 
-async function listUserAnalysesAdmin(userId: string): Promise<AnalysisRecord[]> {
+// D3 (Option A) — scope par companyId quand le dossier est connu (continuité
+// N-1 quel que soit le compte) ; fallback legacy par userId.
+async function listAnalysesForScopeAdmin(
+  userId: string,
+  companyId: string | null
+): Promise<AnalysisRecord[]> {
   const db = getFirebaseAdminFirestore();
-  const snap = await db.collection(ANALYSES_COLLECTION).where("userId", "==", userId).get();
+  const col = db.collection(ANALYSES_COLLECTION);
+  const snap = await (companyId
+    ? col.where("companyId", "==", companyId)
+    : col.where("userId", "==", userId)
+  ).get();
   return snap.docs.map((doc) => hydrateAnalysis(doc.id, doc.data()));
 }
 
