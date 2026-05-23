@@ -38,25 +38,29 @@ Config : routes [lib/config/routes.ts](lib/config/routes.ts) · types+clés loca
 
 ## 2. Routage post-auth & origine de la boucle
 
-### 2.1 La décision de routage est dupliquée à 3 endroits (cause racine)
-Il n'existe **pas** de routeur unique. La même logique « accountType → destination » est réimplémentée séparément dans :
+### 2.1 La décision de routage est dupliquée à 4 endroits (cause racine)
+Il n'existe **pas** de routeur unique. La logique « accountType → destination » est réimplémentée séparément dans :
 
 1. **[components/auth/EntryRedirect.tsx](components/auth/EntryRedirect.tsx)** (route `/`) :
    - `!user` → `router.replace(ROUTES.ONBOARDING)` ← **renvoi vers le carrefour**
    - `accountType === firm_member` → `/cabinet/portefeuille`
    - sinon (y compris **fallback** `?? COMPANY_OWNER`) → `?next` ou `/synthese`
-2. **[components/auth/AuthPage.tsx](components/auth/AuthPage.tsx)** `resolvePostAuthDestination()` : relit `users/{uid}.accountType` après login/signup et choisit `/cabinet/portefeuille` ou `/synthese` (logique **dupliquée** de EntryRedirect).
-3. **[components/auth/AccountTypeGuard.tsx](components/auth/AccountTypeGuard.tsx)** : sur chaque page protégée, si `accountType` ∉ `allowed` → `replace(fallback)` ; mode `publicOnly` → renvoie les connectés « AWAY » (utilisé sur `/onboarding`, `/login`).
+2. **[components/auth/AuthPage.tsx](components/auth/AuthPage.tsx)** `resolvePostAuthDestination()` : relit `users/{uid}.accountType` après login/signup et choisit `/cabinet/portefeuille` ou `/synthese` (logique **dupliquée**).
+3. **[components/auth/AccountTypeGuard.tsx](components/auth/AccountTypeGuard.tsx)** mode **protégé** : si `accountType` ∉ `allowed` → `replace(fallback)`.
+4. **`AccountTypeGuard` mode `publicOnly`** (sur `/onboarding`, `/login`) : redirige le connecté vers son dashboard **uniquement si `authedUid && accountType`** sont résolus.
 
-### 2.2 Mécanique de la boucle
-Deux ingrédients se combinent :
+### 2.2 Mécanique de la boucle — pinpoint précis
 
-- **Fallback silencieux** : `accountType` absent → traité comme `company_owner` ([EntryRedirect](components/auth/EntryRedirect.tsx) et [hooks/useAccountType.ts](hooks/useAccountType.ts) posent tous deux `?? COMPANY_OWNER`).
-- **Écriture de l'`accountType` post-signup faillible** : le passage en `firm_member` (POST `/api/cabinet/firm/create`) et l'acceptation d'invitation (POST `/api/invite/accept`) se font **après** la création du compte Firebase, dans `applyPreAuthAccountTypeChoice()` qui **avale les erreurs** (`catch { /* swallow */ }`).
+**Quatre redirections distinctes** peuvent déposer/laisser un utilisateur sur `/onboarding` (le carrefour) :
 
-**Scénario de boucle :** un utilisateur authentifié dont le profil Firestore n'a pas (encore / pas) reçu son `accountType` est traité comme `company_owner` → routé vers `/synthese`. S'il n'a aucune Company (cas d'une écriture firm/invite échouée ou en retard), les gardes des écrans entreprise / l'absence de données le renvoient vers `/` → `EntryRedirect` → s'il est vu non authentifié pendant la résolution `onAuthStateChanged`, ou via un guard `publicOnly`, il retombe sur **`/onboarding` (le carrefour)**. La duplication des 3 décisions + l'état ambigu = aucun point unique pour trancher → rebond.
+- **A — [EntryRedirect.tsx:32](components/auth/EntryRedirect.tsx#L32)** : tout passage par `/` **non authentifié** → `replace(/onboarding)`. C'est le défaut « racine » : pendant la fenêtre de résolution `onAuthStateChanged` (≤1s) ou après un logout/refresh, l'utilisateur est renvoyé au carrefour.
+- **B — [CabinetSetupForm.tsx:47](components/cabinet/CabinetSetupForm.tsx#L47)** : bouton « retour » en pré-signup cabinet (`/cabinet/setup`) → `router.push(ROUTES.ONBOARDING)`. L'utilisateur **revient explicitement** sur le carrefour, re-choisit, re-`/cabinet/setup`… → boucle navigationnelle directe.
+- **C — [FirmConnectPage.tsx:178](components/cabinet/FirmConnectPage.tsx#L178)** : bouton « retour » sur `/cabinet/onboarding/connect` → `router.push("/onboarding")` (chemin en dur).
+- **D — fallback silencieux** : `useAccountType` ([hooks/useAccountType.ts:46-49](hooks/useAccountType.ts#L46-L49)) renvoie **toujours** `COMPANY_OWNER` quand `users/{uid}.accountType` est absent (jamais `null` pour un connecté). Couplé à l'**écriture post-signup faillible** — `applyPreAuthAccountTypeChoice()` appelle `POST /api/cabinet/firm/create` / `POST /api/invite/accept` **après** le signup et **avale les erreurs** (`catch { /* swallow */ }`) — un cabinet dont la création de Firm a échoué est traité comme `company_owner`, atterrit sur `/synthese` (le « mauvais » dashboard), et **retourne manuellement au carrefour** (via B/C ou en re-naviguant) pour « re-choisir cabinet » → boucle.
 
-> **Conclusion (O2) :** la suppression du carrefour (O1) ne suffit pas ; il faut un **routeur unique** qui, sur état ambigu, ne renvoie **jamais** vers un carrefour mais vers une destination déterministe dérivée de `{ auth, accountType, onboardingComplete }`.
+> **Précision** : ce n'est PAS une fenêtre « accountType ambigu » sur le guard publicOnly (le fallback `COMPANY_OWNER` empêche `accountType` d'être `null` pour un connecté). La boucle vient de la **combinaison** : carrefour atteignable par défaut (A) **+** boutons retour explicites vers le carrefour (B, C) **+** type figé silencieusement à `company_owner` quand l'écriture échoue (D), sans aucun point central pour trancher la destination.
+
+> **Conclusion (O2) :** supprimer le carrefour (O1) **et** router via un module unique. Concrètement : retirer les `push(/onboarding)` (B, C), faire de `EntryRedirect` non-auth → page d'accès (login/signup) et **jamais** un carrefour de type, et rendre l'écriture de l'`accountType` **non silencieuse / atomique** au signup (plus de `catch` avalé). Destination dérivée déterministe de `{ auth, accountType, onboardingComplete }`.
 
 ### 2.3 Le carrefour & le choix de type (à supprimer — O1/O3)
 - [app/onboarding/page.tsx](app/onboarding/page.tsx) → `OnboardingSelector` ([components/cabinet/OnboardingSelector.tsx](components/cabinet/OnboardingSelector.tsx)) : `choose()` écrit `PRE_AUTH_STORAGE_KEYS.accountType` en localStorage puis `router.push(option.redirectTo)`.
@@ -107,7 +111,7 @@ Entreprise (lien email) → activation (mdp) → rattachée à la Company, type 
 ```
 
 **Impacts concrets pour les phases de code (à valider) :**
-- Créer **un routeur unique** (ex. `lib/auth/postAuthRouter.ts` ou hook) consommé par `EntryRedirect`, `AuthPage` et les layouts → supprimer les 3 décisions dupliquées (§2.1).
+- Créer **un routeur unique** (ex. `lib/auth/postAuthRouter.ts` ou hook) consommé par `EntryRedirect`, `AuthPage` et `AccountTypeGuard` → supprimer les 4 décisions dupliquées (§2.1) et les `push(/onboarding)` (B, C de §2.2).
 - **Supprimer** `/onboarding` (carrefour), `OnboardingSelector`, [lib/config/onboarding.ts](lib/config/onboarding.ts), la branche `company_owner` du self-signup ; `/cabinet/setup` devient le début du self-signup cabinet.
 - **Page d'accès unique** `/` (ou `/login`) avec « Se connecter » + « Créer un compte » + emplacement Google (O5).
 - **Page d'activation** entreprise (depuis `/invite/[token]`) : création mdp + `invite/accept` (type figé).
@@ -119,7 +123,7 @@ Entreprise (lien email) → activation (mdp) → rattachée à la Company, type 
 ## 6. Point ouvert / risque résiduel
 
 - **Boucle non reproductible à 100 % en lecture statique** : le scénario §2.2 est le plus probable (dispersion + fallback + écriture post-signup faillible), mais la reproduction exacte mériterait un test/replay. Le routeur unique (O2) la neutralise par construction quelle que soit la cause.
-- **Étape « entreprise » du wizard** vs cabinet pur (O1) : à arbitrer (champs SIREN/raison sociale au signup cabinet ?).
+- **Étape « entreprise » du wizard → RETIRÉE (tranché 2026-05-23).** Le signup cabinet ne demande plus raison sociale / SIREN. Wizard cabinet = identité+mdp (+ nom du cabinet via `/cabinet/setup`), sans l'étape entreprise.
 - **Séquencement** : code bloqué tant que hardening D2/D4 non livré (dépendance token durci).
 
 > **Phase 0 terminée. En attente de validation avant de coder (Phase 1 — routeur unique).**
