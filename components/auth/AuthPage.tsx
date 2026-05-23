@@ -16,7 +16,7 @@
 // persisté en `localStorage` (lu par l'AiChatPanel).
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
@@ -45,15 +45,37 @@ import { setUserLevel, USER_LEVEL_META } from "@/lib/ai/userLevel";
 import type { UserLevel } from "@/lib/ai/types";
 import { doc, getDoc } from "firebase/firestore";
 import { firestoreDb } from "@/lib/firebase";
-import { ACCOUNT_TYPES } from "@/lib/config/account-types";
+import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
 import { ROUTES } from "@/lib/config/routes";
+import { resolvePostAuthDestination as routeForState } from "@/lib/auth/postAuthRouter";
+
+/**
+ * Erreur de CONFIGURATION du compte post-signup (fix D) : le compte Firebase
+ * Auth est créé mais la mise en place (création de la Firm / acceptation
+ * d'invitation) a échoué. On NE continue PAS — l'UI affiche le message et
+ * laisse l'utilisateur réessayer, sans laisser de compte incohérent.
+ */
+class AccountSetupError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AccountSetupError";
+  }
+}
+
+/** Extrait le message d'erreur `{ error }` d'une réponse API (best-effort). */
+async function readApiError(res: Response): Promise<string> {
+  try {
+    return ((await res.json()) as { error?: string })?.error ?? "";
+  } catch {
+    return "";
+  }
+}
 
 /**
  * Résout la route de destination post-auth pour un user authentifié.
  * - postLoginRedirect non-vide → on respecte le deep-link (?next=...).
- * - sinon → on lit users/{uid}.accountType et on branche :
- *     - firm_member  → /cabinet/portefeuille
- *     - company_owner → /synthese
+ * - sinon → lecture de users/{uid} (accountType + onboarding) puis délégation
+ *   au routeur unique `resolvePostAuthDestination` (lib/auth/postAuthRouter, O2).
  */
 async function resolvePostAuthDestination(
   uid: string,
@@ -62,16 +84,27 @@ async function resolvePostAuthDestination(
   if (postLoginRedirect && postLoginRedirect.startsWith("/")) {
     return postLoginRedirect;
   }
+  let accountType: AccountType | null = null;
+  let onboardingComplete = false;
   try {
     const snap = await getDoc(doc(firestoreDb, "users", uid));
-    const accountType = snap.data()?.accountType;
-    if (accountType === ACCOUNT_TYPES.FIRM_MEMBER) {
-      return ROUTES.CABINET_PORTFOLIO;
-    }
+    const data = snap.data() ?? {};
+    accountType =
+      data.accountType === ACCOUNT_TYPES.FIRM_MEMBER
+        ? ACCOUNT_TYPES.FIRM_MEMBER
+        : data.accountType === ACCOUNT_TYPES.COMPANY_OWNER
+          ? ACCOUNT_TYPES.COMPANY_OWNER
+          : null;
+    onboardingComplete =
+      accountType === ACCOUNT_TYPES.FIRM_MEMBER
+        ? Boolean(data.firmId)
+        : accountType === ACCOUNT_TYPES.COMPANY_OWNER
+          ? Boolean(data.companyId)
+          : false;
   } catch {
-    /* swallow — fallback sur /synthese */
+    /* defaults — le routeur tranche une destination déterministe. */
   }
-  return ROUTES.SYNTHESE;
+  return routeForState({ authed: true, accountType, onboardingComplete });
 }
 
 type AuthMode = "login" | "register" | "forgot" | "forgot-sent";
@@ -90,6 +123,10 @@ export function AuthPage({
 }: AuthPageProps) {
   const router = useRouter();
   const [mode, setMode] = useState<AuthMode>(initialMode);
+  // Fix D : trace si le compte Firebase Auth a déjà été créé, pour qu'un retry
+  // après échec de configuration (firm/create) NE relance PAS register()
+  // (sinon « email déjà utilisé »). Le retry ne rejoue que la configuration.
+  const authCreatedRef = useRef(false);
 
   // Champs partagés (login / register / forgot).
   const [email, setEmail] = useState("");
@@ -263,27 +300,37 @@ export function AuthPage({
     setSubmitting(true);
     setGlobalError(null);
     try {
-      const finalSector =
-        sector === OTHER_SECTOR_OPTION_VALUE ? customSector.trim() : sector;
-      await firebaseAuthGateway.register({
-        email,
-        password,
-        firstName: firstName.trim(),
-        lastName: lastName.trim(),
-        companyName: companyName.trim(),
-        siren: siren.replace(/\s/g, ""),
-        companySize,
-        sector: finalSector,
-        usageObjectives,
-      });
-      if (userLevel) setUserLevel(userLevel);
-      // Hook feature/cabinet-ux : consomme le choix du picker pré-auth.
-      // Si l'user a choisi "Je gère un cabinet" sur /onboarding puis saisi
-      // un nom sur /cabinet/setup, on crée la Firm via l'API existante.
-      // Le user est déjà authentifié à ce stade (Firebase Auth session active).
+      // 1) Création du compte Firebase Auth (une seule fois — un retry après
+      //    échec de configuration ne doit pas la rejouer).
+      if (!authCreatedRef.current) {
+        const finalSector =
+          sector === OTHER_SECTOR_OPTION_VALUE ? customSector.trim() : sector;
+        await firebaseAuthGateway.register({
+          email,
+          password,
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          companyName: companyName.trim(),
+          siren: siren.replace(/\s/g, ""),
+          companySize,
+          sector: finalSector,
+          usageObjectives,
+        });
+        authCreatedRef.current = true;
+        if (userLevel) setUserLevel(userLevel);
+      }
+      // 2) Configuration du compte (fix D) : self-signup ⇒ firm_member (création
+      //    de la Firm), ou acceptation d'invitation. applyPreAuthAccountTypeChoice
+      //    LÈVE en cas d'échec — on ne continue alors PAS (pas de compte
+      //    incohérent), l'utilisateur reste sur le signup avec un message clair
+      //    et peut réessayer.
       await applyPreAuthAccountTypeChoice();
       switchMode("forgot-sent");
     } catch (err) {
+      if (err instanceof AccountSetupError) {
+        setGlobalError(err.message);
+        return; // reste sur l'écran signup, retry possible (auth déjà créée).
+      }
       const mapped = mapFirebaseError(err);
       if (mapped.field) {
         setError(mapped.field.key, mapped.field.message);
@@ -299,65 +346,72 @@ export function AuthPage({
     }
   }
 
-  // ─── Pré-auth account-type bridge ─────────────────────────────────────
-  // Lit `vyzor_account_type` + (optionnellement) `vyzor_firm_name` posés par
-  // /onboarding et /cabinet/setup. Si firm_member, POST /api/cabinet/firm/create
-  // pour créer la Firm et basculer users/{uid}.accountType. En cas d'échec on
-  // log silencieux : le user peut toujours configurer son cabinet plus tard
-  // depuis /cabinet/setup (no-op vs flow company_owner classique).
+  // ─── Configuration du compte post-signup (fix D) ──────────────────────
+  // Détermine le type via le chemin d'entrée (O3) :
+  //   - token d'invitation en localStorage → company_owner (accept invitation) ;
+  //   - sinon (self-signup) → TOUJOURS un cabinet firm_member (O1) → crée la Firm.
+  // LÈVE une AccountSetupError en cas d'échec (réseau ou réponse non-ok) : le
+  // localStorage n'est nettoyé qu'au succès (retry possible), et l'appelant
+  // bloque l'utilisateur sur le signup avec le message — pas de compte
+  // incohérent, pas de continuation silencieuse.
   async function applyPreAuthAccountTypeChoice() {
     if (typeof window === "undefined") return;
-    const { PRE_AUTH_STORAGE_KEYS, ACCOUNT_TYPES } = await import("@/lib/config/account-types");
+    const { PRE_AUTH_STORAGE_KEYS } = await import("@/lib/config/account-types");
     const { ROUTES } = await import("@/lib/config/routes");
     const ls = window.localStorage;
 
-    // Cas 1 : invitation dirigeant (token présent) — l'user devient
-    // company_owner rattaché à la Company invitée.
-    const inviteToken = ls.getItem(PRE_AUTH_STORAGE_KEYS.inviteToken);
-    if (inviteToken) {
-      try {
-        const idToken = await firebaseAuthGateway.getIdToken();
-        if (idToken) {
-          await fetch(ROUTES.API_INVITE_ACCEPT, {
-            method: "POST",
-            headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ token: inviteToken }),
-          });
-        }
-      } catch {
-        /* swallow — l'user pourra retenter depuis /invite/[token] */
-      } finally {
-        ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteToken);
-        ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteCompanyId);
-        ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteEmail);
-        ls.removeItem(PRE_AUTH_STORAGE_KEYS.accountType);
-      }
-      return;
+    const idToken = await firebaseAuthGateway.getIdToken();
+    if (!idToken) {
+      throw new AccountSetupError("Session expirée. Reconnectez-vous et réessayez.");
     }
 
-    // Cas 2 : choix pré-auth /onboarding → firm_member ⇒ création de la Firm.
-    const accountType = ls.getItem(PRE_AUTH_STORAGE_KEYS.accountType);
-    if (accountType !== ACCOUNT_TYPES.FIRM_MEMBER) {
+    // Cas 1 : invitation dirigeant → company_owner rattaché à la Company invitée.
+    const inviteToken = ls.getItem(PRE_AUTH_STORAGE_KEYS.inviteToken);
+    if (inviteToken) {
+      let res: Response;
+      try {
+        res = await fetch(ROUTES.API_INVITE_ACCEPT, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ token: inviteToken }),
+        });
+      } catch {
+        throw new AccountSetupError("Activation de votre accès impossible (réseau). Réessayez.");
+      }
+      if (!res.ok) {
+        throw new AccountSetupError(
+          (await readApiError(res)) || "Activation de l'invitation impossible. Réessayez.",
+        );
+      }
+      ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteToken);
+      ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteCompanyId);
+      ls.removeItem(PRE_AUTH_STORAGE_KEYS.inviteEmail);
       ls.removeItem(PRE_AUTH_STORAGE_KEYS.accountType);
       return;
     }
+
+    // Cas 2 : self-signup → toujours un cabinet (firm_member, O1). Création de la
+    // Firm atomique côté serveur ; échec ⇒ on lève (fix D).
     const firmName =
       ls.getItem(PRE_AUTH_STORAGE_KEYS.firmName) || companyName.trim() || "Mon cabinet";
+    let res: Response;
     try {
-      const idToken = await firebaseAuthGateway.getIdToken();
-      if (!idToken) return;
-      await fetch(ROUTES.API_CABINET_FIRM_CREATE, {
+      res = await fetch(ROUTES.API_CABINET_FIRM_CREATE, {
         method: "POST",
         headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({ name: firmName }),
       });
     } catch {
-      /* swallow — non bloquant */
-    } finally {
-      ls.removeItem(PRE_AUTH_STORAGE_KEYS.accountType);
-      ls.removeItem(PRE_AUTH_STORAGE_KEYS.firmName);
-      ls.removeItem(PRE_AUTH_STORAGE_KEYS.firmExpected);
+      throw new AccountSetupError("La création de votre cabinet a échoué (réseau). Réessayez.");
     }
+    if (!res.ok) {
+      throw new AccountSetupError(
+        (await readApiError(res)) || "La création de votre cabinet a échoué. Réessayez.",
+      );
+    }
+    ls.removeItem(PRE_AUTH_STORAGE_KEYS.accountType);
+    ls.removeItem(PRE_AUTH_STORAGE_KEYS.firmName);
+    ls.removeItem(PRE_AUTH_STORAGE_KEYS.firmExpected);
   }
 
   async function handleForgot(e: FormEvent) {

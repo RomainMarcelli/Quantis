@@ -44,7 +44,7 @@ export function CabinetSetupForm() {
     <div className="mx-auto w-full max-w-xl">
       <button
         type="button"
-        onClick={() => router.push(ROUTES.ONBOARDING)}
+        onClick={() => router.push(ROUTES.HOME)}
         className="mb-4 inline-flex items-center gap-1.5 text-xs"
         style={{ color: "var(--app-text-tertiary)" }}
       >

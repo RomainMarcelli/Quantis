@@ -21,6 +21,7 @@ import { firebaseAuth } from "@/lib/firebase";
 import { useAccountType } from "@/hooks/useAccountType";
 import { ROUTES } from "@/lib/config/routes";
 import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
+import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
 
 const DEFAULT_FALLBACK: Record<AccountType, string> = {
   [ACCOUNT_TYPES.FIRM_MEMBER]: ROUTES.CABINET_PORTFOLIO,
@@ -45,7 +46,7 @@ export function AccountTypeGuard({
 }: AccountTypeGuardProps) {
   const router = useRouter();
   const pathname = usePathname();
-  const { accountType, loading: accountLoading } = useAccountType();
+  const { accountType, firmId, loading: accountLoading } = useAccountType();
 
   // L'état auth est suivi en parallèle. useAccountType().loading reste true
   // tant que le subscribe Firebase n'a pas tranché — donc on a un seul
@@ -65,9 +66,15 @@ export function AccountTypeGuard({
     if (authedUid === undefined || accountLoading) return;
 
     // ── Mode publicOnly : redirige les users connectés vers leur dashboard ──
+    // Destination déléguée au routeur unique (O2) — jamais un carrefour.
     if (publicOnly) {
       if (authedUid && accountType) {
-        const dest = DEFAULT_FALLBACK[accountType];
+        const dest = resolvePostAuthDestination({
+          authed: true,
+          accountType,
+          onboardingComplete:
+            accountType === ACCOUNT_TYPES.FIRM_MEMBER ? Boolean(firmId) : true,
+        });
         if (pathname !== dest) {
           router.replace(dest);
         }
@@ -100,6 +107,7 @@ export function AccountTypeGuard({
   }, [
     authedUid,
     accountType,
+    firmId,
     accountLoading,
     allowed,
     fallback,

@@ -11,6 +11,7 @@ import { useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Building2, Loader2, Sparkles } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
+import { ROUTES } from "@/lib/config/routes";
 
 const ERROR_MESSAGES: Record<string, string> = {
   user_denied: "Vous avez refusé l'autorisation sur Pennylane.",
@@ -175,7 +176,7 @@ export function FirmConnectPage() {
         <div className="mt-6 flex items-center gap-3">
           <button
             type="button"
-            onClick={() => router.push("/onboarding")}
+            onClick={() => router.push(ROUTES.CABINET_SETUP)}
             disabled={busy}
             className="rounded-lg px-3 py-2 text-xs transition disabled:opacity-50"
             style={{

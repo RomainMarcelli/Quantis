@@ -1,19 +1,14 @@
 // app/onboarding/page.tsx
-// Page d'orientation PRÉ-signup (feature/cabinet-ux).
-// L'user choisit son type de compte avant même de créer son compte :
-//   - dirigeant TPE/PME      → /register?next=/synthese
-//   - expert-comptable       → /cabinet/setup (puis /register avec firmName)
-// Le choix est stocké en localStorage et consommé par AuthPage après signup
-// pour écrire users/{uid}.accountType + créer la Firm si firm_member.
-import { AccountTypeGuard } from "@/components/auth/AccountTypeGuard";
-import { OnboardingSelector } from "@/components/cabinet/OnboardingSelector";
+// Le carrefour « cabinet ou entreprise » est SUPPRIMÉ (décision O1 de la refonte
+// onboarding). Le type de compte est déduit du chemin d'entrée :
+//   - self-signup           → firm_member (cabinet)
+//   - acceptation invitation → company_owner (entreprise)
+// Toute URL résiduelle vers /onboarding redirige vers la racine `/`, où le
+// routeur unique (EntryRedirect → lib/auth/postAuthRouter) tranche la
+// destination selon l'état d'authentification.
+import { redirect } from "next/navigation";
+import { ROUTES } from "@/lib/config/routes";
 
 export default function OnboardingPage() {
-  return (
-    <main className="premium-analysis-root relative min-h-screen w-full px-4 py-12 md:py-16">
-      <AccountTypeGuard publicOnly>
-        <OnboardingSelector />
-      </AccountTypeGuard>
-    </main>
-  );
+  redirect(ROUTES.HOME);
 }
