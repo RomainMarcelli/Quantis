@@ -12,7 +12,17 @@ const {
 }));
 
 vi.mock("@/services/analysisPipeline", () => ({
-  runAnalysisPipeline: runAnalysisPipelineMock
+  runAnalysisPipeline: runAnalysisPipelineMock,
+  // La route fait `error instanceof DocumentNotConformError` dans son catch :
+  // le mock doit fournir une vraie classe, sinon instanceof plante (TypeError).
+  DocumentNotConformError: class DocumentNotConformError extends Error {
+    verdict: unknown;
+    constructor(verdict: { reason?: string }) {
+      super(verdict?.reason ?? "Document non conforme.");
+      this.name = "DocumentNotConformError";
+      this.verdict = verdict;
+    }
+  }
 }));
 
 vi.mock("@/lib/server/rateLimit", () => ({

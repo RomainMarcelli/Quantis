@@ -9,6 +9,17 @@ function buildWorkbookBuffer(rows: Record<string, unknown>[]): Buffer {
   return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
 }
 
+function buildMultiSheetBuffer(
+  sheets: { name: string; rows: Record<string, unknown>[] }[]
+): Buffer {
+  const workbook = XLSX.utils.book_new();
+  for (const sheet of sheets) {
+    const worksheet = XLSX.utils.json_to_sheet(sheet.rows);
+    XLSX.utils.book_append_sheet(workbook, worksheet, sheet.name);
+  }
+  return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
+}
+
 describe("parseExcelBuffer", () => {
   it("parses an excel file and infers fiscal year", () => {
     const buffer = buildWorkbookBuffer([
@@ -63,6 +74,30 @@ describe("parseExcelBuffer", () => {
     const result = parseExcelBuffer(buffer, "Quantis_Full_Liasse_31-12-2025.xlsx");
 
     expect(result.fiscalYear).toBe(2025);
+  });
+
+  it("expose un rawText avec les noms d'onglets et les libellés de cellules (conformité)", () => {
+    const buffer = buildMultiSheetBuffer([
+      {
+        name: "Hypothèses",
+        rows: [{ poste: "Compte de résultat prévisionnel", churn: "ARPA" }]
+      },
+      {
+        name: "Scénario Base",
+        rows: [{ poste: "Projection FY2027", montant: 1000 }]
+      }
+    ]);
+
+    const result = parseExcelBuffer(buffer, "business_plan.xlsx");
+
+    expect(result.rawText).toBeTruthy();
+    const text = result.rawText ?? "";
+    // Noms d'onglets (signal fort)
+    expect(text).toContain("[Onglet] Hypothèses");
+    expect(text).toContain("[Onglet] Scénario Base");
+    // Libellés de cellules
+    expect(text).toContain("Compte de résultat prévisionnel");
+    expect(text).toContain("Projection FY2027");
   });
 
   it("infers fiscal year when the year is carried by column headers", () => {

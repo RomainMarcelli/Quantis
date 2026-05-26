@@ -1,7 +1,7 @@
 // app/api/analyses/route.ts
 // Route API d'orchestration d'analyse: upload, parsing, calcul KPI et réponse JSON.
 import { NextRequest, NextResponse } from "next/server";
-import { runAnalysisPipeline } from "@/services/analysisPipeline";
+import { runAnalysisPipeline, DocumentNotConformError } from "@/services/analysisPipeline";
 import { detectSupportedUploadType } from "@/services/parsers/fileParser";
 import type { UploadedBinaryFile } from "@/services/parsers/fileParser";
 import { enforceRouteRateLimit } from "@/lib/server/rateLimit";
@@ -64,6 +64,9 @@ export async function POST(request: NextRequest) {
     let source: "dashboard" | "analysis" | "upload" | "manual";
     let storageFiles: StorageFileRef[] = [];
     let formDataFiles: File[] = [];
+    // Forçage : l'utilisateur a confirmé "Analyser quand même" après un blocage
+    // de conformité (document non conforme). Skip la validation côté pipeline.
+    let force = false;
 
     if (contentType.includes("application/json")) {
       const body = await request.json();
@@ -74,6 +77,7 @@ export async function POST(request: NextRequest) {
       const sourceRaw = String(body.source ?? "").trim();
       source = sourceRaw === "analysis" || sourceRaw === "upload" || sourceRaw === "manual" ? sourceRaw : "dashboard";
       storageFiles = Array.isArray(body.storageFiles) ? body.storageFiles : [];
+      force = body.force === true || body.force === "true";
     } else {
       const formData = await request.formData();
       folderName = String(formData.get("folderName") ?? "").trim() || "Dossier principal";
@@ -83,6 +87,7 @@ export async function POST(request: NextRequest) {
       const sourceRaw = String(formData.get("source") ?? "").trim();
       source = sourceRaw === "analysis" || sourceRaw === "upload" || sourceRaw === "manual" ? sourceRaw : "dashboard";
       formDataFiles = formData.getAll("files").filter((f): f is File => f instanceof File);
+      force = String(formData.get("force") ?? "").trim() === "true";
 
       const storageFilesRaw = formData.get("storageFiles");
       if (typeof storageFilesRaw === "string") {
@@ -168,6 +173,7 @@ export async function POST(request: NextRequest) {
       folderName,
       companyId: companyId ?? undefined,
       files: binaryFiles,
+      force,
       uploadContext: { companySize, sector, source }
     });
 
@@ -189,7 +195,28 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ analysisDraft }, { status: 200 });
   } catch (error) {
-    const userId = "unknown";
+    // Document non conforme (prévisionnel / hors sujet) → 422 structuré,
+    // contournable via "Analyser quand même" (force=true). PAS une erreur 500.
+    if (error instanceof DocumentNotConformError) {
+      await safeLogSecurityEventFromRequest(request, {
+        source: "api",
+        eventType: "upload_validation_failed",
+        statusCode: 422,
+        userId,
+        message: `Document non conforme: ${error.verdict.detectedType ?? "inconnu"}`,
+        metadata: { detectedType: error.verdict.detectedType, signals: error.verdict.signals }
+      });
+      return NextResponse.json(
+        {
+          error: "document_not_conform",
+          reason: error.verdict.reason,
+          detectedType: error.verdict.detectedType,
+          canForce: true
+        },
+        { status: 422 }
+      );
+    }
+
     await safeLogSecurityEventFromRequest(request, {
       source: "api",
       eventType: "upload_analysis_failed",

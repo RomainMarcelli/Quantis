@@ -683,7 +683,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
     }
   }
 
-  async function handleUploadFiles(files: File[]) {
+  async function handleUploadFiles(files: File[], force = false) {
     if (!user || !files.length) {
       return;
     }
@@ -703,6 +703,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
       formData.append("userId", user.uid);
       formData.append("folderName", folderName);
       formData.append("source", "analysis");
+      if (force) formData.append("force", "true");
       files.forEach((file) => formData.append("files", file));
 
       // D1 — /api/analyses exige le Bearer token (userId dérivé du token).
@@ -713,7 +714,26 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
         body: formData
       });
 
-      const payload = (await response.json()) as { analysisDraft?: AnalysisDraft; error?: string; detail?: string };
+      const payload = (await response.json()) as {
+        analysisDraft?: AnalysisDraft;
+        error?: string;
+        reason?: string;
+        detectedType?: string;
+        detail?: string;
+      };
+
+      // 422 = document non conforme → proposer le forçage via confirmation.
+      if (response.status === 422 && payload.error === "document_not_conform") {
+        setUploading(false);
+        const confirmed = window.confirm(
+          `${payload.reason ?? "Ce document ne semble pas être des comptes sociaux réels."}\n\nAnalyser quand même ? Les KPI pourraient être faussés.`
+        );
+        if (confirmed) {
+          await handleUploadFiles(files, true);
+        }
+        return;
+      }
+
       if (!response.ok || !payload.analysisDraft) {
         throw new Error(payload.detail ?? payload.error ?? "Le traitement du fichier a échoué.");
       }
