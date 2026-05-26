@@ -373,6 +373,17 @@ export function UploadPageView() {
     }
   }
 
+  /** "Choisir un autre fichier" : on vide le fichier non conforme (retour à
+   *  l'étape 1) et on ouvre directement le sélecteur de fichier. */
+  function onChooseAnotherFile() {
+    setConformityBlock(null);
+    selectedFilesRef.current = [];
+    setSelectedFiles([]);
+    setErrors((current) => ({ ...current, files: undefined, general: undefined }));
+    setSuccessMessage(null);
+    fileInputRef.current?.click();
+  }
+
   function onForceAnalyze() {
     const confirmed = window.confirm(
       "Êtes-vous sûr ? Ce document ne semble pas être des comptes sociaux réels — " +
@@ -623,7 +634,7 @@ export function UploadPageView() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setConformityBlock(null)}
+                    onClick={onChooseAnotherFile}
                     className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs text-white/85 transition hover:bg-white/10"
                   >
                     Choisir un autre fichier
