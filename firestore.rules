@@ -2,6 +2,22 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ─── Helpers Sprint C ──────────────────────────────────────────────
+    //
+    // `isFirmMember(firmId)` : retourne true si l'user authentifié est
+    // listé dans `firms/{firmId}.memberUserIds`. Implémentation
+    // idiomatique avec UN SEUL get() — chaque appel coûte 1 lecture
+    // Firestore comptabilisée dans les quotas (cf. doc Firebase Rules).
+    //
+    // Utilisé par la rule companies/ pour autoriser un firm_member à
+    // lire les Companies dont firmId pointe vers son cabinet — sans
+    // qu'il en soit l'ownerUserId direct.
+    function isFirmMember(firmId) {
+      return firmId != null
+        && exists(/databases/$(database)/documents/firms/$(firmId))
+        && request.auth.uid in get(/databases/$(database)/documents/firms/$(firmId)).data.memberUserIds;
+    }
+
     match /users/{userId} {
       allow read: if request.auth != null && request.auth.uid == userId;
 
@@ -220,17 +236,23 @@ service cloud.firestore {
     }
 
     // Sprint A multi-tenant (cf. docs/audit-sprint-A.md) — entité Company
-    // qui regroupe les données comptables d'UNE entreprise. En Sprint A,
-    // chaque user a exactement 1 Company (mode dirigeant TPE/PME).
-    // En Sprint C, on étendra avec `firmId` + firm_members pour le mode
-    // cabinet (1 user cabinet → N Companies dossiers clients).
+    // qui regroupe les données comptables d'UNE entreprise.
     //
-    // Sprint A : seul l'`ownerUserId` peut lire/écrire sa Company.
-    // Sprint C : la rule sera étendue avec un OR sur firmId in
-    // getUserFirms() (cf. roadmap).
+    // Règle d'accès (Sprint C) :
+    //   - LECTURE : owner OU membre du cabinet (firmId).
+    //   - CRÉATION : owner doit être l'user (création self-only).
+    //   - UPDATE/DELETE : owner uniquement (geste destructif réservé au
+    //     dirigeant direct, pas aux membres cabinet). Une route admin
+    //     dédiée gèrera l'écriture firm-side au sprint suivant si besoin.
+    //
+    // Helper `isFirmMember(firmId)` défini en tête de fichier — coûte 1
+    // get() Firestore par évaluation, idempotent dans la même requête.
     match /companies/{companyId} {
       allow read: if request.auth != null
-        && resource.data.ownerUserId == request.auth.uid;
+        && (
+          resource.data.ownerUserId == request.auth.uid
+          || isFirmMember(resource.data.get('firmId', null))
+        );
 
       // create : owner doit être l'utilisateur authentifié + champs
       // structurels obligatoires pour éviter les Companies "corrompues"
@@ -243,7 +265,9 @@ service cloud.firestore {
         && request.resource.data.status is string;
 
       // update : on interdit le changement d'ownerUserId (transferts
-      // d'ownership = à gérer Sprint C via une route admin dédiée).
+      // d'ownership = à gérer via une route admin dédiée).
+      // Les firm_members ne peuvent PAS update : geste réservé à
+      // l'ownerUserId (cohérent avec firms/ update = owner only).
       allow update: if request.auth != null
         && resource.data.ownerUserId == request.auth.uid
         && request.resource.data.ownerUserId == request.auth.uid;
