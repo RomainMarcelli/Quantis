@@ -30,7 +30,7 @@ import type { DashboardLayout, WidgetInstance } from "@/types/dashboard";
 export const runtime = "nodejs";
 
 const ANALYSES_COLLECTION = "analyses";
-const LOGO_PATH = path.join(process.cwd(), "public", "images", "LogoV3.png");
+const LOGO_PATH = path.join(process.cwd(), "public", "images", "Logo", "vyzor_ribbon_v3.png");
 
 /** Mapping fixe layoutId → label affiché dans le sommaire pour les onglets
  *  de l'analyse. Les dashboards custom (`custom:<uuid>`) tirent leur nom
