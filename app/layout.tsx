@@ -7,6 +7,7 @@ import { ThemeProvider } from "@/components/ui/ThemeProvider";
 import { ProductTourProvider } from "@/components/product-tour/ProductTourProvider";
 import { TemporalityProvider } from "@/lib/temporality/temporalityContext";
 import { ActiveCompanyProvider } from "@/lib/stores/activeCompanyStore";
+import { MobileNavProvider } from "@/lib/stores/mobileNavStore";
 import "./globals.css";
 
 const inter = Inter({
@@ -41,8 +42,10 @@ export default function RootLayout({
           <ProductTourProvider>
             <TemporalityProvider>
               <ActiveCompanyProvider>
-                <ScrollRevealInitializer />
-                {children}
+                <MobileNavProvider>
+                  <ScrollRevealInitializer />
+                  {children}
+                </MobileNavProvider>
               </ActiveCompanyProvider>
             </TemporalityProvider>
           </ProductTourProvider>

@@ -34,7 +34,7 @@ type IncomeStatementProps = {
 
 export function IncomeStatement({ statement, periodLabel }: IncomeStatementProps) {
   return (
-    <article className="precision-card rounded-2xl px-5 py-4">
+    <article className="precision-card rounded-2xl px-3 py-4 sm:px-5">
       <header className="mb-4 flex items-baseline justify-between gap-3 border-b border-white/10 pb-3">
         <h2 className="text-sm font-semibold tracking-wide text-white">Compte de résultat</h2>
         {periodLabel ? (
@@ -48,8 +48,9 @@ export function IncomeStatement({ statement, periodLabel }: IncomeStatementProps
         ) : null}
       </header>
 
-      {/* En-tête de colonnes — toujours visible pour ancrer la lecture. */}
-      <div className="mb-3 grid grid-cols-2 gap-4">
+      {/* En-tête de colonnes — masqué sur mobile (colonnes empilées, chaque
+          card porte déjà son titre). Visible dès md (lecture miroir). */}
+      <div className="mb-3 hidden grid-cols-2 gap-4 md:grid">
         <p className="text-[10px] font-mono uppercase tracking-[0.18em] text-white/55">
           Produits
         </p>
@@ -145,7 +146,10 @@ function CashflowBlock({
   if (!hasLeft && !hasRight) return null;
 
   return (
-    <div className="grid grid-cols-2 gap-4">
+    // Mobile : colonnes empilées (Produits puis Charges) pleine largeur pour
+    // la lisibilité. Dès md : lecture miroir côte à côte (equalHeight aligne
+    // les sous-totaux).
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4">
       {hasLeft ? (
         <SectionCard section={left} equalHeight />
       ) : (

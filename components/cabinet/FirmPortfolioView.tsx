@@ -136,15 +136,18 @@ export function FirmPortfolioView() {
           <button
             type="button"
             onClick={() => router.push(ROUTES.CABINET_ADD_COMPANY)}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition"
+            aria-label="Ajouter une entreprise"
+            // Mobile (< sm) : bouton carré 44px (icône seule) aligné avec la
+            // cloche / kebab du header. Dès sm : largeur auto + texte complet.
+            className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition sm:h-auto sm:w-auto sm:px-3 sm:py-1.5"
             style={{
               border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
               color: "var(--app-brand-gold-deep)",
               backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
             }}
           >
-            <Plus className="h-3.5 w-3.5" />
-            Ajouter une entreprise
+            <Plus className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Ajouter une entreprise</span>
           </button>
         }
       />

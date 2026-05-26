@@ -74,12 +74,14 @@ export function ExportSyntheseButton({
           <div
             ref={menuRef}
             role="menu"
-            className="fixed z-[1000] overflow-hidden rounded-lg shadow-xl"
+            className="fixed z-[9999] overflow-hidden rounded-lg shadow-2xl"
             style={{
               top: pos.top,
               left: pos.left,
               width: pos.width,
-              backgroundColor: "var(--app-surface)",
+              // `--app-surface` n'existe pas dans la DA → fond transparent.
+              // Token opaque `--app-card-bg` (même fix que NotificationsBell).
+              backgroundColor: "var(--app-card-bg)",
               border: "1px solid var(--app-border-strong)",
             }}
           >
