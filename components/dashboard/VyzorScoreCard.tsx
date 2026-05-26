@@ -50,7 +50,7 @@ export function VyzorScoreCard({
         </div>
       </div>
 
-      <div className="relative mx-auto mt-2 flex h-[286px] w-[286px] items-center justify-center transition-transform duration-700 group-hover:scale-[1.02] md:h-[304px] md:w-[304px]">
+      <div className="relative mx-auto mt-2 flex h-[72vw] max-h-[300px] w-[72vw] max-w-[300px] items-center justify-center transition-transform duration-700 group-hover:scale-[1.02] sm:h-[286px] sm:w-[286px] md:h-[304px] md:w-[304px]">
         <svg className="absolute inset-0 h-full w-full" viewBox="0 0 300 300" aria-hidden="true">
           <defs>
             {/* Gradient SVG signature mode clair — l'arc transitionne du
@@ -101,21 +101,21 @@ export function VyzorScoreCard({
             // Cohérent avec HealthScore : tiret au lieu d'un "N/D" en gros qui
             // se lit mal dans le cadran. Le label "Données insuffisantes" est
             // porté par scoreState.label dans le badge ci-dessous.
-            <span className="tnum text-[6.8rem] font-semibold leading-none text-white/40 md:text-[7.2rem]">
+            <span className="tnum text-[5rem] font-semibold leading-none text-white/40 sm:text-[6.8rem] md:text-[7.2rem]">
               —
             </span>
           ) : (
-            <span className="tnum data-react text-[6.8rem] font-semibold leading-none text-white md:text-[7.2rem]">
+            <span className="tnum data-react text-[5rem] font-semibold leading-none text-white sm:text-[6.8rem] md:text-[7.2rem]">
               {Math.round(animatedScore)}
             </span>
           )}
           <div
-            className="interactive-badge flex items-center gap-2 rounded border border-white/15 bg-white/[0.03] px-3 py-1"
+            className="interactive-badge flex max-w-full items-center gap-2 rounded border border-white/15 bg-white/[0.03] px-2.5 py-1"
             data-score-badge
           >
-            <div className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: scoreState.colorHex }} />
+            <div className="h-1.5 w-1.5 flex-shrink-0 rounded-full" style={{ backgroundColor: scoreState.colorHex }} />
             <span
-              className="text-[11px] font-bold uppercase tracking-widest text-white/90"
+              className="whitespace-nowrap text-[10px] font-bold uppercase tracking-wide text-white/90 sm:text-[11px]"
               style={{ color: scoreState.colorHex }}
             >
               {scoreState.label}

@@ -52,8 +52,8 @@ export function RoeRoceChartWidget({ kpis }: Props) {
   const axisColor = isDark ? "rgba(255,255,255,0.2)" : "rgba(0,0,0,0.18)";
 
   return (
-    <article className="precision-card group flex h-full flex-col rounded-2xl p-6">
-      <div className="card-header mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+    <article className="precision-card group flex h-full flex-col rounded-2xl p-4 sm:p-6">
+      <div className="card-header mb-4 flex flex-col gap-2 sm:gap-3 md:flex-row md:items-center md:justify-between">
         <div>
           <h3 className="text-sm font-semibold text-white">Analyse de la création de valeur</h3>
           <p className="mt-1 text-[10px] font-mono uppercase text-white/45">

@@ -349,9 +349,9 @@ export function CustomizableDashboard({
           <button
             type="button"
             onClick={() => setPickerOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-quantis-gold/30 bg-quantis-gold/10 px-3 py-1.5 text-xs font-medium text-quantis-gold hover:bg-quantis-gold/20"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-quantis-gold/30 bg-quantis-gold/10 px-4 py-1.5 text-xs font-medium text-quantis-gold hover:bg-quantis-gold/20"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3.5 w-3.5 shrink-0" />
             Ajouter un widget
           </button>
         </div>
@@ -469,9 +469,9 @@ export function DashboardActions({
         <button
           type="button"
           onClick={onOpenPicker}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-quantis-gold/30 bg-quantis-gold/10 px-3 py-1.5 text-xs font-medium text-quantis-gold hover:bg-quantis-gold/20"
+          className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-quantis-gold/30 bg-quantis-gold/10 px-4 py-1.5 text-xs font-medium text-quantis-gold hover:bg-quantis-gold/20"
         >
-          <Plus className="h-3.5 w-3.5" />
+          <Plus className="h-3.5 w-3.5 shrink-0" />
           Ajouter un widget
         </button>
       ) : null}

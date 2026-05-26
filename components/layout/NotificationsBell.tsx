@@ -19,13 +19,26 @@ export function NotificationsBell() {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
 
+  // Position du dropdown (fixed) calculée depuis le bouton — recalcul au
+  // scroll/resize, comme le kebab du header, pour que le panneau suive le
+  // bouton et reste au-dessus de tout (header sticky + drawer).
   useLayoutEffect(() => {
-    if (!open || !buttonRef.current) return;
-    const rect = buttonRef.current.getBoundingClientRect();
-    setPos({
-      top: rect.bottom + 6,
-      right: Math.max(8, window.innerWidth - rect.right),
-    });
+    if (!open) return;
+    const update = () => {
+      const rect = buttonRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setPos({
+        top: rect.bottom + 6,
+        right: Math.max(8, window.innerWidth - rect.right),
+      });
+    };
+    update();
+    window.addEventListener("scroll", update, true);
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("resize", update);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -54,13 +67,18 @@ export function NotificationsBell() {
             ref={menuRef}
             role="menu"
             aria-label="Notifications"
-            className="fixed z-[1000] overflow-hidden rounded-xl shadow-xl"
+            className="fixed z-[9999] overflow-hidden rounded-xl shadow-2xl"
             style={{
               top: pos.top,
               right: pos.right,
               width: 320,
               maxHeight: 400,
-              backgroundColor: "var(--app-surface)",
+              // FOND OPAQUE : `--app-surface` n'existe PAS dans la DA → la
+              // valeur était invalide et le background retombait sur
+              // `transparent`, d'où le contenu de la page visible au travers
+              // (le vrai bug, pas le z-index). On utilise le token opaque
+              // `--app-card-bg` (idem kebab).
+              backgroundColor: "var(--app-card-bg)",
               border: "1px solid var(--app-border-strong)",
             }}
           >
@@ -76,12 +94,12 @@ export function NotificationsBell() {
               </p>
             </div>
             <div className="px-4 py-8 text-center">
-              <p className="text-sm" style={{ color: "var(--app-text-tertiary)" }}>
+              <p className="text-sm font-medium" style={{ color: "var(--app-text-primary)" }}>
                 Aucune notification pour le moment.
               </p>
               <p
                 className="mt-1 text-[11px]"
-                style={{ color: "var(--app-text-tertiary)" }}
+                style={{ color: "var(--app-text-secondary)" }}
               >
                 Vous serez prévenu ici dès qu'un événement nécessite votre attention.
               </p>

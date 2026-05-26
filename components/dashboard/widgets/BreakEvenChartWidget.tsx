@@ -34,15 +34,15 @@ export function BreakEvenChartWidget({ mappedData }: Props) {
   }
 
   return (
-    <article className="precision-card group flex h-full flex-col rounded-2xl p-6">
-      <div className="card-header mb-4 flex items-center justify-between gap-3">
+    <article className="precision-card group flex h-full flex-col rounded-2xl p-4 sm:p-6">
+      <div className="card-header mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div>
           <h3 className="text-sm font-semibold text-white">Seuil de rentabilité</h3>
           <p className="mt-1 text-[10px] font-mono uppercase text-white/45">
             Analyse du point mort
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-[10px] uppercase text-white/60">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px] uppercase text-white/60">
           <LegendDot color="#f3f4f6" label="CA" />
           <LegendDot color="rgba(255,255,255,0.46)" label="Coûts fixes" />
           <LegendDot color="#C5A059" label="Coûts totaux" />

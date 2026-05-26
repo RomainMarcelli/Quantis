@@ -29,8 +29,8 @@ export function LiquidityRatiosWidget({ kpis }: Props) {
   );
 
   return (
-    <article className="precision-card group flex h-full flex-col rounded-2xl p-6">
-      <div className="card-header mb-6">
+    <article className="precision-card group flex h-full flex-col rounded-2xl p-4 sm:p-6">
+      <div className="card-header mb-4 sm:mb-6">
         <h3 className="text-sm font-semibold text-white">Résistance aux imprévus</h3>
         <div className="mt-2 flex items-center gap-2">
           <span className="tech-tag text-[10px] font-mono uppercase text-white/60">

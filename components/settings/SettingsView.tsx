@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { VyzorLogo } from "@/components/ui/VyzorLogo";
+import { MobilePageBurger, MobilePageNavDrawer } from "@/components/layout/MobilePageNav";
+import { Toggle } from "@/components/ui/Toggle";
 import { FeedbackToast } from "@/components/ui/FeedbackToast";
 import { useProductTour } from "@/hooks/useProductTour";
 import { useTheme } from "@/hooks/useTheme";
@@ -80,14 +82,43 @@ export function SettingsView() {
   }
 
   return (
-    <section className="premium-analysis-root relative space-y-6 overflow-hidden rounded-2xl p-4 md:p-8">
+    <section className="premium-analysis-root relative space-y-4 overflow-hidden rounded-2xl p-3 sm:space-y-6 md:p-8">
       <div className="noise-overlay" aria-hidden="true" />
       <div className="spotlight" aria-hidden="true" />
       {toast ? <FeedbackToast type={toast.type} message={toast.message} /> : null}
 
+      {/* Drawer de navigation mobile (burger ci-dessous). */}
+      <MobilePageNavDrawer />
+
+      {/* Brief 09/06/2026 : "Retour" doit ramener à la page précédente
+          (Synthèse, Tableau de bord avec son tab actif, États financiers,
+          Documents, etc.). Fallback /analysis si pas d'historique. */}
+      {/* Mobile : burger (ouvre la nav) + bouton retour, en haut à gauche.
+          Sur desktop le Retour reste dans le header (ci-dessous). */}
+      <div className="relative z-10 flex items-center gap-2 lg:hidden">
+        <MobilePageBurger />
+        <button
+          type="button"
+          onClick={() => {
+            if (typeof window !== "undefined" && window.history.length > 1) {
+              router.back();
+            } else {
+              router.push("/analysis");
+            }
+          }}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-xs text-white/85 hover:bg-white/10"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Retour
+        </button>
+      </div>
+
       <header className="precision-card relative z-10 flex flex-wrap items-center justify-between gap-3 rounded-2xl p-5">
         <div className="flex items-center gap-3">
-          <VyzorLogo withText={false} size={24} />
+          {/* Logo masqué sur mobile (demande user — header allégé). */}
+          <div className="hidden lg:block">
+            <VyzorLogo withText={false} size={24} />
+          </div>
           <div>
             <h1 className="text-2xl font-semibold text-white">Paramètres</h1>
             <p className="text-sm text-white/60">Configuration essentielle de votre espace Vyzor.</p>
@@ -96,11 +127,6 @@ export function SettingsView() {
 
         <button
           type="button"
-          // Brief 09/06/2026 : "Retour" doit ramener à la page précédente
-          // (Synthèse, Tableau de bord avec son tab actif, États
-          // financiers, Documents, etc.) — pas systématiquement à
-          // /analysis qui retombait sur "Création de valeur".
-          // Fallback /analysis si pas d'historique (entrée directe).
           onClick={() => {
             if (typeof window !== "undefined" && window.history.length > 1) {
               router.back();
@@ -108,7 +134,7 @@ export function SettingsView() {
               router.push("/analysis");
             }
           }}
-          className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/85 hover:bg-white/10"
+          className="hidden items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/85 hover:bg-white/10 lg:inline-flex"
         >
           <ArrowLeft className="h-4 w-4" />
           Retour
@@ -197,7 +223,7 @@ export function SettingsView() {
             <button
               type="button"
               onClick={() => setTheme(isDark ? "light" : "dark")}
-              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
                 isDark
                   ? "border-white/20 bg-white/10 text-white hover:bg-white/15"
                   : "btn-gold-premium"
@@ -240,7 +266,7 @@ export function SettingsView() {
       </section>
 
       <section className="precision-card relative z-10 rounded-2xl p-5">
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2 lg:justify-end">
           <button
             type="button"
             onClick={handleResetPreferences}
@@ -282,23 +308,7 @@ function ToggleRow({
           <p className="text-sm font-medium text-white/90">{label}</p>
           <p className="mt-1 text-xs text-white/45">{hint}</p>
         </div>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={checked}
-          onClick={() => onChange(!checked)}
-          className={`relative h-6 w-11 rounded-full border transition-colors ${
-            checked
-              ? "border-quantis-gold/60 bg-quantis-gold/35"
-              : "border-white/20 bg-white/10"
-          }`}
-        >
-          <span
-            className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-all ${
-              checked ? "left-6" : "left-1"
-            }`}
-          />
-        </button>
+        <Toggle checked={checked} onChange={onChange} ariaLabel={label} />
       </div>
     </div>
   );

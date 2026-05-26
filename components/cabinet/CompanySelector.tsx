@@ -21,7 +21,11 @@ type Dossier = {
   externalCompanyName: string | null;
 };
 
-export function CompanySelector() {
+export function CompanySelector({ inline = false }: { inline?: boolean } = {}) {
+  // `inline` : mode drawer mobile. Le dropdown s'ouvre en flux normal
+  // (absolute pleine largeur du conteneur), PAS en portal/fixed — le calcul
+  // `right: innerWidth - r.right` poussait le menu hors écran à gauche quand
+  // le trigger vit dans le drawer (ancré à gauche, w-[85vw]).
   const router = useRouter();
   const pathname = usePathname();
   const { activeCompanyId, setActiveCompanyId } = useActiveCompany();
@@ -103,11 +107,18 @@ export function CompanySelector() {
 
   // Position du menu (fixed) calculée depuis le trigger — recalcul au scroll/resize.
   useEffect(() => {
-    if (!open) return;
+    if (!open || inline) return; // inline = dropdown en flux, pas de calcul fixed
     const update = () => {
       const r = triggerRef.current?.getBoundingClientRect();
       if (!r) return;
-      setMenuPos({ top: r.bottom + 8, right: window.innerWidth - r.right });
+      // Clamp : le menu (largeur 288px = w-72) ne doit jamais sortir à
+      // gauche. `right` est borné pour que left = innerWidth - right - 288
+      // reste >= 8px de marge.
+      const MENU_W = 288;
+      const MARGIN = 8;
+      const rawRight = window.innerWidth - r.right;
+      const maxRight = window.innerWidth - MENU_W - MARGIN;
+      setMenuPos({ top: r.bottom + 8, right: Math.min(rawRight, Math.max(MARGIN, maxRight)) });
     };
     update();
     window.addEventListener("scroll", update, true);
@@ -116,7 +127,7 @@ export function CompanySelector() {
       window.removeEventListener("scroll", update, true);
       window.removeEventListener("resize", update);
     };
-  }, [open]);
+  }, [open, inline]);
 
   // Rétrocompat : non-firm_member → composant invisible.
   if (accountType !== "firm_member") return null;
@@ -140,25 +151,99 @@ export function CompanySelector() {
     ? active.externalCompanyName || active.name
     : "Sélectionner un dossier";
 
+  // Contenu du menu — partagé entre le rendu inline (drawer) et le rendu
+  // porté (header desktop).
+  const menuInner = (
+    <>
+      <p
+        className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.06em]"
+        style={{ color: "var(--app-text-tertiary)" }}
+      >
+        Dossiers actifs ({dossiers.length})
+      </p>
+      <ul className="max-h-72 overflow-y-auto">
+        {dossiers.map((d) => {
+          const isActive = d.companyId === activeCompanyId;
+          return (
+            <li key={d.companyId}>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveCompanyId(d.companyId);
+                  setOpen(false);
+                  router.push(`/cabinet/dossier/${encodeURIComponent(d.companyId)}`);
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition"
+                style={{
+                  backgroundColor: isActive
+                    ? "rgb(var(--app-brand-gold-deep-rgb) / 10%)"
+                    : "transparent",
+                  color: isActive ? "var(--app-brand-gold-deep)" : "var(--app-text-primary)",
+                }}
+                onMouseEnter={(e) => {
+                  if (!isActive)
+                    e.currentTarget.style.backgroundColor = "var(--app-surface-soft)";
+                }}
+                onMouseLeave={(e) => {
+                  if (!isActive) e.currentTarget.style.backgroundColor = "transparent";
+                }}
+              >
+                <Building2 className="h-3.5 w-3.5 flex-shrink-0" />
+                <span className="truncate">{d.externalCompanyName || d.name}</span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div style={{ borderTop: "1px solid var(--app-border)" }}>
+        <button
+          type="button"
+          onClick={() => {
+            setOpen(false);
+            router.push("/cabinet/portefeuille");
+          }}
+          className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium transition"
+          style={{ color: "var(--app-text-secondary)" }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.backgroundColor = "var(--app-surface-soft)";
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.backgroundColor = "transparent";
+          }}
+        >
+          <ArrowLeftCircle className="h-3.5 w-3.5" />
+          Retour au portefeuille
+        </button>
+      </div>
+    </>
+  );
+
   return (
-    <div ref={containerRef} className="relative inline-block">
+    <div
+      ref={containerRef}
+      className={inline ? "relative block w-full" : "relative inline-block"}
+    >
       <button
         ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition"
+        className={`inline-flex items-center gap-2 rounded-lg px-3 text-xs font-medium transition ${
+          inline ? "w-full justify-between py-2.5" : "py-1.5"
+        }`}
         style={{
           border: "1px solid var(--app-border)",
           backgroundColor: "var(--app-surface-soft)",
           color: "var(--app-text-primary)",
         }}
       >
-        <Building2 className="h-3.5 w-3.5" style={{ color: "var(--app-brand-gold-deep)" }} />
-        <span className="max-w-[180px] truncate">{activeLabel}</span>
+        <Building2 className="h-3.5 w-3.5 flex-shrink-0" style={{ color: "var(--app-brand-gold-deep)" }} />
+        <span className={inline ? "flex-1 truncate text-left" : "max-w-[180px] truncate"}>
+          {activeLabel}
+        </span>
         <ChevronDown
-          className="h-3.5 w-3.5 transition-transform"
+          className="h-3.5 w-3.5 flex-shrink-0 transition-transform"
           style={{
             color: "var(--app-text-tertiary)",
             transform: open ? "rotate(180deg)" : "rotate(0deg)",
@@ -166,7 +251,25 @@ export function CompanySelector() {
         />
       </button>
 
-      {open && mounted && menuPos
+      {/* Mode drawer mobile : dropdown en flux, pleine largeur du conteneur,
+          jamais hors écran. Fond opaque DA. */}
+      {open && inline ? (
+        <div
+          ref={menuRef}
+          role="menu"
+          className="absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden rounded-xl shadow-xl"
+          style={{
+            backgroundColor: "var(--app-card-bg)",
+            border: "1px solid var(--app-border-strong)",
+          }}
+        >
+          {menuInner}
+        </div>
+      ) : null}
+
+      {/* Mode header desktop : porté dans body (fixed) pour échapper à
+          l'overflow-hidden du header, position clampée au viewport. */}
+      {open && !inline && mounted && menuPos
         ? createPortal(
             <div
               ref={menuRef}
@@ -182,66 +285,7 @@ export function CompanySelector() {
                 backdropFilter: "blur(24px)",
               }}
             >
-          <p
-            className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.06em]"
-            style={{ color: "var(--app-text-tertiary)" }}
-          >
-            Dossiers actifs ({dossiers.length})
-          </p>
-          <ul className="max-h-72 overflow-y-auto">
-            {dossiers.map((d) => {
-              const isActive = d.companyId === activeCompanyId;
-              return (
-                <li key={d.companyId}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveCompanyId(d.companyId);
-                      setOpen(false);
-                      router.push(`/cabinet/dossier/${encodeURIComponent(d.companyId)}`);
-                    }}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition"
-                    style={{
-                      backgroundColor: isActive
-                        ? "rgb(var(--app-brand-gold-deep-rgb) / 10%)"
-                        : "transparent",
-                      color: isActive ? "var(--app-brand-gold-deep)" : "var(--app-text-primary)",
-                    }}
-                    onMouseEnter={(e) => {
-                      if (!isActive)
-                        e.currentTarget.style.backgroundColor = "var(--app-surface-soft)";
-                    }}
-                    onMouseLeave={(e) => {
-                      if (!isActive) e.currentTarget.style.backgroundColor = "transparent";
-                    }}
-                  >
-                    <Building2 className="h-3.5 w-3.5 flex-shrink-0" />
-                    <span className="truncate">{d.externalCompanyName || d.name}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <div style={{ borderTop: "1px solid var(--app-border)" }}>
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                router.push("/cabinet/portefeuille");
-              }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium transition"
-              style={{ color: "var(--app-text-secondary)" }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = "var(--app-surface-soft)";
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = "transparent";
-              }}
-            >
-              <ArrowLeftCircle className="h-3.5 w-3.5" />
-              Retour au portefeuille
-            </button>
-          </div>
+              {menuInner}
             </div>,
             document.body
           )
