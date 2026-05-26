@@ -99,11 +99,89 @@ describe("validateDocumentConformity — Signal B (mots-clés, type ATABLE)", ()
     expect(v.signals.some((s) => s.startsWith("future-years:"))).toBe(true);
   });
 
-  it("un SEUL mot-clé isolé ne suffit pas à bloquer (anti-faux-positif)", () => {
-    // "budget" seul (via "budget previsionnel" non présent) ; ici un seul terme
-    // ambigu ne déclenche pas le seuil de 2.
-    const rawText = "Notre scénario commercial pour l'exercice clos 2023.";
+  it("un SEUL mot-clé prévisionnel isolé dans un VRAI compte social ne bloque pas en prévisionnel", () => {
+    // Un terme ambigu ("scénario") au milieu d'un contexte comptable riche
+    // (≥3 marqueurs comptables) ne déclenche PAS le blocage prévisionnel
+    // (seuil de 2) ni l'allowlist (marqueurs comptables suffisants).
+    const rawText =
+      "Bilan et compte de résultat. Exercice clos le 31/12/2023. SIREN 123456789. " +
+      "Notre scénario commercial reste prudent.";
     const v = validateDocumentConformity({ rawText, mappedData: emptyMapped() });
+    expect(v.ok).toBe(true);
+  });
+});
+
+describe("validateDocumentConformity — allowlist (hors sujet / non comptable)", () => {
+  it("bloque un document électoral (voix, exprimés, communes, INSEE, sièges) en 'autre'", () => {
+    // Reproduit le contenu réel d'un fichier de résultats électoraux : aucun
+    // marqueur comptable, plein de marqueurs hors-sujet.
+    const rawText = [
+      "[Onglet] Résultats municipales 2020",
+      "Commune",
+      "Code INSEE",
+      "Candidat",
+      "Tête de liste",
+      "Nuance",
+      "Voix",
+      "% Exprimés",
+      "Inscrits",
+      "Sièges",
+    ].join("\n");
+    const v = validateDocumentConformity({ rawText, mappedData: emptyMapped() });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("autre");
+    expect(v.signals.some((s) => s.startsWith("offtopic:"))).toBe(true);
+  });
+
+  it("garde-fou anti-hallucination : des KPI extraits SANS contexte comptable → bloque 'autre'", () => {
+    // Cas électoral où l'extraction a quand même mappé des nombres (voix/%) sur
+    // des postes comptables → KPI hallucinés. Aucun marqueur comptable textuel.
+    const rawText = "Commune\nVoix\nExprimés\nCandidat\nINSEE\nSièges";
+    const mapped = emptyMapped();
+    mapped.total_prod_expl = 1_156_000; // faux CA inventé
+    mapped.resultat_exercice = 250_000;
+    const v = validateDocumentConformity({ rawText, mappedData: mapped });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("autre");
+    expect(
+      v.signals.some((s) => s.includes("hallucination:financials-without-accounting-context"))
+    ).toBe(true);
+  });
+
+  it("bloque en 'autre' un texte sans marqueurs comptables suffisants (< seuil)", () => {
+    const rawText = "Liste des participants au séminaire annuel. Programme du week-end.";
+    const v = validateDocumentConformity({ rawText, mappedData: emptyMapped() });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("autre");
+  });
+});
+
+describe("validateDocumentConformity — anti-faux-positif PDF Vision", () => {
+  it("accepte un compte social PDF SANS rawText quand Claude classe comptes_sociaux", () => {
+    // Chemin V2 : rawText absent, on se repose sur la classification Claude.
+    const v = validateDocumentConformity({
+      documentType: "comptes_sociaux",
+      documentTypeConfidence: 0.92,
+      rawText: "",
+      mappedData: emptyMapped(),
+    });
+    expect(v.ok).toBe(true);
+  });
+
+  it("n'applique PAS l'allowlist quand rawText est absent (FEC / Vision)", () => {
+    // Sans texte ni classification, on ne bloque pas (sinon FEC casserait) —
+    // la protection hors-sujet exige des marqueurs textuels effectifs.
+    const v = validateDocumentConformity({ mappedData: emptyMapped() });
+    expect(v.ok).toBe(true);
+  });
+
+  it("accepte même avec rawText présent mais peu de marqueurs SI Claude=comptes_sociaux sûr", () => {
+    const v = validateDocumentConformity({
+      documentType: "comptes_sociaux",
+      documentTypeConfidence: 0.9,
+      rawText: "Bilan", // 1 seul marqueur, mais Claude est sûr
+      mappedData: emptyMapped(),
+    });
     expect(v.ok).toBe(true);
   });
 });

@@ -22,7 +22,7 @@ export type ReportFormat = "pdf" | "docx";
 const PYTHON_BIN = process.env.PYTHON_BIN || "python3";
 const SCRIPT_PDF = path.join(process.cwd(), "services", "reports", "python", "financial_report.py");
 const SCRIPT_DOCX = path.join(process.cwd(), "services", "reports", "python", "financial_report_docx.py");
-const LOGO_PATH = path.join(process.cwd(), "public", "images", "LogoV3.png");
+const LOGO_PATH = path.join(process.cwd(), "public", "images", "Logo", "vyzor_ribbon_v3.png");
 const SUBPROCESS_TIMEOUT_MS = 30_000;
 
 export const REPORT_MIME: Record<ReportFormat, string> = {

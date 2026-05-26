@@ -23,13 +23,16 @@ export function VyzorLogo({
     <>
       {/* Source unique du logo applicatif pour garantir une cohérence globale dans toute l'application. */}
       <Image
-        src="/images/LogoV3.png"
+        src="/images/Logo/vyzor_ribbon_transparent.svg"
         alt="Logo Vyzor"
         width={size}
         height={size}
         className={imageClassName}
         style={{ width: size, height: size }}
         priority
+        // SVG transparent servi tel quel : l'optimiseur next/image rejette les
+        // SVG (sauf dangerouslyAllowSVG global) → unoptimized garantit l'affichage.
+        unoptimized
       />
       {withText ? <span className={textClassName}>Vyzor</span> : null}
     </>

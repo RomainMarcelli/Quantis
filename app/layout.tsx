@@ -24,9 +24,14 @@ export const metadata: Metadata = {
   title: "Vyzor",
   description: "Vyzor - Plateforme d'intelligence financière",
   icons: {
-    icon: "/images/LogoV3.png",
-    apple: "/images/LogoV3.png",
-    shortcut: "/images/LogoV3.png"
+    // Favicon transparent et recadré (le ruban remplit le cadre). SVG en
+    // primaire (net, scalable) + PNG transparent en repli compatibilité.
+    icon: [
+      { url: "/images/Logo/vyzor_ribbon_transparent.svg", type: "image/svg+xml" },
+      { url: "/images/Logo/vyzor_ribbon_transparent.png", type: "image/png", sizes: "512x512" }
+    ],
+    apple: "/images/Logo/vyzor_ribbon_transparent.png",
+    shortcut: "/images/Logo/vyzor_ribbon_transparent.png"
   }
 };
 
