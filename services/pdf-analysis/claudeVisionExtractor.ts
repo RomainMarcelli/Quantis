@@ -14,6 +14,12 @@ export interface ClaudeVisionResult {
   durationMs: number;
   pagesAnalyzed: number;
   fiscalYear: number | null;
+  /** Classification de conformité (gratuite, intégrée à l'appel d'extraction).
+   *  "comptes_sociaux" = bilan/CDR officiel d'un exercice clos et réel ;
+   *  "previsionnel" = business plan / projection / budget prévisionnel ;
+   *  "autre" = facture, relevé, document non financier. */
+  documentType?: "comptes_sociaux" | "previsionnel" | "autre" | null;
+  documentTypeConfidence?: number | null;
   error?: string;
 }
 
@@ -99,10 +105,29 @@ Ces champs sont TOUJOURS distincts — ne jamais mettre la même valeur dans deu
 - Format scanné : lire visuellement les tableaux même sans texte structuré
 - Format en milliers : "(en milliers d'euros)" en en-tête du tableau
 
+━━━ RÈGLE 10 — CLASSIFICATION DU DOCUMENT ━━━
+En PLUS des champs financiers, classe la NATURE du document dans "document_type" :
+- "comptes_sociaux" → comptes officiels d'un exercice CLOS et PASSÉ : bilan +
+  compte de résultat, liasse fiscale, mentions "Bilan au 31/12/AAAA", "exercice
+  clos le", codes liasse (2050/2051/2052/2033), cachet d'expert-comptable,
+  une seule année réelle (+ éventuellement N-1).
+- "previsionnel" → business plan / projection / budget prévisionnel : présence
+  de "prévisionnel", "business plan", "projection", "hypothèses", "scénario",
+  "prévisions", PLUSIEURS années FUTURES projetées (N+1, N+2, N+3, FY2026/2027…),
+  des taux de croissance / churn / ARPA / marges cibles, des montants ronds
+  hypothétiques. Un document tourné vers l'AVENIR, pas un exercice réel clos.
+- "autre" → tout le reste : facture, devis, relevé bancaire, plaquette, document
+  non financier.
+Renseigne aussi "document_type_confidence" entre 0 et 1 (ta certitude sur ce
+classement). En cas de doute réel entre comptes_sociaux et previsionnel, choisis
+le type le plus probable avec une confidence basse (< 0.6).
+
 ━━━ CHAMPS À EXTRAIRE ━━━
 {
   "fiscal_year": null,
   "unite": "euros",
+  "document_type": "comptes_sociaux",
+  "document_type_confidence": 0,
   "immob_incorp": null, "immob_corp": null, "immob_fin": null,
   "total_actif_immo": null,
   "stocks_mp": null, "stocks_march": null, "total_stocks": null,
@@ -186,6 +211,24 @@ export function parseResponse(text: string): Record<string, unknown> | null {
     const result: Record<string, unknown> = {};
     const unite = parsed.unite;
     result.unite = (unite === "euros" || unite === "milliers_euros") ? unite : null;
+
+    // Classification de conformité (Règle 10) — valeurs whitelistées.
+    const docType = parsed.document_type;
+    result.document_type =
+      docType === "comptes_sociaux" || docType === "previsionnel" || docType === "autre"
+        ? docType
+        : null;
+    const docConf = parsed.document_type_confidence;
+    if (typeof docConf === "number" && Number.isFinite(docConf)) {
+      result.document_type_confidence = Math.min(1, Math.max(0, docConf));
+    } else if (typeof docConf === "string") {
+      const parsedConf = parseFloat(docConf.replace(",", "."));
+      result.document_type_confidence = Number.isFinite(parsedConf)
+        ? Math.min(1, Math.max(0, parsedConf))
+        : null;
+    } else {
+      result.document_type_confidence = null;
+    }
     const fy = parsed.fiscal_year;
     if (typeof fy === "number" && Number.isFinite(fy)) {
       result.fiscal_year = fy;
@@ -343,6 +386,14 @@ export async function extractFinancialsFromPdf(
     }
 
     const extractedFiscalYear = typeof data.fiscal_year === "number" ? data.fiscal_year : null;
+    const documentType =
+      data.document_type === "comptes_sociaux" ||
+      data.document_type === "previsionnel" ||
+      data.document_type === "autre"
+        ? data.document_type
+        : null;
+    const documentTypeConfidence =
+      typeof data.document_type_confidence === "number" ? data.document_type_confidence : null;
     const mapped = applyUniteMultiplier(data) as Partial<MappedFinancialData>;
     const success = confidenceScore >= 0.4;
     const filledCount = MAPPED_FIELDS.filter((f) => mapped[f as keyof MappedFinancialData] !== null && mapped[f as keyof MappedFinancialData] !== undefined).length;
@@ -368,7 +419,9 @@ export async function extractFinancialsFromPdf(
       success, data: mapped, confidenceScore,
       model: usedModel, tokensInput: totalIn, tokensOutput: totalOut,
       estimatedCost: cost, durationMs, pagesAnalyzed: keptPages,
-      fiscalYear: extractedFiscalYear
+      fiscalYear: extractedFiscalYear,
+      documentType,
+      documentTypeConfidence
     };
   } catch (error) {
     const durationMs = Date.now() - startMs;

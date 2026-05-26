@@ -182,8 +182,11 @@ describe("AppSidebar — drawer off-canvas < lg", () => {
   });
 
   it("translate selon drawerOpen + reset desktop", () => {
-    expect(SIDEBAR).toMatch(/drawerOpen\s*\?\s*"translate-x-0"\s*:\s*"-translate-x-full"/);
-    expect(SIDEBAR).toMatch(/lg:translate-x-0/);
+    // Ouvert = translate-x-0 ; fermé = décalé au-delà de 100% (+2rem) pour
+    // sortir l'ombre .precision-card de l'écran (cf. fix drawer responsive).
+    expect(SIDEBAR).toMatch(/drawerOpen\s*[\s\S]{0,40}\?\s*"translate-x-0/);
+    expect(SIDEBAR).toMatch(/-translate-x-\[calc\(100%_\+_2rem\)\]/);
+    expect(SIDEBAR).toMatch(/lg:!translate-x-0/);
   });
 
   it("transition fluide + respect prefers-reduced-motion", () => {

@@ -18,13 +18,16 @@ export function parseExcelBuffer(buffer: Buffer, fileName: string): ParsedFileDa
   );
   const rows = sheetRecords.flat();
 
-  const rawDataBySheet = sheetNames.map((sheetName) => {
-    const sheetRows = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheetName], {
+  const sheetRowsBySheet = sheetNames.map((sheetName) =>
+    XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[sheetName], {
       header: 1,
       defval: null
-    });
-    return extractRawDataFromSheetRows(sheetRows as unknown[][]);
-  });
+    }) as unknown[][]
+  );
+
+  const rawDataBySheet = sheetRowsBySheet.map((sheetRows) =>
+    extractRawDataFromSheetRows(sheetRows)
+  );
 
   const previewRows = rows.slice(0, 20).map((row) => sanitizeRow(row));
   const { facts, metrics } = extractFinancialFactsFromRows(rows);
@@ -36,8 +39,47 @@ export function parseExcelBuffer(buffer: Buffer, fileName: string): ParsedFileDa
     fiscalYear: inferFiscalYear(rows, fileName),
     metrics,
     previewRows: previewRows.length > 0 ? previewRows : [factsToPreviewRow(facts)],
-    rawData: mergeRawDataForSheets(rawDataBySheet)
+    rawData: mergeRawDataForSheets(rawDataBySheet),
+    // Texte brut exploitable pour la validation de conformité (Signal B) :
+    // noms de tous les onglets (signal très fort — "Hypothèses"/"Scénario" vs
+    // "Bilan"/"Compte de résultat") + libellés texte des cellules.
+    rawText: buildExcelRawText(sheetNames, sheetRowsBySheet)
   };
+}
+
+/**
+ * Concatène en un texte brut exploitable : les noms d'onglets puis tous les
+ * libellés texte des cellules. Les noms d'onglets sont préfixés ("[Onglet]
+ * ...") car ils constituent un signal quasi-certain (un business plan a des
+ * onglets "Hypothèses"/"Scénario Base", un compte social "Bilan"/"Compte de
+ * résultat"). Les valeurs purement numériques sont ignorées (bruit).
+ */
+function buildExcelRawText(sheetNames: string[], sheetRowsBySheet: unknown[][][]): string {
+  const parts: string[] = [];
+
+  for (const sheetName of sheetNames) {
+    if (sheetName?.trim()) {
+      parts.push(`[Onglet] ${sheetName.trim()}`);
+    }
+  }
+
+  for (const sheetRows of sheetRowsBySheet) {
+    for (const row of sheetRows) {
+      if (!Array.isArray(row)) {
+        continue;
+      }
+      for (const cell of row) {
+        if (typeof cell === "string") {
+          const text = cell.trim();
+          if (text.length > 0) {
+            parts.push(text);
+          }
+        }
+      }
+    }
+  }
+
+  return parts.join("\n");
 }
 
 function inferFiscalYear(rows: Record<string, unknown>[], fileName: string): number | null {

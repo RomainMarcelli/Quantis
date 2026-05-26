@@ -115,6 +115,12 @@ export type ParsedFileData = {
   metrics: ParsedMetric[];
   previewRows: Record<string, string | number | null>[];
   rawData: RawAnalysisData;
+  /**
+   * Texte brut exploitable extrait du document (noms d'onglets + libellés de
+   * cellules pour les Excel/CSV). Sert à la validation de conformité (Signal B
+   * mots-clés). Absent/"" si le parser ne produit pas de texte.
+   */
+  rawText?: string | null;
 };
 
 export type CalculatedKpis = {
