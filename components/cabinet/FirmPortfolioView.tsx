@@ -266,7 +266,17 @@ function InviteDirigeantModal({
         inviteUrl?: string;
         emailSent?: boolean;
         error?: string;
+        message?: string;
       };
+      // Doublon d'email (compte déjà existant) : message dédié et clair, on
+      // laisse l'utilisateur corriger l'adresse et réessayer (pas de throw).
+      if (res.status === 409) {
+        setError(
+          payload.message ||
+            "Cette adresse est déjà utilisée par un compte existant. Utilisez une autre adresse."
+        );
+        return;
+      }
       if (!res.ok || !payload.inviteUrl) {
         throw new Error(payload.error || "Envoi de l'invitation échoué.");
       }
@@ -391,27 +401,39 @@ function InviteDirigeantModal({
               placeholder="dirigeant@entreprise.fr"
               autoFocus
               disabled={busy}
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              className="w-full rounded-lg px-3 py-2.5 text-sm outline-none"
               style={{
                 border: "1px solid var(--app-border-strong)",
                 backgroundColor: "var(--app-surface-soft)",
                 color: "var(--app-text-primary)",
+                minHeight: 44,
               }}
             />
             {error ? (
-              <p className="text-[11px]" style={{ color: "var(--app-danger, #EF4444)" }}>
-                {error}
-              </p>
+              <div
+                className="flex items-start gap-2.5 rounded-lg p-3"
+                role="alert"
+                style={{
+                  backgroundColor: "rgb(var(--app-danger-rgb, 239 68 68) / 10%)",
+                  border: "1px solid rgb(var(--app-danger-rgb, 239 68 68) / 30%)",
+                }}
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--app-danger, #EF4444)" }} />
+                <p className="text-xs leading-relaxed" style={{ color: "var(--app-text-secondary)" }}>
+                  {error}
+                </p>
+              </div>
             ) : null}
             <button
               type="button"
               onClick={() => void send()}
               disabled={busy || !email}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition disabled:opacity-50"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2.5 text-xs font-medium transition disabled:opacity-50"
               style={{
                 border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
                 color: "var(--app-brand-gold-deep)",
                 backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+                minHeight: 44,
               }}
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}

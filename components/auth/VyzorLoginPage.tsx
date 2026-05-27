@@ -9,7 +9,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { doc, getDoc } from "firebase/firestore";
-import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, Mail } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Lock, Mail, MailCheck } from "lucide-react";
 import { consumePendingVerification } from "@/lib/auth/signupVerification";
 import { firebaseAuthGateway } from "@/services/auth";
 import { firestoreDb } from "@/lib/firebase";
@@ -29,7 +29,7 @@ const FIREBASE_ERROR_FR: Record<string, string> = {
   "auth/too-many-requests": "Trop de tentatives. Réessayez dans quelques minutes.",
   "auth/network-request-failed": "Problème de connexion réseau.",
   "auth/email-not-verified":
-    "Email non vérifié. Consultez votre boîte mail pour le lien de validation.",
+    "Tu dois d'abord confirmer ton email. Vérifie ta boîte mail (et tes spams) pour le lien de validation.",
 };
 
 async function destinationForUser(uid: string, postLoginRedirect?: string): Promise<string> {
@@ -67,7 +67,16 @@ async function destinationForUser(uid: string, postLoginRedirect?: string): Prom
   return resolvePostAuthDestination({ authed: true, accountType, onboardingComplete });
 }
 
-export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?: string }) {
+export function VyzorLoginPage({
+  postLoginRedirect = "",
+  justSignedUp = false,
+}: {
+  postLoginRedirect?: string;
+  /** Vrai quand on arrive depuis le signup (`/login?verifyEmail=1`). Affiche la
+   *  bannière « vérifie ta boîte mail » de façon déterministe, même si le
+   *  sessionStorage a été perdu. */
+  justSignedUp?: boolean;
+}) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -87,6 +96,10 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
       setEmail(pending); // pré-remplit le champ pour la connexion post-vérif.
     }
   }, []);
+
+  // Bannière post-inscription : affichée si on vient du signup (param d'URL
+  // déterministe) OU si un email en attente a été récupéré du sessionStorage.
+  const showVerifyBanner = justSignedUp || verificationEmail !== null;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -115,13 +128,13 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
         <h1 className="vy-title">Connexion</h1>
         <p className="vy-subtitle">Accédez à votre tableau de bord</p>
 
-        {verificationEmail && (
+        {showVerifyBanner && (
           <div className="vy-sent" role="status">
-            <CheckCircle2 size={18} aria-hidden />
+            <MailCheck size={18} aria-hidden />
             <span>
-              Compte créé. Un email de confirmation a été envoyé à{" "}
-              <strong>{verificationEmail}</strong>. Cliquez sur le lien reçu pour
-              activer votre compte, puis connectez-vous.
+              Compte créé&nbsp;! Vérifie ta boîte mail
+              {verificationEmail ? <> (<strong>{verificationEmail}</strong>)</> : null} et
+              tes spams pour confirmer ton adresse avant de te connecter.
             </span>
           </div>
         )}

@@ -17,6 +17,7 @@ import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowRight, Mail, Search } from "lucide-react";
 import { ROUTES } from "@/lib/config/routes";
 import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
+import { Tooltip } from "@/components/ui/Tooltip";
 
 export type LifecycleStatus = "pending" | "invited" | "active";
 
@@ -233,13 +234,18 @@ export function PortfolioTable({
                     <div className="flex items-center gap-2">
                       <StatusBadge status={status} />
                       {!profileComplete ? (
-                        <span
-                          className="inline-flex shrink-0"
-                          title={`Profil incomplet (manque : ${missing.join(", ")}) — cliquez pour compléter`}
-                          aria-label={`Profil incomplet, manque : ${missing.join(", ")}. Cliquez pour compléter`}
+                        <Tooltip
+                          content={`Profil incomplet — manque : ${missing.join(", ")}. Cliquez sur la ligne pour compléter.`}
                         >
-                          <AlertTriangle className="h-3.5 w-3.5" style={{ color: "#F59E0B" }} aria-hidden />
-                        </span>
+                          <span
+                            className="inline-flex shrink-0"
+                            tabIndex={0}
+                            role="img"
+                            aria-label={`Profil incomplet, manque : ${missing.join(", ")}. Cliquez pour compléter`}
+                          >
+                            <AlertTriangle className="h-3.5 w-3.5" style={{ color: "#F59E0B" }} aria-hidden />
+                          </span>
+                        </Tooltip>
                       ) : null}
                     </div>
 
@@ -254,45 +260,51 @@ export function PortfolioTable({
                     {/* ACTIONS */}
                     <div className="flex items-center justify-end gap-1.5">
                       {onInvite && status !== "active" ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onInvite(c);
-                          }}
-                          aria-label="Inviter le dirigeant"
-                          title="Inviter le dirigeant"
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-md transition"
-                          style={{ color: "var(--app-text-tertiary)", border: "1px solid var(--app-border)" }}
-                          onMouseEnter={(e) => {
-                            (e.currentTarget as HTMLButtonElement).style.color = "var(--app-brand-gold-deep)";
-                          }}
-                          onMouseLeave={(e) => {
-                            (e.currentTarget as HTMLButtonElement).style.color = "var(--app-text-tertiary)";
-                          }}
-                        >
-                          <Mail className="h-3.5 w-3.5" />
-                        </button>
+                        <Tooltip content="Inviter le dirigeant par e-mail">
+                          <span className="inline-flex">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onInvite(c);
+                              }}
+                              aria-label="Inviter le dirigeant"
+                              className="inline-flex h-11 w-11 items-center justify-center rounded-md transition"
+                              style={{ color: "var(--app-text-tertiary)", border: "1px solid var(--app-border)" }}
+                              onMouseEnter={(e) => {
+                                (e.currentTarget as HTMLButtonElement).style.color = "var(--app-brand-gold-deep)";
+                              }}
+                              onMouseLeave={(e) => {
+                                (e.currentTarget as HTMLButtonElement).style.color = "var(--app-text-tertiary)";
+                              }}
+                            >
+                              <Mail className="h-3.5 w-3.5" />
+                            </button>
+                          </span>
+                        </Tooltip>
                       ) : null}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openCockpit(c.companyId);
-                        }}
-                        aria-label="Ouvrir le cockpit"
-                        title="Ouvrir le cockpit"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-md transition"
-                        style={{ color: "var(--app-text-tertiary)", border: "1px solid var(--app-border)" }}
-                        onMouseEnter={(e) => {
-                          (e.currentTarget as HTMLButtonElement).style.color = "var(--app-brand-gold-deep)";
-                        }}
-                        onMouseLeave={(e) => {
-                          (e.currentTarget as HTMLButtonElement).style.color = "var(--app-text-tertiary)";
-                        }}
-                      >
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </button>
+                      <Tooltip content="Ouvrir le cockpit du dossier">
+                        <span className="inline-flex">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openCockpit(c.companyId);
+                            }}
+                            aria-label="Ouvrir le cockpit"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md transition"
+                            style={{ color: "var(--app-text-tertiary)", border: "1px solid var(--app-border)" }}
+                            onMouseEnter={(e) => {
+                              (e.currentTarget as HTMLButtonElement).style.color = "var(--app-brand-gold-deep)";
+                            }}
+                            onMouseLeave={(e) => {
+                              (e.currentTarget as HTMLButtonElement).style.color = "var(--app-text-tertiary)";
+                            }}
+                          >
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        </span>
+                      </Tooltip>
                     </div>
                   </div>
                 </li>

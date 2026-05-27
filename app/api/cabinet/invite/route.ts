@@ -16,7 +16,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
-import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
+import { getFirebaseAdminAuth, getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 import { getCompany } from "@/services/companies/companyStore";
 import { getFirm } from "@/services/companies/firmStore";
 import { sendInvitationEmail } from "@/lib/server/invitationEmailService";
@@ -78,6 +78,34 @@ export async function POST(request: NextRequest) {
       { error: "Cette entreprise n'appartient pas à votre cabinet." },
       { status: 403 }
     );
+  }
+
+  // Blocage doublon : si l'email correspond DÉJÀ à un compte Firebase Auth,
+  // l'invité ne pourrait pas s'inscrire avec cette adresse. On bloque AVANT de
+  // créer le token et d'envoyer le mail. On ne révèle aucune info sensible
+  // (ni nom, ni uid) — juste que l'adresse est déjà utilisée.
+  try {
+    await getFirebaseAdminAuth().getUserByEmail(email);
+    // Pas d'exception → un compte existe pour cet email.
+    return NextResponse.json(
+      {
+        error: "email_already_exists",
+        message:
+          "Cette adresse email correspond déjà à un compte existant. Contactez directement cette personne pour qu'elle se connecte, ou utilisez une autre adresse.",
+      },
+      { status: 409 }
+    );
+  } catch (err) {
+    const code = (err as { code?: string }).code ?? "";
+    if (code !== "auth/user-not-found") {
+      // Erreur inattendue (admin/réseau) : on n'envoie pas l'invitation à
+      // l'aveugle (un faux négatif créerait le doublon qu'on veut éviter).
+      return NextResponse.json(
+        { error: "Vérification de l'adresse impossible. Réessayez." },
+        { status: 502 }
+      );
+    }
+    // auth/user-not-found → aucun compte : on poursuit le flux normal.
   }
 
   const token = randomUUID();

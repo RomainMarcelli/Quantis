@@ -84,6 +84,37 @@ export function reconcileSelectedYear(
   return options[0]!.value;
 }
 
+/**
+ * Décide l'exercice à afficher pour une source, de façon PURE et déterministe
+ * (pas de race entre restauration et recalage). Priorité :
+ *   1. `memorizedYear` (année mémorisée pour cette source) s'il existe dans les
+ *      options → on le restaure tel quel (prime sur le recalage) ;
+ *   2. sinon `currentSelected` (sélection courante, cas "même source") s'il
+ *      existe dans les options → on le conserve ;
+ *   3. sinon → l'exercice le plus récent (`options[0]`, trié desc) ;
+ *   4. si AUCUNE option (analyses pas encore chargées) → on ne perd pas la
+ *      sélection : on renvoie `memorizedYear` puis `currentSelected`, sinon "".
+ *
+ * Le hook appelle cette fonction avec :
+ *   - au CHANGEMENT de source : `memorizedYear` = store, `currentSelected` = ""
+ *     (la valeur courante appartient à l'ANCIENNE source → ignorée, pas de fuite
+ *     d'une source à l'autre) → la valeur mémorisée prime.
+ *   - dans la MÊME source : `memorizedYear` = "" (ou null), `currentSelected` =
+ *     année courante → la sélection de l'utilisateur prime (pas de snap-back).
+ */
+export function resolveYearForSource(
+  memorizedYear: string | null | undefined,
+  options: SyntheseYearOption[],
+  currentSelected: string
+): string {
+  const inOptions = (y: string | null | undefined): y is string =>
+    !!y && options.some((option) => option.value === y);
+  if (inOptions(memorizedYear)) return memorizedYear;
+  if (inOptions(currentSelected)) return currentSelected;
+  if (options.length) return options[0]!.value;
+  return memorizedYear ?? currentSelected ?? "";
+}
+
 export function filterAnalysesByYear(
   analyses: AnalysisRecord[],
   selectedYearValue: string,

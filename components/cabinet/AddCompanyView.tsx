@@ -13,7 +13,20 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ExternalLink, Loader2, Lock } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Clock,
+  Database,
+  FileSpreadsheet,
+  FileText,
+  KeyRound,
+  Loader2,
+  Lock,
+  Plug,
+  type LucideIcon,
+} from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { useAccountType } from "@/hooks/useAccountType";
 import { ROUTES } from "@/lib/config/routes";
@@ -177,6 +190,28 @@ export function AddCompanyView() {
   );
 }
 
+// Icône lucide par source (remplace les emojis de data-sources.ts) — choisie
+// selon le sens : connexion automatique (Plug), clé API (KeyRound), fichiers
+// (FileText / FileSpreadsheet), ERP (Database), etc.
+function sourceIcon(provider: string): LucideIcon {
+  switch (provider) {
+    case "pennylane_firm":
+      return Plug;
+    case "myunisoft":
+      return KeyRound;
+    case "fec":
+      return FileText;
+    case "static_file":
+      return FileSpreadsheet;
+    case "odoo":
+      return Database;
+    case "tiime":
+      return Clock;
+    default:
+      return Building2;
+  }
+}
+
 function SectionTitle({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <h2
@@ -204,13 +239,14 @@ function SourceCard({
       : source.type === "api_key"
         ? "Clé API"
         : "Upload fichier";
+  const Icon = sourceIcon(source.provider);
 
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="precision-card flex flex-col gap-2 rounded-2xl p-5 text-left transition disabled:opacity-50"
+      className="precision-card flex min-h-[44px] flex-col gap-2 rounded-2xl p-5 text-left transition disabled:opacity-50"
       style={{
         backgroundColor: "rgb(var(--app-card-bg-rgb, 15 15 18) / 85%)",
         border: "1px solid var(--app-border)",
@@ -227,11 +263,20 @@ function SourceCard({
       }}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-2xl">{source.icon}</span>
+        <span
+          className="inline-flex h-10 w-10 items-center justify-center rounded-xl"
+          style={{
+            border: "1px solid var(--app-border)",
+            backgroundColor: "var(--app-surface-soft)",
+            color: "var(--app-brand-gold-deep)",
+          }}
+        >
+          <Icon className="h-5 w-5" aria-hidden />
+        </span>
         <span
           className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider"
           style={{
-            color: source.enabled ? "var(--app-text-tertiary)" : "var(--app-text-tertiary)",
+            color: "var(--app-text-tertiary)",
             border: "1px solid var(--app-border)",
             backgroundColor: "var(--app-surface-soft)",
           }}
@@ -257,7 +302,7 @@ function SourceCard({
           style={{ color: "var(--app-text-secondary)" }}
         >
           Choisir
-          <ExternalLink className="h-3 w-3" />
+          <ArrowRight className="h-3 w-3" aria-hidden />
         </span>
       ) : null}
     </button>
