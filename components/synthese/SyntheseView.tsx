@@ -2,7 +2,7 @@
 // Role: charge les données utilisateur + analyses et affiche la page /synthèse dans la DA premium existante.
 "use client";
 
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   LayoutDashboard,
@@ -23,21 +23,23 @@ import { CreateDashboardModal } from "@/components/dashboard/widgets/CreateDashb
 import { useUserDashboards } from "@/hooks/useUserDashboards";
 import { useDelayedFlag } from "@/lib/ui/useDelayedFlag";
 import { useActiveDataSource } from "@/hooks/useActiveDataSource";
-import { resolveCurrentAnalysisForSource } from "@/lib/source/resolveSourceAnalyses";
+import {
+  filterAnalysesBySource,
+  resolveCurrentAnalysisForSource
+} from "@/lib/source/resolveSourceAnalyses";
 import { downloadFinancialReport } from "@/lib/reports/downloadFinancialReport";
 import { exportAnalysisDataAsJson } from "@/lib/export/exportAnalysisData";
 import {
   buildSyntheseYearOptions,
   filterAnalysesByYear,
-  resolveAnalysisYear,
+  reconcileSelectedYear,
   SYNTHESIS_CURRENT_YEAR_KEY
 } from "@/lib/synthese/synthesePeriod";
 import { buildSyntheseViewModel } from "@/lib/synthese/syntheseViewModel";
 import { listUserAnalyses } from "@/services/analysisStore";
 import {
   findPreviousAnalysisByFiscalYear,
-  normalizeAnalysisFolderName,
-  sortAnalysesByFiscalYear
+  normalizeAnalysisFolderName
 } from "@/services/analysisHistory";
 import { firebaseAuthGateway } from "@/services/auth";
 import { persistPendingAnalysisForUser } from "@/services/pendingAnalysisSync";
@@ -141,22 +143,6 @@ export function SyntheseView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, effectiveCompanyId]);
 
-  const yearOptions = useMemo(
-    () => buildSyntheseYearOptions(allAnalyses, currentCalendarYear),
-    [allAnalyses, currentCalendarYear]
-  );
-
-  const analysesBySelectedYear = useMemo(
-    () => filterAnalysesByYear(allAnalyses, selectedYearValue, currentCalendarYear),
-    [allAnalyses, selectedYearValue, currentCalendarYear]
-  );
-  const selectedYearLabel = useMemo(
-    () =>
-      yearOptions.find((option) => option.value === selectedYearValue)?.label ??
-      `Année en cours (${currentCalendarYear})`,
-    [currentCalendarYear, selectedYearValue, yearOptions]
-  );
-
   // Source active : lue depuis Firestore via le hook unifié.
   // Si l'utilisateur n'a rien sélectionné (toggle binaire vert/rouge dans
   // /documents), `activeAccountingSource` est null → on n'affiche pas de
@@ -165,6 +151,36 @@ export function SyntheseView() {
     analyses: allAnalyses,
     companyId: effectiveCompanyId,
   });
+
+  // Analyses de la SOURCE ACTIVE uniquement (filtre unifié partagé, garde-fou
+  // dossier inclus). Toute la sélection d'exercice (liste d'années + filtrage)
+  // est dérivée de ce sous-ensemble → les années ne se mélangent JAMAIS entre
+  // sources (une année Pennylane ne fuite plus dans la liste quand Documents
+  // est actif, et inversement).
+  const sourceAnalyses = useMemo(
+    () =>
+      activeAccountingSource
+        ? filterAnalysesBySource(allAnalyses, activeAccountingSource, activeFecFolderName)
+        : [],
+    [allAnalyses, activeAccountingSource, activeFecFolderName]
+  );
+
+  // Règle 1 — la liste des exercices = UNIQUEMENT ceux de la source active.
+  const yearOptions = useMemo(
+    () => buildSyntheseYearOptions(sourceAnalyses, currentCalendarYear),
+    [sourceAnalyses, currentCalendarYear]
+  );
+
+  const analysesBySelectedYear = useMemo(
+    () => filterAnalysesByYear(sourceAnalyses, selectedYearValue, currentCalendarYear),
+    [sourceAnalyses, selectedYearValue, currentCalendarYear]
+  );
+  const selectedYearLabel = useMemo(
+    () =>
+      yearOptions.find((option) => option.value === selectedYearValue)?.label ??
+      `Année en cours (${currentCalendarYear})`,
+    [currentCalendarYear, selectedYearValue, yearOptions]
+  );
 
   const analysisPair = useMemo(() => {
     if (!analysesBySelectedYear.length || !activeAccountingSource) {
@@ -228,49 +244,24 @@ export function SyntheseView() {
     return buildSyntheseViewModel(effective.kpis, analysisPair.previous?.kpis ?? null, sector);
   }, [analysisPair, effective, sector]);
 
+  // Règle 2 — recalage automatique de l'exercice.
+  //
+  // `yearOptions` étant désormais dérivé de la SOURCE active (via
+  // `sourceAnalyses`), cet effet se redéclenche à chaque changement de source.
+  //   - Si l'année sélectionnée existe encore dans la nouvelle source
+  //     (`optionExists`) → on la CONSERVE.
+  //   - Sinon (ou état initial vide) → on bascule sur l'exercice le plus récent
+  //     de la source (`yearOptions[0]`, trié desc).
+  // → On ne reste JAMAIS sur une année absente de la source active (ce qui
+  //   provoquait le faux "aucune source"). Si la source n'a aucune analyse,
+  //   `yearOptions` est vide → on ne touche à rien et le "aucune synthèse"
+  //   légitime s'affiche (Règle 3).
   useEffect(() => {
-    if (!yearOptions.length) return;
-    const optionExists = yearOptions.some((option) => option.value === selectedYearValue);
-    if (!optionExists || !selectedYearValue) {
-      setSelectedYearValue(yearOptions[0]!.value);
+    const next = reconcileSelectedYear(yearOptions, selectedYearValue);
+    if (next !== selectedYearValue) {
+      setSelectedYearValue(next);
     }
   }, [yearOptions, selectedYearValue]);
-
-  // Sync ponctuel du year selector lors d'un CHANGEMENT de source active.
-  //
-  // Quand l'utilisateur bascule via le toggle binaire vert/rouge dans
-  // /documents (ex. Pennylane → FEC), on aligne le year selector sur le
-  // dernier exercice disponible dans la nouvelle source. Sinon le sélecteur
-  // resterait sur une année inexistante dans la nouvelle source.
-  // Ref pour ne déclencher qu'à la TRANSITION de la valeur, pas à chaque render.
-  const previousAccountingSourceRef = useRef<typeof activeAccountingSource>(null);
-  const previousFecFolderRef = useRef<string | null>(null);
-  useEffect(() => {
-    const transitioned =
-      activeAccountingSource !== previousAccountingSourceRef.current ||
-      activeFecFolderName !== previousFecFolderRef.current;
-    previousAccountingSourceRef.current = activeAccountingSource;
-    previousFecFolderRef.current = activeFecFolderName;
-    if (!transitioned || !activeAccountingSource) return;
-    const matching = allAnalyses.filter((a) => {
-      const provider = a.sourceMetadata?.provider ?? null;
-      if (activeAccountingSource === "fec") {
-        if (provider !== "fec" && provider !== "upload") return false;
-        if (activeFecFolderName) {
-          return (
-            (a.folderName ?? "").trim().toLowerCase() ===
-            activeFecFolderName.toLowerCase()
-          );
-        }
-        return true;
-      }
-      return provider === activeAccountingSource;
-    });
-    if (!matching.length) return;
-    const latest = sortAnalysesByFiscalYear(matching, "desc")[0];
-    if (!latest) return;
-    setSelectedYearValue(String(resolveAnalysisYear(latest)));
-  }, [activeAccountingSource, activeFecFolderName, allAnalyses]);
 
   useEffect(() => {
     if (!pendingSearchTarget) {

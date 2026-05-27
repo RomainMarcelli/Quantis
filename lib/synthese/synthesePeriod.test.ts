@@ -11,7 +11,9 @@ import type {
 } from "@/types/analysis";
 import {
   buildSyntheseYearOptions,
+  buildSyntheseYearOptionsForSource,
   filterAnalysesByYear,
+  reconcileSelectedYear,
   resolveAnalysisYear,
   SYNTHESIS_CURRENT_YEAR_KEY
 } from "@/lib/synthese/synthesePeriod";
@@ -32,6 +34,21 @@ function makeAnalysis(id: string, createdAt: string, fiscalYear: number | null):
     quantisScore: null,
     uploadContext: null
   };
+}
+
+// Variante avec provider + dossier pour tester le filtrage PAR SOURCE.
+function withSource(
+  id: string,
+  fiscalYear: number | null,
+  provider: "upload" | "fec" | "pennylane" | null,
+  folderName = "Dossier principal"
+): AnalysisRecord {
+  const base = makeAnalysis(id, `${fiscalYear ?? 2026}-01-10T00:00:00.000Z`, fiscalYear);
+  return {
+    ...base,
+    folderName,
+    sourceMetadata: provider ? ({ provider } as never) : undefined
+  } as AnalysisRecord;
 }
 
 describe("resolveAnalysisYear", () => {
@@ -64,6 +81,77 @@ describe("buildSyntheseYearOptions", () => {
   it("retourne un tableau vide si aucune analyse", () => {
     const options = buildSyntheseYearOptions([], 2026);
     expect(options).toEqual([]);
+  });
+});
+
+describe("buildSyntheseYearOptionsForSource (Règle 1 — années propres à la source)", () => {
+  // Jeu mixte : Documents (2025 + 2052), Pennylane (2024 + 2026).
+  const docs2025 = withSource("d25", 2025, "upload");
+  const docs2052 = withSource("d52", 2052, "fec");
+  const penny2024 = withSource("p24", 2024, "pennylane");
+  const penny2026 = withSource("p26", 2026, "pennylane");
+  const all = [docs2025, docs2052, penny2024, penny2026];
+
+  it("source Documents (fec) → [2052, 2025] uniquement (pas 2026 Pennylane)", () => {
+    const options = buildSyntheseYearOptionsForSource(all, "fec", null, 2026);
+    expect(options.map((o) => o.value)).toEqual(["2052", "2025"]);
+  });
+
+  it("source Pennylane → [2026, 2024] uniquement (pas 2025/2052 Documents)", () => {
+    const options = buildSyntheseYearOptionsForSource(all, "pennylane", null, 2026);
+    expect(options.map((o) => o.value)).toEqual(["2026", "2024"]);
+  });
+
+  it("source filtrée par dossier → uniquement les années de ce dossier", () => {
+    const a = withSource("a", 2023, "upload", "Cabinet A");
+    const b = withSource("b", 2025, "upload", "Cabinet B");
+    const options = buildSyntheseYearOptionsForSource([a, b], "fec", "Cabinet A", 2026);
+    expect(options.map((o) => o.value)).toEqual(["2023"]);
+  });
+
+  it("source = null → aucune option", () => {
+    expect(buildSyntheseYearOptionsForSource(all, null, null, 2026)).toEqual([]);
+  });
+
+  it("source réellement vide → aucune option (état 'aucune donnée' légitime)", () => {
+    const onlyPenny = [penny2024, penny2026];
+    expect(buildSyntheseYearOptionsForSource(onlyPenny, "fec", null, 2026)).toEqual([]);
+  });
+});
+
+describe("reconcileSelectedYear (Règle 2 — recalage au changement de source)", () => {
+  const docOptions = buildSyntheseYearOptions(
+    [withSource("d25", 2025, "upload"), withSource("d52", 2052, "fec")],
+    2026
+  ); // [2052, 2025]
+  const pennyOptions = buildSyntheseYearOptions(
+    [withSource("p24", 2024, "pennylane"), withSource("p26", 2026, "pennylane")],
+    2026
+  ); // [2026, 2024]
+
+  it("année absente de la nouvelle source → bascule sur la plus récente", () => {
+    // Sélection 2025 (Documents) puis bascule Pennylane (qui n'a pas 2025).
+    expect(reconcileSelectedYear(pennyOptions, "2025")).toBe("2026");
+  });
+
+  it("Pennylane → Documents : recale sur une année Documents valide", () => {
+    expect(reconcileSelectedYear(docOptions, "2026")).toBe("2052");
+  });
+
+  it("année présente dans la nouvelle source → conservée", () => {
+    const bothHave2024 = buildSyntheseYearOptions(
+      [withSource("x", 2024, "pennylane"), withSource("y", 2026, "pennylane")],
+      2026
+    );
+    expect(reconcileSelectedYear(bothHave2024, "2024")).toBe("2024");
+  });
+
+  it("état initial vide → bascule sur la plus récente", () => {
+    expect(reconcileSelectedYear(docOptions, "")).toBe("2052");
+  });
+
+  it("aucune option (source vide) → ne change rien (état 'aucune donnée')", () => {
+    expect(reconcileSelectedYear([], "2025")).toBe("2025");
   });
 });
 

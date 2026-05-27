@@ -108,9 +108,39 @@ describe("filterAnalysesBySource", () => {
     expect(filtered.map((a) => a.id).sort()).toEqual(["fa1", "u1"]);
   });
 
-  it("source FEC mais folder inconnu → tableau vide (pas de fallback)", () => {
+  it("garde-fou : source FEC + folder inconnu mais Documents existants → fallback sur TOUS les Documents (pas vide)", () => {
+    // activeFecFolderName périmé (dossier renommé/supprimé, ou défaut arbitraire) :
+    // on ne masque jamais des Documents existants.
     const filtered = filterAnalysesBySource(all, "fec", "Cabinet Inexistant");
-    expect(filtered).toEqual([]);
+    expect(filtered.map((a) => a.id).sort()).toEqual(["fa1", "fb1", "u1"]);
+  });
+
+  it("garde-fou ne se déclenche PAS quand le dossier matche (respect de l'organisation par dossiers)", () => {
+    const filtered = filterAnalysesBySource(all, "fec", "Cabinet B");
+    expect(filtered.map((a) => a.id)).toEqual(["fb1"]);
+  });
+
+  it("garde-fou : source FEC + folder inconnu ET aucune analyse Documents → reste vide", () => {
+    const onlyDynamic = [pennylane, myunisoft, odoo];
+    expect(filterAnalysesBySource(onlyDynamic, "fec", "Cabinet Inexistant")).toEqual([]);
+  });
+
+  it("source FEC rattache les analyses SANS sourceMetadata (provider null) à Documents", () => {
+    const legacy = makeAnalysis({ id: "legacy1", folderName: "Cabinet A" }); // pas de sourceMetadata
+    const filtered = filterAnalysesBySource([...all, legacy], "fec");
+    expect(filtered.map((a) => a.id).sort()).toEqual(["fa1", "fb1", "legacy1", "u1"]);
+  });
+
+  it("une analyse sans provider mais avec folderName est rattachée au bon dossier Documents", () => {
+    const legacy = makeAnalysis({ id: "legacy1", folderName: "Cabinet A" });
+    const filtered = filterAnalysesBySource([...all, legacy], "fec", "Cabinet A");
+    expect(filtered.map((a) => a.id).sort()).toEqual(["fa1", "legacy1", "u1"]);
+  });
+
+  it("source Pennylane n'inclut JAMAIS les analyses sans provider ni les uploads (pas de régression)", () => {
+    const legacy = makeAnalysis({ id: "legacy1", folderName: "Cabinet A" });
+    const filtered = filterAnalysesBySource([...all, legacy], "pennylane");
+    expect(filtered.map((a) => a.id).sort()).toEqual(["p0", "p1"]);
   });
 
   it("liste vide en entrée → tableau vide en sortie", () => {
@@ -154,5 +184,13 @@ describe("resolveCurrentAnalysisForSource", () => {
 
   it("scénario d'intégration : désactiver toutes les sources → null partout", () => {
     expect(resolveCurrentAnalysisForSource(all, null)).toBeNull();
+  });
+
+  it("scénario renommage : activeFecFolderName périmé → garde-fou renvoie la dernière analyse Documents (pas null)", () => {
+    // L'utilisateur a renommé son dossier ; activeFecFolderName pointe encore
+    // sur l'ancien nom inexistant. La synthèse ne doit pas être vide.
+    const result = resolveCurrentAnalysisForSource(all, "fec", "Ancien Nom Périmé");
+    // fb1 (2026-04-30) est la plus récente parmi tous les Documents.
+    expect(result?.id).toBe("fb1");
   });
 });
