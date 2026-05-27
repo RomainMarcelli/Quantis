@@ -8,6 +8,7 @@ import { enforceRouteRateLimit } from "@/lib/server/rateLimit";
 import { safeLogSecurityEventFromRequest } from "@/lib/server/securityAudit";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 import { CompanyAccessError, requireCompanyAccess } from "@/services/auth/requireCompanyAccess";
+import { computeUploadHash, findDuplicateAnalysis } from "@/services/analyses/analysisDedupStore";
 
 export const runtime = "nodejs";
 
@@ -67,6 +68,9 @@ export async function POST(request: NextRequest) {
     // Forçage : l'utilisateur a confirmé "Analyser quand même" après un blocage
     // de conformité (document non conforme). Skip la validation côté pipeline.
     let force = false;
+    // Remplacement : l'utilisateur a confirmé "Remplacer" après un doublon
+    // détecté. Bypass la vérification de doublon (le client écrasera l'existant).
+    let replace = false;
 
     if (contentType.includes("application/json")) {
       const body = await request.json();
@@ -78,6 +82,7 @@ export async function POST(request: NextRequest) {
       source = sourceRaw === "analysis" || sourceRaw === "upload" || sourceRaw === "manual" ? sourceRaw : "dashboard";
       storageFiles = Array.isArray(body.storageFiles) ? body.storageFiles : [];
       force = body.force === true || body.force === "true";
+      replace = body.replace === true || body.replace === "true";
     } else {
       const formData = await request.formData();
       folderName = String(formData.get("folderName") ?? "").trim() || "Dossier principal";
@@ -88,6 +93,7 @@ export async function POST(request: NextRequest) {
       source = sourceRaw === "analysis" || sourceRaw === "upload" || sourceRaw === "manual" ? sourceRaw : "dashboard";
       formDataFiles = formData.getAll("files").filter((f): f is File => f instanceof File);
       force = String(formData.get("force") ?? "").trim() === "true";
+      replace = String(formData.get("replace") ?? "").trim() === "true";
 
       const storageFilesRaw = formData.get("storageFiles");
       if (typeof storageFilesRaw === "string") {
@@ -168,6 +174,35 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // ─── Déduplication par hash de contenu (AVANT conformité et calcul KPI) ──
+    // C'est la vérification la moins coûteuse : si c'est un doublon, on s'arrête
+    // immédiatement (pas de parsing, pas d'appel Claude Vision, pas de KPI).
+    // Le hash se calcule sur le buffer brut → faisable dès la réception.
+    const fileHash = computeUploadHash(binaryFiles.map((f) => f.buffer));
+    if (!replace) {
+      const duplicate = await findDuplicateAnalysis({ userId, companyId, fileHash });
+      if (duplicate) {
+        await safeLogSecurityEventFromRequest(request, {
+          source: "api",
+          eventType: "upload_validation_failed",
+          statusCode: 409,
+          userId,
+          message: "Doublon détecté: contenu déjà analysé.",
+          metadata: { existingAnalysisId: duplicate.id, companyId, fileHash }
+        });
+        return NextResponse.json(
+          {
+            error: "duplicate_document",
+            existingAnalysisId: duplicate.id,
+            existingAnalysisName: duplicate.name,
+            existingAnalysisDate: duplicate.date,
+            canReplace: true
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const analysisDraft = await runAnalysisPipeline({
       userId,
       folderName,
@@ -176,6 +211,8 @@ export async function POST(request: NextRequest) {
       force,
       uploadContext: { companySize, sector, source }
     });
+    // Empreinte de contenu persistée avec l'analyse (sert aux futurs dédups).
+    analysisDraft.fileHash = fileHash;
 
     await safeLogSecurityEventFromRequest(request, {
       source: "api",

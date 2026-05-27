@@ -192,6 +192,14 @@ export type AnalysisRecord = {
   folderName: string;
   createdAt: string;
   fiscalYear: number | null;
+  /**
+   * SHA-256 du contenu binaire du/des fichier(s) sources (dédup). Identifie un
+   * doublon par CONTENU (un fichier renommé reste un doublon ; deux fichiers
+   * différents au même nom ne le sont pas). Scope de comparaison : la Company
+   * active (cf. claude-code-reports/DEDUP_DOCUMENTS.md). Optionnel : absent sur
+   * les analyses pré-dédup et les sources dynamiques (sync) sans fichier.
+   */
+  fileHash?: string;
   sourceFiles: FileDescriptor[];
   parsedData: ParsedFileData[];
   rawData: RawAnalysisData;

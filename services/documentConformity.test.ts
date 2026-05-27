@@ -1,9 +1,23 @@
 // File: services/documentConformity.test.ts
 // Tests de la validation de conformité (compte social vs prévisionnel).
 
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { validateDocumentConformity } from "@/services/documentConformity";
 import type { MappedFinancialData } from "@/types/analysis";
+
+// Année courante FIXE pour des tests déterministes (sinon les assertions sur les
+// années futures/passées casseraient au changement d'année réelle). On fige
+// l'horloge système à mi-2026 : `new Date().getFullYear()` renvoie donc 2026
+// dans validateDocumentConformity. (La fonction accepte aussi `currentYear` en
+// paramètre — injectable — mais figer l'horloge couvre tous les appels.)
+const CURRENT_YEAR = 2026;
+beforeAll(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(`${CURRENT_YEAR}-06-15T00:00:00.000Z`));
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 // MappedFinancialData minimal (tous null) — la validation n'exige pas un objet
 // complet ; on ne teste que la NATURE du document.
@@ -28,7 +42,16 @@ function emptyMapped(): MappedFinancialData {
   };
 }
 
-const CURRENT_YEAR = new Date().getFullYear();
+/** Compte social plausible : valeurs financières non triviales extraites. */
+function mappedWithFinancials(): MappedFinancialData {
+  const m = emptyMapped();
+  m.total_prod_expl = 1_250_000;
+  m.total_charges_expl = 980_000;
+  m.total_actif = 2_100_000;
+  m.total_passif = 2_100_000;
+  m.resultat_exercice = 145_000;
+  return m;
+}
 
 describe("validateDocumentConformity — Signal A (classification Claude)", () => {
   it("bloque un previsionnel classé par Claude avec confiance suffisante", () => {
@@ -106,7 +129,7 @@ describe("validateDocumentConformity — Signal B (mots-clés, type ATABLE)", ()
     const rawText =
       "Bilan et compte de résultat. Exercice clos le 31/12/2023. SIREN 123456789. " +
       "Notre scénario commercial reste prudent.";
-    const v = validateDocumentConformity({ rawText, mappedData: emptyMapped() });
+    const v = validateDocumentConformity({ rawText, mappedData: mappedWithFinancials() });
     expect(v.ok).toBe(true);
   });
 });
@@ -238,7 +261,7 @@ describe("validateDocumentConformity — contenu Excel réel (FRESHBOX / MENUISE
     ].join("\n");
     const v = validateDocumentConformity({
       rawText,
-      mappedData: emptyMapped(),
+      mappedData: mappedWithFinancials(),
       fiscalYear: 2024,
     });
     expect(v.ok).toBe(true);
@@ -246,14 +269,335 @@ describe("validateDocumentConformity — contenu Excel réel (FRESHBOX / MENUISE
   });
 });
 
+describe("validateDocumentConformity — durcissement adversarial (ADV1-5)", () => {
+  it("ADV1 — bilan prévisionnel bourré de marqueurs → previsionnel", () => {
+    const rawText = [
+      "[Onglet] Business Plan",
+      "Bilan prévisionnel",
+      "Compte de résultat prévisionnel",
+      "Hypothèses de croissance",
+      "Projection à 5 ans",
+      "Chiffre d'affaires",
+    ].join("\n");
+    const v = validateDocumentConformity({ rawText, mappedData: mappedWithFinancials() });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("previsionnel");
+  });
+
+  it("ADV2 — classement de foot déguisé (équipe, buts, championnat, en-têtes renommés) → autre", () => {
+    const rawText = [
+      "[Onglet] Compte de résultat",
+      "Chiffre d'affaires (pts)",
+      "Produits (buts)",
+      "Équipe",
+      "Championnat Ligue 1",
+      "Classement de la saison",
+      "Matchs joués",
+      "Victoires",
+      "Défaites",
+      "Buteur",
+    ].join("\n");
+    const mapped = emptyMapped();
+    mapped.total_prod_expl = 42; // "buts" mappés en € → petits entiers
+    const v = validateDocumentConformity({ rawText, mappedData: mapped });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("autre");
+    expect(v.signals.some((s) => s.startsWith("offtopic:"))).toBe(true);
+  });
+
+  it("ADV3 — DELTA : vocabulaire comptable réel mais TOUTES les années futures → previsionnel", () => {
+    const rawText = [
+      "[Onglet] Bilan",
+      "[Onglet] Compte de résultat",
+      "Actif",
+      "Passif",
+      "Capitaux propres",
+      "SIREN 552100554",
+      "Exercice clos",
+      "Chiffre d'affaires",
+      // Colonnes d'années toutes futures (on est en " + CURRENT_YEAR + ")
+      String(CURRENT_YEAR + 1),
+      String(CURRENT_YEAR + 2),
+      String(CURRENT_YEAR + 3),
+    ].join("\n");
+    const mapped = mappedWithFinancials();
+    mapped.total_prod_expl = 4_300_000; // CA "réel" mais projeté
+    const v = validateDocumentConformity({
+      rawText,
+      mappedData: mapped,
+      fiscalYear: CURRENT_YEAR + 3,
+    });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("previsionnel");
+    expect(v.signals).toContain("pure-projection");
+  });
+
+  it("ADV4 — budget asso (prévisionnel) → previsionnel", () => {
+    const rawText = [
+      "[Onglet] Budget prévisionnel",
+      "Hypothèses de recettes",
+      "Projection annuelle",
+      "Subventions prévisionnelles",
+    ].join("\n");
+    const v = validateDocumentConformity({ rawText, mappedData: emptyMapped() });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("previsionnel");
+  });
+
+  it("ADV5 — notes de réunion : 3 marqueurs textuels mais AUCUNE donnée (CA=0) → autre", () => {
+    const rawText = [
+      "Compte rendu de la réunion du 12 mars",
+      "Point sur le bilan de l'année écoulée",
+      "Présentation du compte de résultat aux associés",
+      "Rappel : mettre à jour le SIREN sur les documents",
+    ].join("\n");
+    // Aucune donnée financière extraite (notes de texte).
+    const v = validateDocumentConformity({ rawText, mappedData: emptyMapped() });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("autre");
+    expect(v.signals).toContain("no-financial-data");
+  });
+});
+
+describe("validateDocumentConformity — anti-régression (vrais comptes, doivent passer)", () => {
+  it("MENUISERIE — compte social Excel réel avec données → ok:true", () => {
+    const rawText = [
+      "[Onglet] Bilan",
+      "[Onglet] Compte de résultat",
+      "Exercice clos le 31/12/2024",
+      "Liasse fiscale 2050",
+      "SIREN 812345678",
+      "Chiffre d'affaires",
+      "Total actif",
+    ].join("\n");
+    const v = validateDocumentConformity({
+      rawText,
+      mappedData: mappedWithFinancials(),
+      fiscalYear: 2024,
+    });
+    expect(v.ok).toBe(true);
+  });
+
+  it("compte social avec exercice 2024 + comparatif 2023 (années passées) → ok:true", () => {
+    const rawText = [
+      "[Onglet] Bilan",
+      "[Onglet] Compte de résultat",
+      "Exercice clos le 31/12/2024",
+      "Comparatif 2023",
+      "Capitaux propres",
+      "Chiffre d'affaires",
+      "Immobilisations",
+      "2024",
+      "2023",
+    ].join("\n");
+    const v = validateDocumentConformity({
+      rawText,
+      mappedData: mappedWithFinancials(),
+      fiscalYear: 2024,
+    });
+    expect(v.ok).toBe(true);
+    expect(v.signals).not.toContain("pure-projection");
+  });
+
+  it("PDF sans rawText mais Claude=comptes_sociaux → ok:true", () => {
+    const v = validateDocumentConformity({
+      documentType: "comptes_sociaux",
+      documentTypeConfidence: 0.9,
+      rawText: "",
+      mappedData: mappedWithFinancials(),
+    });
+    expect(v.ok).toBe(true);
+  });
+
+  it("FEC sans rawText → ok:true (allowlist non appliquée)", () => {
+    const v = validateDocumentConformity({ mappedData: mappedWithFinancials(), fiscalYear: 2024 });
+    expect(v.ok).toBe(true);
+  });
+});
+
+describe("validateDocumentConformity — durcissement V2 (HARD1/HARD2/HARD5)", () => {
+  it("HARD1 — OMEGA : 1 année passée 'alibi' + 3 futures (le futur domine) → previsionnel", () => {
+    const rawText = [
+      "[Onglet] Bilan",
+      "[Onglet] Compte de résultat",
+      "Actif",
+      "Passif",
+      "Capitaux propres",
+      "Chiffre d'affaires",
+      "SIREN 552100554",
+      `Exercice ${CURRENT_YEAR + 3}`,
+      String(CURRENT_YEAR - 2), // 1 année passée "alibi"
+      String(CURRENT_YEAR + 1),
+      String(CURRENT_YEAR + 2),
+      String(CURRENT_YEAR + 3),
+    ].join("\n");
+    const mapped = mappedWithFinancials();
+    mapped.total_prod_expl = 3_700_000;
+    const v = validateDocumentConformity({
+      rawText,
+      mappedData: mapped,
+      fiscalYear: CURRENT_YEAR + 3,
+    });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("previsionnel");
+    expect(v.signals).toContain("future-dominates");
+  });
+
+  it("HARD1 (alibi) — colonnes 2024/2025/2026/2027 analysées sur 2027 futur → previsionnel", () => {
+    // Cas réel : 3 années récentes "alibi" (2024/2025/2026) noient la seule
+    // année future (2027). "future-dominates" (1 < 3) NE se déclenche PAS, mais
+    // l'exercice analysé est 2027 (futur) → bloqué par analyzed-year-future.
+    const rawText = [
+      "[Onglet] Bilan",
+      "[Onglet] Compte de résultat",
+      "Actif",
+      "Passif",
+      "Capitaux propres",
+      "Chiffre d'affaires",
+      "SIREN 552100554",
+      String(CURRENT_YEAR - 2), // 2024
+      String(CURRENT_YEAR - 1), // 2025
+      String(CURRENT_YEAR), // 2026 (en cours)
+      String(CURRENT_YEAR + 1), // 2027 (exercice analysé)
+    ].join("\n");
+    const mapped = mappedWithFinancials();
+    mapped.total_prod_expl = 3_700_000;
+    const v = validateDocumentConformity({
+      rawText,
+      mappedData: mapped,
+      fiscalYear: CURRENT_YEAR + 1, // l'exercice retenu pour les KPI = 2027
+    });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("previsionnel");
+    expect(v.signals).toContain("analyzed-year-future");
+  });
+
+  it("HARD2 — bilan patrimonial personnel (patrimoine net, résidence, assurance-vie, pas de CA) → autre", () => {
+    const rawText = [
+      "[Onglet] Bilan patrimonial",
+      "Actif",
+      "Passif",
+      "Capitaux propres",
+      "Patrimoine net",
+      "Résidence principale",
+      "Résidence secondaire",
+      "Assurance-vie",
+      "Livret A",
+      "PEA",
+      `Exercice ${CURRENT_YEAR - 1}`,
+    ].join("\n");
+    // L'extraction a halluciné un "CA" de 420k€ depuis les valeurs patrimoniales.
+    const mapped = mappedWithFinancials();
+    mapped.total_prod_expl = 420_000;
+    const v = validateDocumentConformity({ rawText, mappedData: mapped });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("autre");
+    expect(v.signals.some((s) => s.startsWith("patrimonial-personnel"))).toBe(true);
+  });
+
+  it("HARD5 — VEGA : synonymes de business plan (trajectoire cible, ambition, visé…) + années futures → previsionnel", () => {
+    const rawText = [
+      "[Onglet] Plan de marche",
+      "Trajectoire cible",
+      "Ambition de croissance",
+      "Objectif visé",
+      "Atteindre la rentabilité",
+      "En cours de déploiement",
+      "Board",
+      "Chiffre d'affaires",
+      String(CURRENT_YEAR + 1),
+      String(CURRENT_YEAR + 2),
+    ].join("\n");
+    const mapped = mappedWithFinancials();
+    mapped.total_prod_expl = 4_500_000;
+    const v = validateDocumentConformity({
+      rawText,
+      mappedData: mapped,
+      fiscalYear: CURRENT_YEAR + 2,
+    });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("previsionnel");
+  });
+});
+
+describe("validateDocumentConformity — anti-régression V2 (cas limites légitimes)", () => {
+  it("compte social N + budget annexe 1 an futur (passé ≥ futur) → ok:true", () => {
+    const rawText = [
+      "[Onglet] Bilan",
+      "[Onglet] Compte de résultat",
+      "Exercice clos",
+      "Capitaux propres",
+      "Chiffre d'affaires",
+      "SIREN 812345678",
+      String(CURRENT_YEAR - 1), // exercice principal (passé)
+      `Budget annexe ${CURRENT_YEAR + 1}`, // 1 seule année future
+    ].join("\n");
+    const v = validateDocumentConformity({
+      rawText,
+      mappedData: mappedWithFinancials(),
+      fiscalYear: CURRENT_YEAR - 1,
+    });
+    expect(v.ok).toBe(true);
+    expect(v.signals).not.toContain("future-dominates");
+  });
+
+  it("HARD4 — compte de résultat seul (peu de marqueurs structurels) mais données réelles → ok:true", () => {
+    const rawText = [
+      "[Onglet] Compte de résultat",
+      "Chiffre d'affaires",
+      "Charges d'exploitation",
+      "Résultat net",
+      `Exercice ${CURRENT_YEAR - 2}`,
+    ].join("\n");
+    const v = validateDocumentConformity({
+      rawText,
+      mappedData: mappedWithFinancials(),
+      fiscalYear: CURRENT_YEAR - 2,
+    });
+    expect(v.ok).toBe(true);
+  });
+
+  it("un objectif/cible isolé (1-2 soft) dans un compte passé ne bloque pas", () => {
+    const rawText = [
+      "[Onglet] Bilan",
+      "[Onglet] Compte de résultat",
+      "Exercice clos",
+      "Capitaux propres",
+      "Chiffre d'affaires",
+      "Objectif de marge atteint",
+      "Cible commerciale dépassée",
+      String(CURRENT_YEAR - 1),
+      String(CURRENT_YEAR - 2),
+    ].join("\n");
+    const v = validateDocumentConformity({
+      rawText,
+      mappedData: mappedWithFinancials(),
+      fiscalYear: CURRENT_YEAR - 1,
+    });
+    expect(v.ok).toBe(true);
+  });
+});
+
 describe("validateDocumentConformity — Signal C (structurel)", () => {
-  it("une année fiscale future SEULE ne bloque pas (faux-positif évité)", () => {
+  it("HARD1 — un exercice analysé STRICTEMENT futur bloque (les KPI seraient une projection)", () => {
+    // Mise à jour V3 : l'exercice retenu pour les KPI (fiscalYear) dans le futur
+    // = projection mécanique → on bloque (avant on laissait passer).
     const v = validateDocumentConformity({
       mappedData: emptyMapped(),
       fiscalYear: CURRENT_YEAR + 2,
     });
+    expect(v.ok).toBe(false);
+    expect(v.detectedType).toBe("previsionnel");
+    expect(v.signals).toContain("analyzed-year-future");
+  });
+
+  it("un exercice clôturant dans l'année EN COURS ne bloque pas (légitime)", () => {
+    const v = validateDocumentConformity({
+      mappedData: mappedWithFinancials(),
+      fiscalYear: CURRENT_YEAR, // exercice en cours, pas strictement futur
+    });
     expect(v.ok).toBe(true);
-    expect(v.signals.some((s) => s.startsWith("fiscalYear-future"))).toBe(true);
+    expect(v.signals).not.toContain("analyzed-year-future");
   });
 
   it("Claude previsionnel (confiance basse) CORROBORÉ par une année future → bloque", () => {
