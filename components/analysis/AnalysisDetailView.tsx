@@ -683,7 +683,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
     }
   }
 
-  async function handleUploadFiles(files: File[], force = false) {
+  async function handleUploadFiles(files: File[], force = false, replace = false) {
     if (!user || !files.length) {
       return;
     }
@@ -704,6 +704,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
       formData.append("folderName", folderName);
       formData.append("source", "analysis");
       if (force) formData.append("force", "true");
+      if (replace) formData.append("replace", "true");
       files.forEach((file) => formData.append("files", file));
 
       // D1 — /api/analyses exige le Bearer token (userId dérivé du token).
@@ -720,7 +721,33 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
         reason?: string;
         detectedType?: string;
         detail?: string;
+        existingAnalysisId?: string;
+        existingAnalysisName?: string;
+        existingAnalysisDate?: string;
       };
+
+      // 409 = doublon (contenu déjà analysé) → proposer le remplacement.
+      if (response.status === 409 && payload.error === "duplicate_document") {
+        setUploading(false);
+        const existingDate = payload.existingAnalysisDate
+          ? new Date(payload.existingAnalysisDate).toLocaleDateString("fr-FR")
+          : "une date inconnue";
+        const confirmed = window.confirm(
+          `Ce fichier a déjà été analysé le ${existingDate} sous le nom « ${payload.existingAnalysisName ?? "Analyse"} ».\n\n` +
+            "Remplacer l'analyse existante ? Elle sera recalculée et écrasée (pas de doublon)."
+        );
+        if (confirmed) {
+          try {
+            if (payload.existingAnalysisId) {
+              await deleteUserAnalysisById(user.uid, payload.existingAnalysisId);
+            }
+          } catch (err) {
+            console.warn("[analysis] suppression de l'analyse existante (remplacement) échouée", err);
+          }
+          await handleUploadFiles(files, false, true);
+        }
+        return;
+      }
 
       // 422 = document non conforme → proposer le forçage via confirmation.
       if (response.status === 422 && payload.error === "document_not_conform") {

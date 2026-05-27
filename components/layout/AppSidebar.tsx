@@ -266,7 +266,11 @@ export function AppSidebar({
       // (`-translate-x-full`), glisse à l'écran quand `drawerOpen`. z-[60]
       // pour passer AU-DESSUS du header sticky (z-50) et du backdrop (z-55).
       className={`precision-card rounded-r-2xl rounded-l-none lg:rounded-2xl ${
-        effectiveCollapsed ? "p-3" : "p-4"
+        // Desktop : largeur FIXE et compacte (le rail replié ≈ 5rem, le menu
+        // déplié ≈ 16rem — assez pour que "Tableau de bord" / "États financiers"
+        // tiennent sur une seule ligne) au lieu de `w-auto`. Mobile : drawer
+        // 85vw inchangé.
+        effectiveCollapsed ? "p-3 lg:w-20" : "p-4 lg:w-64"
       } !fixed inset-y-0 left-0 z-[100] h-full w-[85vw] max-w-[320px] !overflow-y-auto transition-transform duration-300 ease-out motion-reduce:transition-none ${
         // `max-lg:hover:!...` : sur mobile, le translate-x du drawer doit
         // BATTRE le `transform: translateY(-2px)` du `.precision-card:hover`
@@ -278,7 +282,7 @@ export function AppSidebar({
         drawerOpen
           ? "translate-x-0 max-lg:hover:!translate-x-0"
           : "-translate-x-[calc(100%_+_2rem)] max-lg:hover:!-translate-x-[calc(100%_+_2rem)]"
-      } lg:!sticky lg:inset-auto lg:left-auto lg:top-36 lg:z-auto lg:h-fit lg:w-auto lg:max-w-none lg:!translate-x-0 lg:max-h-[calc(100vh-9.5rem)] lg:!overflow-y-auto`}
+      } lg:!sticky lg:inset-auto lg:left-auto lg:top-36 lg:z-auto lg:h-fit lg:max-w-none lg:!translate-x-0 lg:max-h-[calc(100vh-9.5rem)] lg:!overflow-y-auto lg:[scrollbar-width:none] lg:[&::-webkit-scrollbar]:hidden`}
     >
       {/* Barre du haut. Sur mobile : bouton fermer (X). Sur desktop :
           bouton replier historique (à droite). `relative z-10` garantit
@@ -378,8 +382,8 @@ export function AppSidebar({
                     onClick={active ? undefined : () => navigateAndClose(item.href)}
                     className="flex flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
                   >
-                    <Icon className="h-4 w-4" />
-                    <span className="flex-1">{item.label}</span>
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="flex-1 whitespace-nowrap">{item.label}</span>
                   </button>
                   <button
                     type="button"
@@ -532,7 +536,7 @@ function NavRow({
       ) : (
         icon
       )}
-      {!collapsed ? <span className="flex-1">{children}</span> : null}
+      {!collapsed ? <span className="flex-1 whitespace-nowrap">{children}</span> : null}
     </button>
   );
 }

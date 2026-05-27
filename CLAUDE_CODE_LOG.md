@@ -1647,3 +1647,122 @@ Absent. Pas de gestion de processus PM2 configurée.
 | VPS fallback | `npm run start` (inclut prebuild automatique) |
 
 **Tests** : 390 passed / 0 failed ✅
+
+---
+
+## Fix — synthèse vide après retour sur la source « Documents » (2026-05-27)
+
+Rapport détaillé : `claude-code-reports/FIX_SYNTHESE_VIDE_SOURCE.md`.
+
+### Cause racine
+Source « Documents » = `"fec"`. La synthèse filtre sur (A) `provider ∈ {fec,
+upload}` ET (B) `folderName === activeFecFolderName`. À la réactivation depuis
+`/documents`, on posait aveuglément l'état UI `activeFolder` (défaut « Dossier
+principal ») → (B) fausse si les analyses sont dans un autre dossier → synthèse
+vide. Aggravé par le renommage de dossier (pointeur périmé) et les analyses sans
+`sourceMetadata.provider` (échouent (A)).
+
+### Correctifs
+1. **`DocumentsView.tsx`** `handleAccountingTileClick` (`:385`) + nouvelle
+   `resolveFecFolderToActivate()` : à la réactivation FEC, lie la source à un
+   dossier qui contient réellement des analyses Documents (activeFolder si non
+   vide, sinon dossier de l'analyse la plus récente, sinon null).
+2. **`lib/source/resolveSourceAnalyses.ts`** `filterAnalysesBySource` : garde-fou
+   anti-synthèse-vide — si `fecFolderName` ne matche aucune analyse alors que des
+   Documents existent, fallback sur tous les Documents (sinon comportement
+   strict par dossier conservé).
+3. **`DocumentsView.tsx`** `handleRenameFolder` : réaligne `activeFecFolderName`
+   vers le nouveau nom de dossier si la source FEC pointait sur l'ancien (fait en
+   couche UI car elle a companyId + source ; le garde-fou reste le filet).
+4. **`ManualKpiEntryView.tsx`** : pose `sourceMetadata {provider:"upload"}` sur la
+   saisie manuelle ; le filtre rattache aussi les analyses `provider=null`
+   (anciennes/manuelles) à Documents — jamais une source dynamique.
+
+Cohérence : `useActiveDataSource.availableYears` et l'effet resync de
+`SyntheseView` réutilisent `filterAnalysesBySource` (un seul filtre partagé).
+
+### Validation
+- `npx vitest run lib/source/resolveSourceAnalyses.test.ts` → **22 passed**
+  (tests garde-fou, provider null, non-régression Pennylane, scénario renommage).
+- `npm run build` → ✅
+- Suite complète : 14 échecs **pré-existants** (env Firebase absent en local,
+  fichiers non touchés — vérifié via `git stash`). Aucun fichier modifié ne
+  régresse.
+
+---
+
+## Fix — sélection d'exercice propre à chaque source (2026-05-27)
+
+Rapport détaillé : `claude-code-reports/FIX_ANNEE_PAR_SOURCE.md`.
+
+### Cause
+`SyntheseView` calculait `yearOptions` et `analysesBySelectedYear` sur
+`allAnalyses` (toutes sources mélangées) ; le filtre par source n'arrivait
+qu'après. → (1) le dropdown « Exercice » montrait les années de TOUTES les
+sources (« 2026 fantôme » = année Pennylane qui fuit quand Documents est actif) ;
+(2) `selectedYearValue` (state local) restait sur une année absente de la
+nouvelle source → faux « aucune source ».
+
+### Correctifs
+1. **Règle 1** — `SyntheseView` : nouveau mémo `sourceAnalyses =
+   filterAnalysesBySource(allAnalyses, source, folder)` ; `yearOptions` et
+   `analysesBySelectedYear` dérivés de ce sous-ensemble (plus de mélange).
+   Helper pur `buildSyntheseYearOptionsForSource()` ajouté dans
+   `lib/synthese/synthesePeriod.ts`.
+2. **Règle 2** — helper pur `reconcileSelectedYear(options, current)` : conserve
+   l'année si présente dans la source active, sinon bascule sur la plus récente,
+   ne touche à rien si source vide. Branché dans l'effet de sélection (qui se
+   redéclenche au changement de source car `yearOptions` dépend de
+   `sourceAnalyses`). Ancien effet de resync forcé supprimé (violait Règle 2).
+3. Imports devenus inutiles retirés (`useRef`, `sortAnalysesByFiscalYear`,
+   `resolveAnalysisYear`).
+
+`filterAnalysesBySource` reste la source de vérité partagée ; companyId
+inchangé. Le « 2052 » (fiscalYear probablement mal extrait) est signalé comme
+piste extraction séparée, non traité ici (le sélecteur l'affiche sans planter).
+
+### Validation
+- `lib/synthese/synthesePeriod.test.ts` : +10 tests (Règle 1 + Règle 2), verts.
+- `lib/source/resolveSourceAnalyses.test.ts` : 22 passed (non-régression).
+- `npm run build` → ✅
+- Suite complète : 14 échecs **pré-existants** identiques (env Firebase), total
+  tests +10 / passés +10 / échecs inchangés. Aucune régression.
+
+---
+
+## Sélecteur de source intégré au header (2026-05-27)
+
+Rapport détaillé : `claude-code-reports/SOURCE_SELECTOR_HEADER.md`.
+
+### Objectif
+Remplacer le bouton « Changer » du header (qui redirigeait vers `/documents`)
+par un menu déroulant qui liste les sources et bascule en un clic, synthèse mise
+à jour immédiatement.
+
+### Réalisé
+1. **`components/source/ActiveSourceBadge.tsx`** réécrit : menu portail
+   (`createPortal` + `position:fixed` + `z-[9999]`, pattern anti-clipping de
+   NotificationsBell) listant `ACCOUNTING_SOURCES`. Source active cochée, source
+   avec données cliquable, source sans données grisée → `/documents`. Section
+   Banque (Bridge) distincte + lien « Gérer les sources ». Touch targets 44px,
+   responsive 280px. Composant autonome (`useActiveDataSource({ companyId })` +
+   `listUserAnalyses`), `effectiveCompanyId` cohérent avec la synthèse.
+2. **Anti-bug synthèse vide** : `resolveDocumentsFolderToActivate` extrait de
+   `DocumentsView` vers `lib/source/resolveSourceAnalyses.ts` (helper PARTAGÉ +
+   `isDocumentsAnalysis` exporté). `DocumentsView.resolveFecFolderToActivate` =
+   wrapper. Le header active Documents via
+   `resolveFolderForActivation` → jamais de dossier par défaut arbitraire.
+3. **`lib/source/sourceSelection.ts`** (nouveau) : helpers purs
+   `accountingSourceHasData`, `buildAccountingSourceMenu`,
+   `resolveFolderForActivation` + labels.
+
+`filterAnalysesBySource` non modifié (réutilisé). Année recalée automatiquement
+par le fix précédent (rien à gérer dans le sélecteur).
+
+### Validation
+- `lib/source/sourceSelection.test.ts` : +12 tests purs (menu, hasData,
+  résolution dossier). `lib/source` → 39 passed (3 fichiers).
+- `npm run build` → ✅
+- Suite complète : échecs **pré-existants** uniquement (env Firebase + tests
+  « live » réseau qui timeout). `components/source` n'a pas de test exécutable
+  en env node (Firebase) ; logique extraite et testée dans `lib/source`.

@@ -100,6 +100,24 @@ describe("parseExcelBuffer", () => {
     expect(text).toContain("Projection FY2027");
   });
 
+  it("conserve les années numériques (en-têtes) dans rawText pour la détection projection", () => {
+    const buffer = buildMultiSheetBuffer([
+      {
+        name: "Bilan prévisionnel",
+        rows: [
+          { poste: "Chiffre d'affaires", 2027: 100, 2028: 200, 2029: 300 }
+        ]
+      }
+    ]);
+
+    const result = parseExcelBuffer(buffer, "projection.xlsx");
+    const text = result.rawText ?? "";
+    // Les années en en-tête (numériques) doivent ressortir.
+    expect(text).toContain("2027");
+    expect(text).toContain("2028");
+    expect(text).toContain("2029");
+  });
+
   it("infers fiscal year when the year is carried by column headers", () => {
     const buffer = buildWorkbookBuffer([
       {

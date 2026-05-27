@@ -193,6 +193,20 @@ export function ManualKpiEntryView() {
         },
         kpis: completeKpis,
         quantisScore,
+        // Saisie manuelle = équivalent d'un upload statique → on pose un
+        // sourceMetadata "upload" pour que la synthèse rattache l'analyse à la
+        // source Documents ("fec"). Sans ça, provider=null (rattrapé par le
+        // garde-fou du filtre, mais on évite la dette en taguant à la source).
+        sourceMetadata: {
+          type: "static",
+          provider: "upload",
+          providerSub: null,
+          connectionId: null,
+          syncedAt: new Date().toISOString(),
+          periodStart: `${new Date().getFullYear()}-01-01T00:00:00.000Z`,
+          periodEnd: `${new Date().getFullYear()}-12-31T00:00:00.000Z`,
+          currency: "EUR"
+        },
         uploadContext: {
           companySize: null,
           sector: null,

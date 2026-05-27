@@ -22,6 +22,7 @@ import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useDelayedFlag } from "@/lib/ui/useDelayedFlag";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { DEFAULT_FOLDER_NAME } from "@/lib/folders/folderRegistry";
+import { resolveDocumentsFolderToActivate } from "@/lib/source/resolveSourceAnalyses";
 import {
   readSidebarCollapsedPreference,
   writeSidebarCollapsedPreference
@@ -282,6 +283,16 @@ export function DocumentsView() {
     if (activeFolder.toLowerCase() === oldName.toLowerCase()) {
       setActiveFolder(newName);
     }
+    // Correctif 3 — si la source Documents pointait sur l'ancien nom de dossier,
+    // on réaligne activeFecFolderName vers le nouveau nom. Sans ça, le pointeur
+    // persisté reste périmé (le garde-fou du filtre rattrape le cas, mais on
+    // évite ici le mismatch durable à la source).
+    if (
+      activeAccountingSource === "fec" &&
+      (activeFolderName ?? "").toLowerCase() === oldName.toLowerCase()
+    ) {
+      void setActiveAccountingSource("fec", newName);
+    }
     void loadData();
   }
 
@@ -381,8 +392,23 @@ export function DocumentsView() {
       setPendingSwitch({ target, targetLabel: labels[target] });
       return;
     }
-    // Pour FEC : on prend le folder courant (activeFolder) comme sélection.
-    void setActiveAccountingSource(target, target === "fec" ? activeFolder : null);
+    // Pour FEC : on lie la source à un dossier qui contient EFFECTIVEMENT des
+    // analyses Documents (sinon la synthèse serait vide — cf. bug
+    // activeFecFolderName périmé). On ne pose plus aveuglément activeFolder
+    // (état UI au défaut « Dossier principal »).
+    void setActiveAccountingSource(
+      target,
+      target === "fec" ? resolveFecFolderToActivate() : null
+    );
+  }
+
+  // Choisit le dossier à associer à la source « Documents » lors de sa
+  // (ré)activation, en privilégiant le dossier sélectionné dans la sidebar
+  // (`activeFolder`) s'il contient des analyses. Helper PARTAGÉ avec le
+  // sélecteur de source du header (lib/source) → même garantie anti-bug
+  // synthèse vide partout.
+  function resolveFecFolderToActivate(): string | null {
+    return resolveDocumentsFolderToActivate(analyses, activeFolder);
   }
 
   async function confirmPendingSwitch() {

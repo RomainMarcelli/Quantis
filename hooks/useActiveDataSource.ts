@@ -30,6 +30,7 @@ import {
   writeActiveBankingSource,
 } from "@/services/dataSourcesStore";
 import { firebaseAuthGateway } from "@/services/auth";
+import { filterAnalysesBySource } from "@/lib/source/resolveSourceAnalyses";
 import type { AnalysisRecord } from "@/types/analysis";
 
 const LEGACY_ANALYSIS_LS_KEY = "quantis.activeAnalysis";
@@ -155,20 +156,14 @@ export function useActiveDataSource(
   // Pour FEC : limité au folder actif si défini (sinon toutes les FEC).
   const availableYears = useMemo<number[]>(() => {
     if (!state.activeAccountingSource || !analyses?.length) return [];
-    const filtered = analyses.filter((a) => {
-      const provider = a.sourceMetadata?.provider ?? null;
-      if (state.activeAccountingSource === "fec") {
-        if (provider !== "fec" && provider !== "upload") return false;
-        if (state.activeFecFolderName) {
-          return (
-            (a.folderName ?? "").trim().toLowerCase() ===
-            state.activeFecFolderName.toLowerCase()
-          );
-        }
-        return true;
-      }
-      return provider === state.activeAccountingSource;
-    });
+    // Réutilise le filtre partagé (même logique que la synthèse, incluant le
+    // garde-fou anti-folder-orphelin et le rattachement des analyses sans
+    // provider à Documents) pour éviter toute divergence.
+    const filtered = filterAnalysesBySource(
+      analyses,
+      state.activeAccountingSource,
+      state.activeFecFolderName
+    );
     const years = new Set<number>();
     for (const a of filtered) {
       if (typeof a.fiscalYear === "number") years.add(a.fiscalYear);

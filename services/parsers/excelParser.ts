@@ -74,6 +74,10 @@ function buildExcelRawText(sheetNames: string[], sheetRowsBySheet: unknown[][][]
           if (text.length > 0) {
             parts.push(text);
           }
+        } else if (typeof cell === "number" && Number.isInteger(cell) && cell >= 2000 && cell <= 2099) {
+          // Année probable (en-tête de colonne) — conservée pour la détection
+          // de "projection pure" (années futures dominantes, faille ADV3).
+          parts.push(String(cell));
         }
       }
     }
