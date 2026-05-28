@@ -1936,3 +1936,45 @@ DA, sans throw), champ/bouton 44px.
   `tsc --noEmit` fichiers touchés → 0 erreur.
 - **`npm run build` → ✓ exit 0** (lancé). Suite complète : 1430 passed, 10 échecs
   **pré-existants** (env Firebase + live), aucune régression.
+
+---
+
+## Fix — parcours d'activation par invitation : 3 bugs (2026-05-28)
+
+Dirigeant invité bloqué : il activait son compte mais le login réclamait une
+confirmation d'email jamais envoyée, sans recours. Rapport :
+`claude-code-reports/FIX_ACTIVATION_EMAIL.md`.
+
+### Bug 1 — aucun mail de confirmation à l'activation (cause racine)
+`ActivateView` créait le compte, acceptait l'invitation, puis routait DIRECTEMENT
+vers le cockpit sans jamais appeler `sendEmailVerification` ni l'équivalent maison.
+Le login exigeant un email vérifié (+ `AuthGate requireVerified`), le compte non
+vérifié était éjecté vers `/login` qui réclamait une confirmation jamais envoyée.
+Fix : après `/api/invite/accept`, envoi du mail via `POST /api/auth/send-verification`
+(session encore active), puis redirection vers un écran dédié
+`/email-a-confirmer?email=…` (`EMAIL_TO_CONFIRM`) au lieu du cockpit. La session
+reste active (renvoi sans re-saisie du mdp). Le blocage cockpit reste assuré par
+l'`AuthGate`. Nouveaux : `components/auth/EmailToConfirmView.tsx`,
+`app/email-a-confirmer/page.tsx`.
+
+### Bug 2 — le formulaire de login s'effaçait
+`/login` est sous `AccountTypeGuard publicOnly`. Le flicker `signIn → signOut`
+(email non vérifié) fait voir au guard un user transitoirement authentifié →
+remontage de `VyzorLoginPage` → `useState` réinitialisé. Fix : brouillon au niveau
+module (`loginDraft`) qui survit au remontage (email/mdp/erreur), purgé sur
+connexion réussie.
+
+### Bug 3 — bouton « Renvoyer le mail » (+ sécurité)
+`lib/auth/resendVerification.ts` (logique pure, DI). Écran post-activation :
+`resendVerificationAuthenticated` (Bearer, session active). Login (déconnecté) :
+`resendVerificationWithCredentials` → ré-auth avec les identifiants saisis
+(`signInForActivation`), envoi, puis redéconnexion → pas d'endpoint d'énumération.
+Anti-abus : rate-limit serveur 5/15 min (429 traduit) + cooldown client 45 s.
+
+### Validation
+- `lib/auth/resendVerification.test.ts` +7 ; `components/auth/activationEmail.test.tsx`
+  +13 structurels. Non-régression : `signupVerifyBanner` 6 ✓, invite route 4 ✓.
+  `tsc --noEmit` fichiers touchés → 0 erreur.
+- **`npm run build` → ✓ exit 0** (après `rm -rf .next` : un cache obsolète faisait
+  échouer `.next/dev/types/routes.d.ts`). Suite complète : 1446 passed, 14 échecs
+  **pré-existants** (env Firebase + live réseau), aucune régression.
