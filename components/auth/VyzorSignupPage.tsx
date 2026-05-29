@@ -86,13 +86,15 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
       markPendingVerification(email.trim());
       // 4) On se déconnecte : la connexion exige un email vérifié
       //    (services/auth.signIn → auth/email-not-verified). On bascule ensuite
-      //    sur /login (en conservant le deep-link éventuel pour l'après-vérif).
+      //    sur /login avec `?verifyEmail=1` : ce paramètre d'URL est DÉTERMINISTE
+      //    (il survit aux redirections des gardes, contrairement au seul
+      //    sessionStorage) → /login affiche toujours la bannière « vérifie ta
+      //    boîte mail ». L'email mémorisé (sessionStorage) sert juste à
+      //    personnaliser le message s'il est disponible.
       await firebaseAuthGateway.signOut();
-      router.replace(
-        next && next.startsWith("/")
-          ? `${ROUTES.LOGIN}?next=${encodeURIComponent(next)}`
-          : ROUTES.LOGIN
-      );
+      const nextParam =
+        next && next.startsWith("/") ? `&next=${encodeURIComponent(next)}` : "";
+      router.replace(`${ROUTES.LOGIN}?verifyEmail=1${nextParam}`);
     } catch (err) {
       if (err instanceof AccountSetupError) {
         setError(err.message); // compte créé, config à réessayer (pas de re-register).

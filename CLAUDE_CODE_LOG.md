@@ -1766,3 +1766,215 @@ par le fix précédent (rien à gérer dans le sélecteur).
 - Suite complète : échecs **pré-existants** uniquement (env Firebase + tests
   « live » réseau qui timeout). `components/source` n'a pas de test exécutable
   en env node (Firebase) ; logique extraite et testée dans `lib/source`.
+
+---
+
+## Fix — source désync + nav cassée sur /analysis (2026-05-27)
+
+Rapport détaillé : `claude-code-reports/FIX_ANALYSIS_SOURCE_NAV.md`.
+
+### Mission 1 — badge source faux sur /analysis
+Cause : la liasse affichée (`analysis` → KPI + badge) était choisie par une
+logique **dossier+année sur `allAnalyses`** (toutes sources), écrasant la source
+active → badge « Documents » alors que Pennylane actif.
+Fix (`components/analysis/AnalysisDetailView.tsx`) : aligné sur /synthese —
+`sourceAnalyses = filterAnalysesBySource(...)`, `dashboardYearOptions` +
+`sourceAnalysesByYear` source-scoped, nouvel effet de sélection
+`resolveCurrentAnalysisForSource(sourceAnalysesByYear, ...)` (vue /analysis),
+ancien effet dossier cantonné à `isDocumentsView`, fallback `history[0]`
+conditionné à l'absence de source. Listes fichiers/dossiers laissées sur
+`allAnalyses` (gestion documentaire). `filterAnalysesBySource` non modifié.
+
+### Mission 2 — nav « Tableau de bord » → écran sans onglet / URL figée
+Cause : `href: "/analysis"` (sans `?tab=`) + `onClick={active ? undefined : …}`
+(clic inerte si déjà sur /analysis).
+Fix (`components/layout/AppSidebar.tsx`) : `href` →
+`/analysis?tab=creation-valeur` ; `allowNavWhenActive` pour « analysis » (re-nav
+même actif), `navClick` câblé sur ligne sous-menu + NavRow repliée.
+Garde-fou (`AnalysisDetailView`) : `/analysis` sans `?tab=` →
+`router.replace("/analysis?tab=creation-valeur")`. Drawer mobile fermé via
+`navigateAndClose`.
+
+### Validation
+- `components/analysis/analysisSourceNav.test.tsx` (+10 tests structurels, conv.
+  navResponsive). `components/analysis` 16 ✓, `lib/source` 39 ✓, navResponsive
+  37 ✓, suite complète 1385 passed.
+- `npm run build` NON lancé (demande explicite : tests unitaires uniquement).
+- Échecs suite = pré-existants (env Firebase), aucun fichier touché ne régresse.
+- Test navigateur réel non exécutable ici (pas d'env Firebase/navigateur).
+
+---
+
+## Fix — onglet conservé + exercice mémorisé par source (2026-05-27)
+
+Rapport détaillé : `claude-code-reports/FIX_ONGLET_ANNEE_PERSISTANCE.md`.
+
+### Bug 1 — onglet réinitialisé au changement de source
+Cause : effet `setActiveDashboardTab(... ?? DEFAULT)` sur `[analysis?.id]` →
+reset à chaque changement de source ; + clic d'onglet sur /analysis ne mettait
+pas à jour l'URL (`?tab=` périmé).
+Fix (`AnalysisDetailView`) : suppression de l'effet de reset ; nouvelle
+`selectDashboardTab` qui synchronise l'URL `?tab=` (replace sur /analysis, push
+sinon), branchée sur toutes les sélections d'onglet. L'URL devient la source de
+vérité → on reste sur l'onglet courant en changeant de source.
+
+### Bug 2 — année qui saute entre pages/sources
+Cause : année = state local par page, non partagé → recalage sur la plus récente
+(2026) en arrivant sur une autre page. Sélecteur d'exercice visible uniquement
+pour Documents (Pennylane = TemporalityBar) ; années différentes par source.
+Fix : `lib/synthese/selectedYearStore.ts` (persistance localStorage PAR
+`AccountingSource`) + `hooks/useSourceScopedYear.ts` (restauration au changement
+de source + recalage `reconcileSelectedYear` + persistance). SyntheseView et
+AnalysisDetailView remplacent leur state année local par ce hook (API conservée).
+Année partagée entre /synthese et /analysis, scopée par source, durable, recale
+sur la plus récente si absente.
+
+### Validation
+- `lib/synthese/selectedYearStore.test.ts` (+7, dont isolation par source),
+  `analysisSourceNav.test.tsx` (+structurels onglet/URL/hook). lib/synthese 32 ✓,
+  lib/source 39 ✓, components/analysis 21 ✓.
+- `npm run build` NON lancé (demande). `npx tsc --noEmit` → **0 erreur code
+  applicatif** (seuls des casts de fixtures .test pré-existants signalés).
+- Suite complète : 1398 passed ; 14 échecs **pré-existants** (env Firebase +
+  tests live réseau), aucun fichier touché ne régresse.
+
+---
+
+## DA cabinet/ajout + selects + tooltips + logo auth (2026-05-27)
+
+Rapport détaillé : `claude-code-reports/DA_CABINET_AJOUT_LOGO.md`.
+
+6 tâches UI/transverses :
+1. **AddCompanyView** : emojis → icônes lucide (`sourceIcon(provider)` :
+   Plug/KeyRound/FileText/FileSpreadsheet/Database/Clock), conteneur icône DA,
+   cartes min-h 44px.
+2. **Selects illisibles** : règle globale `option` (dark+light) dans
+   `globals.css` (couvre tous les selects natifs dont CompanyDrawer) +
+   `OPTION_STYLE` explicite sur les 3 selects d'AddCompanyManualView.
+3. **DA manuel** : inputs/selects/bouton à minHeight 44px.
+4. **Tooltips** : nouveau composant réutilisable `components/ui/Tooltip.tsx`
+   (portal, fond opaque `--app-card-bg`, hover+focus, role=tooltip). Branché sur
+   PortfolioTable (alerte profil incomplet + boutons inviter/cockpit, 44×44px,
+   aria-label conservés).
+5. **Logo auth** : `authChrome.AuthBrand` rendait un placeholder loupe → remplacé
+   par le logo officiel `/images/Logo/vyzor_ribbon_transparent.svg` (next/image).
+   Couvre activate/login/register + autres écrans auth ; VyzorLogo (header/loader)
+   inchangé.
+6. **Liens nouvel onglet** : aucun `<a>`/`<Link>` externe sur ces 2 pages → rien
+   à modifier ; OAuth Pennylane reste même-onglet (flux callback). Documenté.
+
+Logo retenu : `vyzor_ribbon_transparent.svg` (= logo du cockpit). Variantes
+`vyzor_ribbon_v3.*`, `LogoV3.png`, `logo.png`, `logov2.png` non utilisées.
+
+### Validation
+- `components/cabinet/daCabinetLogo.test.tsx` (+11 structurels). `components/cabinet`
+  13 ✓. `tsc --noEmit` fichiers touchés → 0 erreur.
+- `npm run build` NON lancé (demande explicite). Suite complète : 1410 passed,
+  13 échecs **pré-existants** (env Firebase + live), aucune régression.
+
+---
+
+## Fix — restauration de l'année par source (race condition) (2026-05-27)
+
+Rapport détaillé : `claude-code-reports/FIX_ANNEE_MEMORISATION.md`.
+
+### Cause racine
+Pas un défaut d'écriture (le store écrivait bien `fec:2025`). **Race condition**
+dans `useSourceScopedYear` entre 2 effets : (1) restauration sur `[source]` →
+`setYear("2025")` ; (2) recalage sur `[yearOptions, year]` lisait le `year`
+PÉRIMÉ de l'ancienne source (snapshot du commit) → `reconcileSelectedYear`
+renvoyait `options[0]=2052` et écrasait 2025.
+
+### Fix
+- `lib/synthese/synthesePeriod.ts` : fonction pure
+  `resolveYearForSource(memorized, options, currentSelected)` (mémorisé > courant
+  > plus récente > ne rien perdre si pas d'options).
+- `hooks/useSourceScopedYear.ts` : **un seul effet déterministe** (fin de la
+  race). Changement de source → `memorized` prime, `currentSelected=""` (pas de
+  fuite inter-source). Même source → `currentSelected` prime (pas de snap-back).
+  Sélection manuelle → écriture store immédiate.
+
+### Validation
+- `synthesePeriod.test.ts` +7 (dont scénario complet du bug). `selectedYearStore`
+  7 ✓, `analysisSourceNav` 15 ✓.
+- **`npm run build` → ✓ réussi (exit 0)**. Suite complète : 1414 passed, 16
+  échecs **pré-existants** (env Firebase + live), aucune régression.
+
+### Skill DA
+Créé `.claude/skills/frontend-design/SKILL.md` (skill projet Claude Code ; `/mnt`
+non accessible en écriture) : tokens `--app-*`, cards, pattern portail
+anti-clipping, lisibilité `<option>`, icônes lucide, touch 44px, logo, pièges
+test vitest.
+
+---
+
+## Fix — feedback post-inscription + doublon email à l'invitation (2026-05-27)
+
+Rapport détaillé : `claude-code-reports/FIX_SIGNUP_INVITE.md`.
+
+### Tâche 1 — bannière « vérifie ta boîte mail »
+Le mécanisme sessionStorage existant était fragile (le AccountTypeGuard éjecte la
+page pendant signup→signOut→/login → bannière non affichée). Fix : redirect
+**déterministe `/login?verifyEmail=1`** depuis `VyzorSignupPage` ; `app/login/page.tsx`
+lit le param → prop `justSignedUp` ; `VyzorLoginPage` affiche la bannière sur
+`justSignedUp || verificationEmail` (icône MailCheck, copy « Vérifie ta boîte mail
+et tes spams… »). Message `auth/email-not-verified` clarifié. L'email de vérif est
+déjà envoyé par `/api/cabinet/firm/create` (rien à ajouter). Dirigeant = invité via
+`/activate` → connecté directement (pas de bannière, normal).
+
+### Tâche 2 — blocage doublon email
+`app/api/cabinet/invite/route.ts` : avant création du token, `getFirebaseAdminAuth()
+.getUserByEmail(email)` → si compte existe **409** `email_already_exists` (aucune
+invitation, aucun mail) ; `auth/user-not-found` → flux normal ; erreur inattendue
+→ **502** (pas d'envoi à l'aveugle). Aucune info sensible révélée. UI : la modale
+`InviteDirigeantModal` (FirmPortfolioView) gère le 409 (message dédié, bloc erreur
+DA, sans throw), champ/bouton 44px.
+
+### Validation
+- `app/api/cabinet/invite/route.test.ts` +4 (409 / 200 / 502 / 400) ;
+  `signupVerifyBanner.test.tsx` +6 structurels. auth 9 ✓, cabinet 13 ✓.
+  `tsc --noEmit` fichiers touchés → 0 erreur.
+- **`npm run build` → ✓ exit 0** (lancé). Suite complète : 1430 passed, 10 échecs
+  **pré-existants** (env Firebase + live), aucune régression.
+
+---
+
+## Fix — parcours d'activation par invitation : 3 bugs (2026-05-28)
+
+Dirigeant invité bloqué : il activait son compte mais le login réclamait une
+confirmation d'email jamais envoyée, sans recours. Rapport :
+`claude-code-reports/FIX_ACTIVATION_EMAIL.md`.
+
+### Bug 1 — aucun mail de confirmation à l'activation (cause racine)
+`ActivateView` créait le compte, acceptait l'invitation, puis routait DIRECTEMENT
+vers le cockpit sans jamais appeler `sendEmailVerification` ni l'équivalent maison.
+Le login exigeant un email vérifié (+ `AuthGate requireVerified`), le compte non
+vérifié était éjecté vers `/login` qui réclamait une confirmation jamais envoyée.
+Fix : après `/api/invite/accept`, envoi du mail via `POST /api/auth/send-verification`
+(session encore active), puis redirection vers un écran dédié
+`/email-a-confirmer?email=…` (`EMAIL_TO_CONFIRM`) au lieu du cockpit. La session
+reste active (renvoi sans re-saisie du mdp). Le blocage cockpit reste assuré par
+l'`AuthGate`. Nouveaux : `components/auth/EmailToConfirmView.tsx`,
+`app/email-a-confirmer/page.tsx`.
+
+### Bug 2 — le formulaire de login s'effaçait
+`/login` est sous `AccountTypeGuard publicOnly`. Le flicker `signIn → signOut`
+(email non vérifié) fait voir au guard un user transitoirement authentifié →
+remontage de `VyzorLoginPage` → `useState` réinitialisé. Fix : brouillon au niveau
+module (`loginDraft`) qui survit au remontage (email/mdp/erreur), purgé sur
+connexion réussie.
+
+### Bug 3 — bouton « Renvoyer le mail » (+ sécurité)
+`lib/auth/resendVerification.ts` (logique pure, DI). Écran post-activation :
+`resendVerificationAuthenticated` (Bearer, session active). Login (déconnecté) :
+`resendVerificationWithCredentials` → ré-auth avec les identifiants saisis
+(`signInForActivation`), envoi, puis redéconnexion → pas d'endpoint d'énumération.
+Anti-abus : rate-limit serveur 5/15 min (429 traduit) + cooldown client 45 s.
+
+### Validation
+- `lib/auth/resendVerification.test.ts` +7 ; `components/auth/activationEmail.test.tsx`
+  +13 structurels. Non-régression : `signupVerifyBanner` 6 ✓, invite route 4 ✓.
+  `tsc --noEmit` fichiers touchés → 0 erreur.
+- **`npm run build` → ✓ exit 0** (après `rm -rf .next` : un cache obsolète faisait
+  échouer `.next/dev/types/routes.d.ts`). Suite complète : 1446 passed, 14 échecs
+  **pré-existants** (env Firebase + live réseau), aucune régression.

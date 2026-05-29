@@ -32,9 +32,9 @@ import { exportAnalysisDataAsJson } from "@/lib/export/exportAnalysisData";
 import {
   buildSyntheseYearOptions,
   filterAnalysesByYear,
-  reconcileSelectedYear,
   SYNTHESIS_CURRENT_YEAR_KEY
 } from "@/lib/synthese/synthesePeriod";
+import { useSourceScopedYear } from "@/hooks/useSourceScopedYear";
 import { buildSyntheseViewModel } from "@/lib/synthese/syntheseViewModel";
 import { listUserAnalyses } from "@/services/analysisStore";
 import {
@@ -79,7 +79,6 @@ export function SyntheseView() {
   const [companyName, setCompanyName] = useState("Vyzor");
   const [sector, setSector] = useState<string | null>(null);
   const [allAnalyses, setAllAnalyses] = useState<AnalysisRecord[]>([]);
-  const [selectedYearValue, setSelectedYearValue] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingSearchTarget, setPendingSearchTarget] = useState<SearchNavigationTarget | null>(null);
@@ -171,6 +170,14 @@ export function SyntheseView() {
     [sourceAnalyses, currentCalendarYear]
   );
 
+  // Exercice sélectionné : scoping PAR SOURCE + mémorisé durablement (partagé
+  // avec /analysis). Restaure l'année de la source au changement de source,
+  // recale sur la plus récente si absente (Règle 2). Voir useSourceScopedYear.
+  const [selectedYearValue, setSelectedYearValue] = useSourceScopedYear(
+    activeAccountingSource,
+    yearOptions
+  );
+
   const analysesBySelectedYear = useMemo(
     () => filterAnalysesByYear(sourceAnalyses, selectedYearValue, currentCalendarYear),
     [sourceAnalyses, selectedYearValue, currentCalendarYear]
@@ -243,25 +250,6 @@ export function SyntheseView() {
     if (!analysisPair.current || !effective) return null;
     return buildSyntheseViewModel(effective.kpis, analysisPair.previous?.kpis ?? null, sector);
   }, [analysisPair, effective, sector]);
-
-  // Règle 2 — recalage automatique de l'exercice.
-  //
-  // `yearOptions` étant désormais dérivé de la SOURCE active (via
-  // `sourceAnalyses`), cet effet se redéclenche à chaque changement de source.
-  //   - Si l'année sélectionnée existe encore dans la nouvelle source
-  //     (`optionExists`) → on la CONSERVE.
-  //   - Sinon (ou état initial vide) → on bascule sur l'exercice le plus récent
-  //     de la source (`yearOptions[0]`, trié desc).
-  // → On ne reste JAMAIS sur une année absente de la source active (ce qui
-  //   provoquait le faux "aucune source"). Si la source n'a aucune analyse,
-  //   `yearOptions` est vide → on ne touche à rien et le "aucune synthèse"
-  //   légitime s'affiche (Règle 3).
-  useEffect(() => {
-    const next = reconcileSelectedYear(yearOptions, selectedYearValue);
-    if (next !== selectedYearValue) {
-      setSelectedYearValue(next);
-    }
-  }, [yearOptions, selectedYearValue]);
 
   useEffect(() => {
     if (!pendingSearchTarget) {

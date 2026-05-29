@@ -9,8 +9,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { doc, getDoc } from "firebase/firestore";
-import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, Mail } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, Lock, Mail, MailCheck } from "lucide-react";
 import { consumePendingVerification } from "@/lib/auth/signupVerification";
+import { resendVerificationWithCredentials } from "@/lib/auth/resendVerification";
 import { firebaseAuthGateway } from "@/services/auth";
 import { firestoreDb } from "@/lib/firebase";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
@@ -29,7 +30,7 @@ const FIREBASE_ERROR_FR: Record<string, string> = {
   "auth/too-many-requests": "Trop de tentatives. Réessayez dans quelques minutes.",
   "auth/network-request-failed": "Problème de connexion réseau.",
   "auth/email-not-verified":
-    "Email non vérifié. Consultez votre boîte mail pour le lien de validation.",
+    "Tu dois d'abord confirmer ton email. Vérifie ta boîte mail (et tes spams) pour le lien de validation.",
 };
 
 async function destinationForUser(uid: string, postLoginRedirect?: string): Promise<string> {
@@ -67,15 +68,62 @@ async function destinationForUser(uid: string, postLoginRedirect?: string): Prom
   return resolvePostAuthDestination({ authed: true, accountType, onboardingComplete });
 }
 
-export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?: string }) {
+// Brouillon de connexion conservé au niveau module : il SURVIT à un
+// remontage de <VyzorLoginPage>. Cause racine du bug « le formulaire s'efface » :
+// /login est sous <AccountTypeGuard publicOnly> ; une tentative de connexion
+// avec un email non vérifié provoque un flicker signIn → signOut (la garde
+// `auth/email-not-verified` du gateway déconnecte aussitôt). Pendant ce flicker,
+// le guard voit transitoirement un user authentifié et déclenche une
+// redirection/remontage → le `useState` local est réinitialisé et email + mdp
+// sont perdus. En gardant le brouillon hors du cycle de vie du composant, les
+// champs (et l'erreur) survivent au remontage. Effacé sur connexion réussie.
+const loginDraft: { email: string; password: string; error: string | null; errorCode: string | null } = {
+  email: "",
+  password: "",
+  error: null,
+  errorCode: null,
+};
+
+export function VyzorLoginPage({
+  postLoginRedirect = "",
+  justSignedUp = false,
+}: {
+  postLoginRedirect?: string;
+  /** Vrai quand on arrive depuis le signup (`/login?verifyEmail=1`). Affiche la
+   *  bannière « vérifie ta boîte mail » de façon déterministe, même si le
+   *  sessionStorage a été perdu. */
+  justSignedUp?: boolean;
+}) {
   const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  // États initialisés depuis le brouillon module → résistants au remontage.
+  const [email, setEmail] = useState(loginDraft.email);
+  const [password, setPassword] = useState(loginDraft.password);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(loginDraft.error);
+  const [errorCode, setErrorCode] = useState<string | null>(loginDraft.errorCode);
+  // Renvoi du mail de confirmation depuis /login (bug « pas de recours »).
+  const [resending, setResending] = useState(false);
+  const [resendNotice, setResendNotice] = useState<string | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
   // Email à confirmer après un signup (déposé en sessionStorage avant signOut).
   const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
+
+  // Setters qui synchronisent le brouillon module (survit au remontage).
+  function updateEmail(v: string) {
+    loginDraft.email = v;
+    setEmail(v);
+  }
+  function updatePassword(v: string) {
+    loginDraft.password = v;
+    setPassword(v);
+  }
+  function setLoginError(message: string | null, code: string | null) {
+    loginDraft.error = message;
+    loginDraft.errorCode = code;
+    setError(message);
+    setErrorCode(code);
+  }
 
   // Lecture one-shot du sessionStorage au montage (système externe, pas une
   // synchro d'état React) — effet requis pour éviter un mismatch d'hydratation.
@@ -84,25 +132,62 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
     if (pending) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- init depuis un système externe (sessionStorage), pas une cascade de rendus
       setVerificationEmail(pending);
-      setEmail(pending); // pré-remplit le champ pour la connexion post-vérif.
+      if (!loginDraft.email) updateEmail(pending); // pré-remplit le champ post-vérif.
     }
   }, []);
+
+  // Décompte du cooldown anti-spam du renvoi (serveur rate-limité à 5/15 min).
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const id = window.setTimeout(() => setResendCooldown((s) => s - 1), 1000);
+    return () => window.clearTimeout(id);
+  }, [resendCooldown]);
+
+  // Bannière post-inscription : affichée si on vient du signup (param d'URL
+  // déterministe) OU si un email en attente a été récupéré du sessionStorage.
+  const showVerifyBanner = justSignedUp || verificationEmail !== null;
+  // Bouton « Renvoyer le mail » : uniquement quand l'erreur est « email non
+  // vérifié » (sinon hors sujet).
+  const showResend = errorCode === "auth/email-not-verified";
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (loading) return;
-    setError(null);
+    setLoginError(null, null);
+    setResendNotice(null);
     setLoading(true);
     try {
       const user = await firebaseAuthGateway.signIn({ email: email.trim(), password });
+      // Connexion réussie : on purge le brouillon (ne pas laisser email+mdp en
+      // mémoire pour la session suivante du même onglet).
+      loginDraft.email = "";
+      loginDraft.password = "";
+      loginDraft.error = null;
+      loginDraft.errorCode = null;
       const dest = user?.uid
         ? await destinationForUser(user.uid, postLoginRedirect)
         : postLoginRedirect || ROUTES.SYNTHESE;
       router.replace(dest);
     } catch (err) {
       const code = (err as { code?: string }).code ?? "";
-      setError(FIREBASE_ERROR_FR[code] ?? "Une erreur est survenue. Réessayez.");
+      // setLoginError écrit le brouillon module → l'erreur survit au remontage
+      // éventuel déclenché par le flicker signIn → signOut.
+      setLoginError(FIREBASE_ERROR_FR[code] ?? "Une erreur est survenue. Réessayez.", code);
       setLoading(false);
+    }
+  }
+
+  async function handleResend() {
+    if (resending || resendCooldown > 0) return;
+    setResending(true);
+    setResendNotice(null);
+    const result = await resendVerificationWithCredentials(email, password, firebaseAuthGateway);
+    setResending(false);
+    if (result.ok) {
+      setResendNotice("Mail renvoyé ! Vérifie ta boîte mail et tes spams.");
+      setResendCooldown(45);
+    } else {
+      setResendNotice(result.message);
     }
   }
 
@@ -115,13 +200,13 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
         <h1 className="vy-title">Connexion</h1>
         <p className="vy-subtitle">Accédez à votre tableau de bord</p>
 
-        {verificationEmail && (
+        {showVerifyBanner && (
           <div className="vy-sent" role="status">
-            <CheckCircle2 size={18} aria-hidden />
+            <MailCheck size={18} aria-hidden />
             <span>
-              Compte créé. Un email de confirmation a été envoyé à{" "}
-              <strong>{verificationEmail}</strong>. Cliquez sur le lien reçu pour
-              activer votre compte, puis connectez-vous.
+              Compte créé&nbsp;! Vérifie ta boîte mail
+              {verificationEmail ? <> (<strong>{verificationEmail}</strong>)</> : null} et
+              tes spams pour confirmer ton adresse avant de te connecter.
             </span>
           </div>
         )}
@@ -136,7 +221,7 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
               autoComplete="email"
               placeholder="vous@cabinet.fr"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => updateEmail(e.target.value)}
               required
             />
           </div>
@@ -159,7 +244,7 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
               autoComplete="current-password"
               placeholder="••••••••••"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => updatePassword(e.target.value)}
               required
             />
             <button
@@ -175,6 +260,26 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
           {error && (
             <div className="vy-error" role="alert">
               <AlertCircle size={16} aria-hidden /> {error}
+            </div>
+          )}
+
+          {showResend && (
+            <div className="vy-resend">
+              <button
+                type="button"
+                className="vy-resend-btn"
+                disabled={resending || resendCooldown > 0}
+                onClick={() => void handleResend()}
+              >
+                {resending
+                  ? "Envoi…"
+                  : resendCooldown > 0
+                    ? `Renvoyer le mail (${resendCooldown}s)`
+                    : "Renvoyer le mail de confirmation"}
+              </button>
+              {resendNotice && (
+                <p className="vy-resend-note" role="status">{resendNotice}</p>
+              )}
             </div>
           )}
 
@@ -221,6 +326,11 @@ export function VyzorLoginPage({ postLoginRedirect = "" }: { postLoginRedirect?:
         .vy-sent { display: flex; align-items: flex-start; gap: 11px; margin: 4px 0 24px; padding: 13px 15px; border-radius: 12px; background: rgba(34,197,94,0.08); border: 1px solid rgba(34,197,94,0.28); color: #bbf7d0; font-size: 13px; line-height: 1.55; }
         .vy-sent :global(svg) { flex-shrink: 0; color: #4ade80; margin-top: 1px; }
         .vy-sent strong { color: #fff; font-weight: 600; }
+        .vy-resend { margin-top: 12px; }
+        .vy-resend-btn { width: 100%; min-height: 44px; border-radius: 10px; border: 1px solid rgba(197,160,89,0.4); background: rgba(197,160,89,0.08); color: #d4af6a; font-size: 13px; font-weight: 500; font-family: inherit; cursor: pointer; transition: background 0.2s, border-color 0.2s; }
+        .vy-resend-btn:hover:not(:disabled) { background: rgba(197,160,89,0.14); border-color: rgba(197,160,89,0.6); }
+        .vy-resend-btn:disabled { opacity: 0.6; cursor: not-allowed; }
+        .vy-resend-note { margin: 8px 0 0; color: #9ca3af; font-size: 12.5px; line-height: 1.5; text-align: center; }
         .vy-submit { width: 100%; height: 50px; margin-top: 26px; border: none; border-radius: 12px; background: linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%); color: #1a1505; font-weight: 600; font-size: 15px; font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(197,160,89,0.25); transition: transform 0.15s, box-shadow 0.25s, filter 0.2s; }
         .vy-submit:hover:not(:disabled) { box-shadow: 0 0 36px rgba(197,160,89,0.4); filter: brightness(1.05); }
         .vy-submit:active:not(:disabled) { transform: scale(0.985); }

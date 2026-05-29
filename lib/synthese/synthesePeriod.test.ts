@@ -15,8 +15,13 @@ import {
   filterAnalysesByYear,
   reconcileSelectedYear,
   resolveAnalysisYear,
+  resolveYearForSource,
   SYNTHESIS_CURRENT_YEAR_KEY
 } from "@/lib/synthese/synthesePeriod";
+
+function opts(...years: number[]) {
+  return years.map((y) => ({ value: String(y), label: String(y) }));
+}
 
 function makeAnalysis(id: string, createdAt: string, fiscalYear: number | null): AnalysisRecord {
   return {
@@ -152,6 +157,53 @@ describe("reconcileSelectedYear (Règle 2 — recalage au changement de source)"
 
   it("aucune option (source vide) → ne change rien (état 'aucune donnée')", () => {
     expect(reconcileSelectedYear([], "2025")).toBe("2025");
+  });
+});
+
+describe("resolveYearForSource (restauration vs recalage — anti-race)", () => {
+  const documentsOptions = opts(2052, 2025); // [2052, 2025]
+
+  it("année mémorisée présente dans les options → restaurée (prime sur le recalage)", () => {
+    // LE cas du bug : retour sur Documents, mémorisé 2025, courant vide.
+    expect(resolveYearForSource("2025", documentsOptions, "")).toBe("2025");
+  });
+
+  it("la valeur mémorisée prime même si une valeur courante (autre source) est passée", () => {
+    // Au changement de source, `year` provient de l'ancienne source — la
+    // mémorisée doit gagner, jamais options[0].
+    expect(resolveYearForSource("2025", documentsOptions, "2026")).toBe("2025");
+  });
+
+  it("année mémorisée absente des options → recalage sur la plus récente", () => {
+    expect(resolveYearForSource("2019", documentsOptions, "")).toBe("2052");
+  });
+
+  it("aucune mémoire + sélection courante valide (même source) → conservée", () => {
+    expect(resolveYearForSource(null, documentsOptions, "2025")).toBe("2025");
+  });
+
+  it("aucune mémoire + aucune sélection valide → plus récente", () => {
+    expect(resolveYearForSource(null, documentsOptions, "")).toBe("2052");
+    expect(resolveYearForSource(null, documentsOptions, "1999")).toBe("2052");
+  });
+
+  it("aucune option (analyses pas encore chargées) → ne perd pas la mémoire", () => {
+    expect(resolveYearForSource("2025", [], "")).toBe("2025");
+    expect(resolveYearForSource(null, [], "2030")).toBe("2030");
+    expect(resolveYearForSource(null, [], "")).toBe("");
+  });
+
+  it("scénario complet du bug : Documents 2025 → Pennylane → retour Documents = 2025", () => {
+    const pennylaneOptions = opts(2026);
+    const docs = opts(2052, 2025);
+    // 1) sur Documents, mémorisé 2025 (currentSelected même source) → 2025
+    expect(resolveYearForSource(null, docs, "2025")).toBe("2025");
+    // 2) bascule Pennylane (changement de source) : mémorisé pennylane vide,
+    //    currentSelected="" → plus récente Pennylane = 2026
+    expect(resolveYearForSource(null, pennylaneOptions, "")).toBe("2026");
+    // 3) retour Documents (changement de source) : mémorisé Documents = 2025,
+    //    currentSelected="" → 2025 RESTAURÉ (et NON 2052)
+    expect(resolveYearForSource("2025", docs, "")).toBe("2025");
   });
 });
 

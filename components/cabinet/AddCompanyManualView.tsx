@@ -42,6 +42,15 @@ const FINANCE_OPTIONS: { value: FinanceLevel; label: string }[] = [
   { value: "expert", label: "Expert" },
 ];
 
+// Couleurs explicites des <option> natives : sur Windows/Chrome, le menu
+// déroulant retombe sur un fond blanc OS → texte clair invisible. On force un
+// fond sombre + texte clair de la DA (doublé par la règle globale `option`
+// dans globals.css, mais explicite ici pour garantir le rendu cross-browser).
+const OPTION_STYLE: React.CSSProperties = {
+  backgroundColor: "var(--app-card-bg)",
+  color: "var(--app-text-primary)",
+};
+
 export function AddCompanyManualView() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -257,11 +266,12 @@ export function AddCompanyManualView() {
                 placeholder="123 456 789"
                 inputMode="numeric"
                 maxLength={9}
-                className="w-full rounded-lg px-3 py-2 pr-9 font-mono text-sm outline-none"
+                className="w-full rounded-lg px-3 py-2.5 pr-9 font-mono text-sm outline-none"
                 style={{
                   border: "1px solid var(--app-border-strong)",
                   backgroundColor: "var(--app-surface-soft)",
                   color: "var(--app-text-primary)",
+                  minHeight: 44,
                 }}
               />
               {sirenLoading ? (
@@ -281,11 +291,12 @@ export function AddCompanyManualView() {
               onChange={(e) => setCompanyName(e.target.value)}
               placeholder="SARL Martin & Fils"
               maxLength={200}
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              className="w-full rounded-lg px-3 py-2.5 text-sm outline-none"
               style={{
                 border: "1px solid var(--app-border-strong)",
                 backgroundColor: "var(--app-surface-soft)",
                 color: "var(--app-text-primary)",
+                minHeight: 44,
               }}
             />
           </Field>
@@ -295,16 +306,17 @@ export function AddCompanyManualView() {
               id="sector"
               value={sector}
               onChange={(e) => setSector(e.target.value)}
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              className="w-full rounded-lg px-3 py-2.5 text-sm outline-none"
               style={{
                 border: "1px solid var(--app-border-strong)",
                 backgroundColor: "var(--app-surface-soft)",
                 color: "var(--app-text-primary)",
+                minHeight: 44,
               }}
             >
-              <option value="">—</option>
+              <option value="" style={OPTION_STYLE}>—</option>
               {SECTOR_OPTIONS.map((s) => (
-                <option key={s} value={s}>{s}</option>
+                <option key={s} value={s} style={OPTION_STYLE}>{s}</option>
               ))}
             </select>
           </Field>
@@ -314,16 +326,17 @@ export function AddCompanyManualView() {
               id="sizeCategory"
               value={sizeCategory}
               onChange={(e) => setSizeCategory(e.target.value as CompanySizeCategory | "")}
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              className="w-full rounded-lg px-3 py-2.5 text-sm outline-none"
               style={{
                 border: "1px solid var(--app-border-strong)",
                 backgroundColor: "var(--app-surface-soft)",
                 color: "var(--app-text-primary)",
+                minHeight: 44,
               }}
             >
-              <option value="">—</option>
+              <option value="" style={OPTION_STYLE}>—</option>
               {SIZE_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
+                <option key={o.value} value={o.value} style={OPTION_STYLE}>{o.label}</option>
               ))}
             </select>
           </Field>
@@ -333,16 +346,17 @@ export function AddCompanyManualView() {
               id="financeLevel"
               value={financeLevel}
               onChange={(e) => setFinanceLevel(e.target.value as FinanceLevel | "")}
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              className="w-full rounded-lg px-3 py-2.5 text-sm outline-none"
               style={{
                 border: "1px solid var(--app-border-strong)",
                 backgroundColor: "var(--app-surface-soft)",
                 color: "var(--app-text-primary)",
+                minHeight: 44,
               }}
             >
-              <option value="">Sélectionnez…</option>
+              <option value="" style={OPTION_STYLE}>Sélectionnez…</option>
               {FINANCE_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
+                <option key={o.value} value={o.value} style={OPTION_STYLE}>{o.label}</option>
               ))}
             </select>
           </Field>
@@ -414,6 +428,7 @@ export function AddCompanyManualView() {
               border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
               color: "var(--app-brand-gold-deep)",
               backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+              minHeight: 44,
             }}
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

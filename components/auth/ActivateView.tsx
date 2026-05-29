@@ -11,8 +11,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, Eye, EyeOff, Loader2, Lock } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
-import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
-import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import { ROUTES } from "@/lib/config/routes";
 import type { CompanySizeCategory, FinanceLevel } from "@/services/companies/types";
 import { SECTOR_OPTIONS } from "@/lib/onboarding/options";
@@ -157,14 +155,25 @@ export function ActivateView({ token }: { token: string }) {
         const detail = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(detail.error || "Activation impossible. Réessayez.");
       }
-      // 3) Cockpit de SA company.
-      router.replace(
-        resolvePostAuthDestination({
-          authed: true,
-          accountType: ACCOUNT_TYPES.COMPANY_OWNER,
-          onboardingComplete: true,
-        }),
-      );
+      // 3) Email de vérification — envoyé MAINTENANT (la session est encore
+      //    active) via la route maison send-verification. Le compte vient
+      //    d'être créé : aucun mail de confirmation n'avait été envoyé jusqu'ici
+      //    (cause racine du blocage : login exige un email vérifié). Best-effort
+      //    — l'écran suivant propose de toute façon de renvoyer le mail.
+      try {
+        await fetch("/api/auth/send-verification", {
+          method: "POST",
+          headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
+        });
+      } catch {
+        /* best-effort : l'écran « email à confirmer » a un bouton « Renvoyer ». */
+      }
+      // 4) On NE connecte PAS directement au cockpit (l'email n'est pas encore
+      //    vérifié → l'AuthGate éjecterait vers /login sans explication). On
+      //    affiche un écran dédié « Vérifie ta boîte mail » avec l'email à
+      //    confirmer. La session reste active : le bouton « Renvoyer » de cet
+      //    écran peut réémettre le mail sans redemander le mot de passe.
+      router.replace(`${ROUTES.EMAIL_TO_CONFIRM}?email=${encodeURIComponent(lookup.email)}`);
     } catch (err) {
       const code = (err as { code?: string }).code ?? "";
       const msg = err instanceof Error ? err.message : "Activation impossible.";

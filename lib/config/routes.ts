@@ -39,6 +39,10 @@ export const ROUTES = {
   INVITE_ACCEPT: (token: string) => `/invite/${token}`,
   // Page d'activation entreprise (création mot de passe + rattachement).
   ACTIVATE: (token: string) => `/activate?token=${encodeURIComponent(token)}`,
+  // Écran « Vérifie ta boîte mail » affiché APRÈS une activation réussie
+  // (le compte est créé mais l'email reste à confirmer avant connexion).
+  // Distinct de /verify-email (qui CONSOMME le token de confirmation).
+  EMAIL_TO_CONFIRM: "/email-a-confirmer",
 
   // ─── API ───────────────────────────────────────────────────────────────
   API_MOCK_OAUTH: "/api/mock/oauth-firm-simulate",

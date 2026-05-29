@@ -67,7 +67,9 @@ const PRIMARY_NAV: NavItem[] = [
   // clients (scopés par activeCompanyId via CompanySelector). Seul l'item
   // Portefeuille reste réservé aux firm_member.
   { id: "synthese", label: "Synthèse", icon: Sparkles, href: "/synthese" },
-  { id: "analysis", label: "Tableau de bord", icon: LayoutDashboard, href: "/analysis" },
+  // href avec ?tab= : « Tableau de bord » ouvre directement le 1er onglet.
+  // Sans ?tab=, /analysis pouvait afficher un écran sans onglet sélectionné.
+  { id: "analysis", label: "Tableau de bord", icon: LayoutDashboard, href: "/analysis?tab=creation-valeur" },
   { id: "assistant-ia", label: "Assistant IA", icon: Bot, href: "/assistant-ia" },
   { id: "etats-financiers", label: "États financiers", icon: Receipt, href: "/etats-financiers" },
   { id: "documents", label: "Documents", icon: FileText, href: "/documents" },
@@ -362,6 +364,13 @@ export function AppSidebar({
             else if (submenuKind === "financial") setFinancialSubmenuOpen((v) => !v);
           };
 
+          // « Tableau de bord » doit re-naviguer même quand il est déjà actif
+          // (clic depuis /analysis → réouvre l'onglet Création de valeur). Les
+          // autres items restent inertes sur leur page courante.
+          const allowNavWhenActive = item.id === "analysis";
+          const navClick =
+            active && !allowNavWhenActive ? undefined : () => navigateAndClose(item.href);
+
           return (
             <div key={item.id}>
               {/* Rangée avec sous-menu : 2 boutons FRÈRES (jamais imbriqués,
@@ -379,7 +388,7 @@ export function AppSidebar({
                 >
                   <button
                     type="button"
-                    onClick={active ? undefined : () => navigateAndClose(item.href)}
+                    onClick={navClick}
                     className="flex flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
                   >
                     <Icon className="h-4 w-4 shrink-0" />
@@ -403,7 +412,7 @@ export function AppSidebar({
                   icon={<Icon className="h-4 w-4" />}
                   active={active}
                   collapsed={effectiveCollapsed}
-                  onClick={active ? undefined : () => navigateAndClose(item.href)}
+                  onClick={navClick}
                 >
                   {item.label}
                 </NavRow>
