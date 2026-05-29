@@ -15,7 +15,8 @@ describe("validateRegisterCredentials", () => {
       companyName: "",
       siren: "1234",
       companySize: "",
-      sector: ""
+      sector: "",
+      usageObjectives: []
     });
 
     expect(errors.lastName).toBeDefined();
@@ -26,6 +27,7 @@ describe("validateRegisterCredentials", () => {
     expect(errors.siren).toBe("Le SIREN doit contenir exactement 9 chiffres.");
     expect(errors.companySize).toBeDefined();
     expect(errors.sector).toBeDefined();
+    expect(errors.usageObjectives).toBeDefined();
   });
 
   it("accepts strong and complete credentials", () => {
@@ -33,11 +35,12 @@ describe("validateRegisterCredentials", () => {
       lastName: "Dupont",
       firstName: "Marie",
       email: "marie@quantis.fr",
-      password: "Quantis#2026",
-      companyName: "Quantis SAS",
+      password: "Vyzor#2026",
+      companyName: "Vyzor SAS",
       siren: "123456789",
       companySize: "pme",
-      sector: "SaaS & Edition de Logiciels"
+      sector: "SaaS & Edition de Logiciels",
+      usageObjectives: ["analyser_comptes"]
     });
 
     expect(errors).toEqual({});
@@ -69,7 +72,8 @@ describe("registerWithEmailPassword", () => {
       companyName: "",
       siren: "",
       companySize: "",
-      sector: ""
+      sector: "",
+      usageObjectives: []
     });
 
     expect(result.success).toBe(false);
@@ -84,11 +88,12 @@ describe("registerWithEmailPassword", () => {
       lastName: "Dupont",
       firstName: "Marie",
       email: "marie@quantis.fr",
-      password: "Quantis#2026",
-      companyName: "Quantis SAS",
+      password: "Vyzor#2026",
+      companyName: "Vyzor SAS",
       siren: "123456789",
       companySize: "pme",
-      sector: "SaaS & Edition de Logiciels"
+      sector: "SaaS & Edition de Logiciels",
+      usageObjectives: ["analyser_comptes"]
     });
 
     expect(result).toEqual({
@@ -106,10 +111,11 @@ describe("registerWithEmailPassword", () => {
       firstName: "Marie",
       lastName: "Dupont",
       email: "marie@quantis.fr",
-      companyName: "Quantis SAS",
+      companyName: "Vyzor SAS",
       siren: "123456789",
       companySize: "pme",
-      sector: "SaaS & Edition de Logiciels"
+      sector: "SaaS & Edition de Logiciels",
+      usageObjectives: ["analyser_comptes"]
     });
   });
 
@@ -122,11 +128,12 @@ describe("registerWithEmailPassword", () => {
       lastName: "Dupont",
       firstName: "Marie",
       email: "marie@quantis.fr",
-      password: "Quantis#2026",
-      companyName: "Quantis SAS",
+      password: "Vyzor#2026",
+      companyName: "Vyzor SAS",
       siren: "123456789",
       companySize: "pme",
-      sector: "SaaS & Edition de Logiciels"
+      sector: "SaaS & Edition de Logiciels",
+      usageObjectives: ["analyser_comptes"]
     });
 
     expect(result).toEqual({

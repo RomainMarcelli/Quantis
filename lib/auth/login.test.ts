@@ -53,7 +53,7 @@ describe("loginWithEmailPassword", () => {
     const signIn = vi.fn().mockResolvedValue({
       uid: "uid-123",
       email: "user@quantis.io",
-      displayName: "User Quantis",
+      displayName: "User Vyzor",
       emailVerified: true
     });
     const gateway: LoginGateway = { signIn };
@@ -68,7 +68,7 @@ describe("loginWithEmailPassword", () => {
       user: {
         uid: "uid-123",
         email: "user@quantis.io",
-        displayName: "User Quantis",
+        displayName: "User Vyzor",
         emailVerified: true
       }
     });
@@ -100,7 +100,7 @@ describe("loginWithEmailPassword", () => {
     const gateway: LoginGateway = { signIn };
 
     const result = await loginWithEmailPassword(gateway, {
-      email: "bad-email",
+      email: "bad-email@quantis.io",
       password: "wrong-pass"
     });
 
@@ -126,7 +126,8 @@ describe("loginWithEmailPassword", () => {
     expect(result).toEqual({
       success: false,
       errors: {
-        general: "Email non verifie. Cliquez sur le lien recu par email avant de vous connecter."
+        general:
+          "Email non vérifié. Cliquez sur le lien reçu par email (Vérifiez les spams) avant de vous connecter."
       }
     });
   });

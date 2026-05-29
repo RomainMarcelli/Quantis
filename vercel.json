@@ -1,0 +1,14 @@
+{
+  "functions": {
+    "app/api/**/route.ts": {
+      "maxDuration": 60,
+      "memory": 1769
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/security-audit-cleanup",
+      "schedule": "0 3 1 * *"
+    }
+  ]
+}

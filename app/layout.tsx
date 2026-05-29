@@ -1,15 +1,38 @@
+// File: app/layout.tsx
+// Role: layout racine Next.js qui applique font, metadata et initialisation du theme global.
 import type { Metadata } from "next";
-import { Manrope } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
+import { ScrollRevealInitializer } from "@/components/ui/ScrollRevealInitializer";
+import { ThemeProvider } from "@/components/ui/ThemeProvider";
+import { ProductTourProvider } from "@/components/product-tour/ProductTourProvider";
+import { TemporalityProvider } from "@/lib/temporality/temporalityContext";
+import { ActiveCompanyProvider } from "@/lib/stores/activeCompanyStore";
+import { MobileNavProvider } from "@/lib/stores/mobileNavStore";
 import "./globals.css";
 
-const manrope = Manrope({
+const inter = Inter({
   subsets: ["latin"],
   variable: "--font-quantis"
 });
 
+const jetBrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-quantis-mono"
+});
+
 export const metadata: Metadata = {
-  title: "Quantis",
-  description: "Quantis - Financial Intelligence Platform"
+  title: "Vyzor",
+  description: "Vyzor - Plateforme d'intelligence financière",
+  icons: {
+    // Favicon transparent et recadré (le ruban remplit le cadre). SVG en
+    // primaire (net, scalable) + PNG transparent en repli compatibilité.
+    icon: [
+      { url: "/images/Logo/vyzor_ribbon_transparent.svg", type: "image/svg+xml" },
+      { url: "/images/Logo/vyzor_ribbon_transparent.png", type: "image/png", sizes: "512x512" }
+    ],
+    apple: "/images/Logo/vyzor_ribbon_transparent.png",
+    shortcut: "/images/Logo/vyzor_ribbon_transparent.png"
+  }
 };
 
 export default function RootLayout({
@@ -18,8 +41,21 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="fr">
-      <body className={manrope.variable}>{children}</body>
+    <html lang="fr" className="dark" data-theme="dark">
+      <body id="body" className={`${inter.variable} ${jetBrainsMono.variable} premium-app-shell`}>
+        <ThemeProvider>
+          <ProductTourProvider>
+            <TemporalityProvider>
+              <ActiveCompanyProvider>
+                <MobileNavProvider>
+                  <ScrollRevealInitializer />
+                  {children}
+                </MobileNavProvider>
+              </ActiveCompanyProvider>
+            </TemporalityProvider>
+          </ProductTourProvider>
+        </ThemeProvider>
+      </body>
     </html>
   );
 }
