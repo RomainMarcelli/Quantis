@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 import {
   filterAnalysesBySource,
   resolveCurrentAnalysisForSource,
+  filterAnalysesByFolder,
+  resolveDocumentsDefaultFolder,
 } from "@/lib/source/resolveSourceAnalyses";
 import type { AnalysisRecord } from "@/types/analysis";
 
@@ -192,5 +194,45 @@ describe("resolveCurrentAnalysisForSource", () => {
     const result = resolveCurrentAnalysisForSource(all, "fec", "Ancien Nom Périmé");
     // fb1 (2026-04-30) est la plus récente parmi tous les Documents.
     expect(result?.id).toBe("fb1");
+  });
+});
+
+describe("filterAnalysesByFolder (Fix C — filtrage STRICT par dossier)", () => {
+  it("Cabinet A → uniquement fa1 + u1 (les analyses de ce dossier)", () => {
+    expect(filterAnalysesByFolder(all, "Cabinet A").map((a) => a.id).sort()).toEqual(["fa1", "u1"]);
+  });
+
+  it("Cabinet B → uniquement fb1 (pas de fuite des autres dossiers)", () => {
+    expect(filterAnalysesByFolder(all, "Cabinet B").map((a) => a.id)).toEqual(["fb1"]);
+  });
+
+  it("match insensible à la casse", () => {
+    expect(filterAnalysesByFolder(all, "cabinet a").map((a) => a.id).sort()).toEqual(["fa1", "u1"]);
+  });
+
+  it("dossier inconnu → vide (PAS de fallback « tout afficher »)", () => {
+    expect(filterAnalysesByFolder(all, "Dossier Inexistant")).toEqual([]);
+  });
+
+  it("« Dossier principal » n'affiche que les analyses de ce dossier", () => {
+    // pennylane/pennylanePrev/myunisoft/odoo sont en « Dossier principal » (défaut).
+    expect(filterAnalysesByFolder(all, "Dossier principal").map((a) => a.id).sort()).toEqual(
+      ["m1", "o1", "p0", "p1"].sort()
+    );
+  });
+});
+
+describe("resolveDocumentsDefaultFolder (dossier par défaut non vide)", () => {
+  it("garde le dossier préféré s'il contient des analyses", () => {
+    expect(resolveDocumentsDefaultFolder(all, "Cabinet A")).toBe("Cabinet A");
+  });
+
+  it("préféré vide → bascule sur le dossier de l'analyse la plus récente", () => {
+    // fb1 (2026-04-30) est la plus récente de `all`.
+    expect(resolveDocumentsDefaultFolder(all, "Dossier Inexistant")).toBe("Cabinet B");
+  });
+
+  it("aucune analyse → null (l'appelant retombe sur le dossier par défaut)", () => {
+    expect(resolveDocumentsDefaultFolder([], "Dossier principal")).toBeNull();
   });
 });

@@ -285,19 +285,23 @@ export function CompanyDrawer({
                 className="vy-action vy-action-danger"
                 onClick={() => setConfirmDelete(true)}
               >
-                <Trash2 size={15} /> Supprimer l&apos;entreprise
+                <Trash2 size={15} /> Retirer du portefeuille
               </button>
             ) : (
               <div className="vy-confirm">
                 <p className="vy-confirm-txt">
-                  Retirer définitivement <strong>{company.externalCompanyName || name}</strong> du portefeuille ?
+                  Retirer <strong>{company.externalCompanyName || name}</strong> de votre
+                  portefeuille ? Le dossier disparaîtra de votre liste. Les données et
+                  l&apos;historique sont <strong>conservés</strong>, et l&apos;accès du
+                  dirigeant à son entreprise n&apos;est pas modifié. Vous pourrez le
+                  ré-ajouter plus tard.
                 </p>
                 <div className="vy-confirm-btns">
                   <button type="button" className="vy-confirm-cancel" onClick={() => setConfirmDelete(false)} disabled={deleting}>
                     Annuler
                   </button>
                   <button type="button" className="vy-confirm-yes" onClick={() => void handleDelete()} disabled={deleting}>
-                    {deleting ? <Loader2 size={14} className="vy-spin" /> : <Trash2 size={14} />} Supprimer
+                    {deleting ? <Loader2 size={14} className="vy-spin" /> : <Trash2 size={14} />} Retirer
                   </button>
                 </div>
               </div>

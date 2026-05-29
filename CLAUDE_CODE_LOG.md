@@ -1978,3 +1978,96 @@ Anti-abus : rate-limit serveur 5/15 min (429 traduit) + cooldown client 45 s.
 - **`npm run build` → ✓ exit 0** (après `rm -rf .next` : un cache obsolète faisait
   échouer `.next/dev/types/routes.d.ts`). Suite complète : 1446 passed, 14 échecs
   **pré-existants** (env Firebase + live réseau), aucune régression.
+
+
+---
+
+## Fix — page Documents : bon périmètre d'entreprise (A/B/D) (2026-05-28)
+
+Suite de l'audit AUDIT_DOCUMENTS_SCOPE. Couvre 3 des 4 recos (A, B, D ; C =
+dossiers scopés companyId, séparé). Rapport :
+`claude-code-reports/sources-synthese/FIX_DOCUMENTS_SCOPE.md`. Aucune donnée
+supprimée (retrait = soft-delete inchangé).
+
+### Fix A — fin du gate fec
+`DocumentsView` n'affichait sa liste de fichiers que si activeAccountingSource ===
+"fec". Désormais le bloc « Dossiers & fichiers » est toujours rendu et liste les
+analyses du PÉRIMÈTRE (companyId) quelle que soit la source. Nouveau helper pur
+`resolveDocumentsDisplayAnalyses` (lib/source/resolveSourceAnalyses.ts) : filtre
+par dossier uniquement si l'utilisateur en a choisi un (état folderTouched),
+sinon tout ; garde-fou anti-vide. Libellé discret quand source ≠ fec. Cliquer un
+dossier ne force plus un switch de source hors contexte fec.
+
+### Fix B — cycle de vie de activeCompanyId
+- B1 : FirmPortfolioView.removeRow réinitialise activeCompanyId si l'entreprise
+  archivée était l'active (bascule sur un dossier restant ou null) → fin des
+  fichiers fantômes.
+- B2 : AddCompanyManualView pose setActiveCompanyId(companyId) à la création.
+- B3 : garde-fou cabinet (firm_member sans activeCompanyId) sur UploadPageView +
+  ManualKpiEntryView — bandeau « Aucune entreprise active » + blocage de la
+  soumission (plus d'analyse orpheline sans companyId).
+
+### Fix D — message de retrait
+CompanyDrawer : « Retirer définitivement X… » → message honnête (soft-delete,
+données conservées, accès dirigeant inchangé, ré-ajout possible) ; libellés
+« Supprimer » → « Retirer ».
+
+### Reste au Fix C
+Dossiers (`folders`) toujours scopés userId → un dirigeant ne voit pas les
+dossiers nommés du cabinet (mais le Fix A affiche désormais ses analyses dans la
+liste par défaut). Réglage total = faire porter un companyId aux dossiers.
+
+### Validation
+- lib/source/resolveSourceAnalyses.test.ts (+6) = 28 ✓ ;
+  components/documents/documentsScope.test.tsx (nouveau) = 12 ✓ ; cabinet 13 ✓.
+  tsc fichiers source = 0 erreur.
+- **npm run build → ✓ exit 0**. Suite complète : 1464 passed, 14 échecs
+  pré-existants (identiques à avant — env Firebase + live réseau), aucune
+  régression.
+
+
+---
+
+## Fix C — dossiers scopés par entreprise (2026-05-28)
+
+Dernier lot de l'audit AUDIT_DOCUMENTS_SCOPE. Règle : (1) « Dossier principal »
+montrait tout, (2) dossier fantôme au retrait, (3) 2 entreprises → un seul dossier
+visible. Rapport : claude-code-reports/sources-synthese/FIX_DOSSIERS_PAR_ENTREPRISE.md.
+Aucune analyse/donnée supprimée (on supprime seulement l'entité dossier).
+
+### Investigation
+Dossiers (collection `folders`) = {userId, name, nameLower} sans companyId, lus
+par userId seul. Rattachement analyse→dossier par `folderName` (string), pas par
+id. Le fix précédent avait introduit folderTouched (« tout afficher ») = cause du
+problème 1.
+
+### Fix 1 — companyId sur les dossiers + migration sûre
+folderStore : FolderRecord.companyId ; createUserFolder l'écrit ;
+listUserFolders(userId, companyId?) = UNION (companyId partagé) + (legacy sans
+companyId de l'user). Migration = FALLBACK DE LECTURE, aucun backfill destructif,
+aucun dossier existant ne disparaît. Index Firestore simples (companyId==, userId==).
+
+### Fix 2 — filtrage strict (annulation folderTouched)
+lib/source : suppression de resolveDocumentsDisplayAnalyses ; ajout
+filterAnalysesByFolder (match exact, pas de fallback) + resolveDocumentsDefaultFolder
+(dossier par défaut non vide). DocumentsView : folderTouched retiré, dossiers lus
+par companyId, onglets = union (défaut + dossiers + folderName des analyses),
+create/rename/delete passent activeCompanyId. AnalysisDetailView idem.
+
+### Fix 3 — suppression du dossier au retrait
+folderStore.deleteFoldersForCompany({userId, companyId, companyName, protectedNames})
+supprime les dossiers companyId + les legacy nommés d'après l'entreprise (sauf
+« Dossier principal »), uniquement collection folders. FirmPortfolioView.removeRow
+l'appelle (best-effort) après archivage. Analyses conservées (archiveCompany
+inchangé).
+
+### Cas dirigeant réglé
+Dossiers créés après le fix portent companyId → dirigeant voit les mêmes que le
+cabinet (branche partagée). Legacy : analyses atteignables via les onglets dérivés
+des folderName.
+
+### Validation
+- resolveSourceAnalyses.test.ts = 30 ✓ ; documentsScope.test.tsx = 21 ✓ ;
+  cabinet 13 ✓ ; accountService 5 ✓. tsc source = 0 erreur.
+- **npm run build → ✓ exit 0**. Suite complète : 1475 passed, 14 échecs
+  pré-existants (identiques à avant — env Firebase + réseau), aucune régression.

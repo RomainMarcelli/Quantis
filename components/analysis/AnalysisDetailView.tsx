@@ -687,7 +687,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
       const [history, profile, persistedFolders] = await Promise.all([
         listUserAnalyses(currentUser.uid, undefined, activeCompanyId),
         getUserProfile(currentUser.uid),
-        listUserFolders(currentUser.uid)
+        listUserFolders(currentUser.uid, activeCompanyId)
       ]);
 
       setAllAnalyses(history);
@@ -771,7 +771,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
 
     try {
       // Garantit la persistance du dossier en base avant la creation d'analyse.
-      await createUserFolder(user.uid, folderName);
+      await createUserFolder(user.uid, folderName, activeCompanyId);
 
       const formData = new FormData();
       formData.append("userId", user.uid);
@@ -915,7 +915,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
 
     try {
       if (folderDialogMode === "create") {
-        await createUserFolder(user.uid, normalizedInputName);
+        await createUserFolder(user.uid, normalizedInputName, activeCompanyId);
         setCurrentFolder(normalizedInputName);
         setKnownFolders(registerKnownFolderName(normalizedInputName));
         setInfoMessage(`Dossier créé et actif : ${normalizedInputName}`);
@@ -923,7 +923,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
 
       if (folderDialogMode === "rename" && targetFolderName) {
         const movedAnalyses = await renameUserFolder(user.uid, targetFolderName, normalizedInputName);
-        await renameUserFoldersByName(user.uid, targetFolderName, normalizedInputName);
+        await renameUserFoldersByName(user.uid, targetFolderName, normalizedInputName, activeCompanyId);
 
         const remainingAnalyses = allAnalyses.filter(
           (analysisItem) => !isSameFolderName(analysisItem.folderName, targetFolderName)
@@ -947,7 +947,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
 
       if (folderDialogMode === "delete" && targetFolderName) {
         const deletedCount = await deleteUserFolderAnalyses(user.uid, targetFolderName);
-        await deleteUserFoldersByName(user.uid, targetFolderName);
+        await deleteUserFoldersByName(user.uid, targetFolderName, activeCompanyId);
 
         const remainingAnalyses = allAnalyses.filter(
           (analysisItem) => !isSameFolderName(analysisItem.folderName, targetFolderName)

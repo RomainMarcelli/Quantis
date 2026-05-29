@@ -17,6 +17,8 @@ import { AppSidebar } from "@/components/layout/AppSidebar";
 import { firebaseAuthGateway } from "@/services/auth";
 import { ROUTES } from "@/lib/config/routes";
 import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
+import { deleteFoldersForCompany } from "@/services/folderStore";
+import { DEFAULT_FOLDER_NAME } from "@/lib/folders/folderRegistry";
 import { PortfolioTable, type PortfolioCompany } from "@/components/cabinet/PortfolioTable";
 import { CompanyDrawer, type CompanyPatch } from "@/components/cabinet/CompanyDrawer";
 
@@ -28,7 +30,7 @@ type PortfolioData = {
 
 export function FirmPortfolioView() {
   const router = useRouter();
-  const { setActiveCompanyId } = useActiveCompany();
+  const { activeCompanyId, setActiveCompanyId } = useActiveCompany();
   const [data, setData] = useState<PortfolioData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [firstName, setFirstName] = useState<string | undefined>(undefined);
@@ -60,10 +62,40 @@ export function FirmPortfolioView() {
 
   // Retrait local de la ligne après archivage.
   function removeRow(companyId: string) {
+    // Nom de l'entreprise retirée (pour nettoyer aussi les dossiers legacy
+    // nommés d'après elle) — capturé AVANT de filtrer la liste.
+    const removed = data?.dossiers.find((d) => d.companyId === companyId);
+    const removedName = removed?.externalCompanyName || removed?.name || null;
+
     setData((prev) =>
       prev ? { ...prev, dossiers: prev.dossiers.filter((d) => d.companyId !== companyId), total: prev.total - 1 } : prev
     );
     setSelected(null);
+
+    // Fix 3 — supprime le(s) DOSSIER(S) d'affichage de cette entreprise (entité
+    // `folders`), SANS toucher aux analyses (collection `analyses`), qui restent
+    // en base (soft-delete des données — réversible). On protège « Dossier
+    // principal » (dossier par défaut partagé). Best-effort (folders client).
+    const uid = firebaseAuthGateway.getCurrentUser()?.uid;
+    if (uid) {
+      void deleteFoldersForCompany({
+        userId: uid,
+        companyId,
+        companyName: removedName,
+        protectedNames: [DEFAULT_FOLDER_NAME],
+      }).catch(() => {
+        /* non bloquant : le dossier disparaîtra au prochain reload via le scope companyId */
+      });
+    }
+    // Fix B1 — si l'entreprise archivée était l'entreprise ACTIVE, on
+    // réinitialise le pointeur global. Sans ça, /documents (et le cockpit)
+    // continueraient de recharger les analyses de l'entreprise archivée
+    // (« fichiers fantômes »). On bascule sur un autre dossier restant s'il y
+    // en a, sinon null (l'utilisateur ouvrira un dossier explicitement).
+    if (activeCompanyId === companyId) {
+      const remaining = data?.dossiers.filter((d) => d.companyId !== companyId) ?? [];
+      setActiveCompanyId(remaining[0]?.companyId ?? null);
+    }
   }
 
   function openCockpit(companyId: string) {
