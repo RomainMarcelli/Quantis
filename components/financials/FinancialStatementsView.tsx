@@ -14,7 +14,7 @@ import { AppHeader } from "@/components/layout/AppHeader";
 import { listUserAnalyses } from "@/services/analysisStore";
 import { getUserProfile } from "@/services/userProfileStore";
 import { useActiveDataSource } from "@/hooks/useActiveDataSource";
-import { resolveCurrentAnalysisForSource } from "@/lib/source/resolveSourceAnalyses";
+import { resolveCurrentAnalysisForSource, filterAnalysesBySource } from "@/lib/source/resolveSourceAnalyses";
 import { ActiveSourceBadge } from "@/components/source/ActiveSourceBadge";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useDelayedFlag } from "@/lib/ui/useDelayedFlag";
@@ -30,7 +30,7 @@ import { recomputeKpisForPeriod } from "@/lib/temporality/recomputeKpisForPeriod
 import { buildSyntheseYearOptions, filterAnalysesByYear } from "@/lib/synthese/synthesePeriod";
 import { ExportSyntheseButton } from "@/components/synthese/ExportSyntheseButton";
 import { downloadStatementReport } from "@/lib/reports/downloadStatementReport";
-import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
+import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import type { AnalysisRecord } from "@/types/analysis";
 import type { AuthenticatedUser } from "@/types/auth";
 
@@ -51,7 +51,8 @@ type FinancialStatementsViewProps = {
 
 export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) {
   const router = useRouter();
-  const { activeCompanyId } = useActiveCompany();
+  // Dossier effectif : dirigeant → sa company ; cabinet → dossier actif du store.
+  const activeCompanyId = useEffectiveCompanyId();
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [analyses, setAnalyses] = useState<AnalysisRecord[]>([]);
   const [fetchState, setFetchState] = useState<FetchState>("idle");
@@ -135,9 +136,16 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
     () => new Date().getFullYear(),
     [],
   );
+  // Analyses RESTREINTES à la source active — sinon le sélecteur d'année et la
+  // résolution year-scoped piocheraient dans d'autres sources (ex: rester sur
+  // Pennylane alors qu'on a basculé sur Excel). La source active pilote tout.
+  const sourceScopedAnalyses = useMemo(
+    () => filterAnalysesBySource(analyses, activeAccountingSource, activeFecFolderName),
+    [analyses, activeAccountingSource, activeFecFolderName],
+  );
   const yearOptions = useMemo(
-    () => buildSyntheseYearOptions(analyses, currentYearForOptions),
-    [analyses, currentYearForOptions],
+    () => buildSyntheseYearOptions(sourceScopedAnalyses, currentYearForOptions),
+    [sourceScopedAnalyses, currentYearForOptions],
   );
   const [selectedYearValue, setSelectedYearValue] = useState<string>("");
   useEffect(() => {
@@ -156,9 +164,11 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
     if (!baseAnalysis) return null;
     if (shouldShowTemporalityBar(baseAnalysis)) return baseAnalysis;
     if (!selectedYearValue) return baseAnalysis;
-    const filtered = filterAnalysesByYear(analyses, selectedYearValue, currentYearForOptions);
+    // On filtre par année DANS la source active (pas dans toutes les analyses),
+    // sinon on récupèrerait l'analyse d'une autre source pour la même année.
+    const filtered = filterAnalysesByYear(sourceScopedAnalyses, selectedYearValue, currentYearForOptions);
     return filtered[0] ?? baseAnalysis;
-  }, [analyses, baseAnalysis, selectedYearValue, currentYearForOptions]);
+  }, [sourceScopedAnalyses, baseAnalysis, selectedYearValue, currentYearForOptions]);
 
   // ── Analyse effective (post-recompute temporality) ──
   // Pour le mode dynamique, on recompute les mappedData/kpis sur la fenêtre

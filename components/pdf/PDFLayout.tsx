@@ -1,7 +1,7 @@
 import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { PdfReportData, PdfKpiItem, PdfScoreLevel } from "@/lib/synthese/pdfReportModel";
 
-const LOGO_PATH = "/images/LogoV3.png";
+const LOGO_PATH = "/images/Logo/vyzor_ribbon_v3.png";
 
 const C = {
   white: "#FFFFFF",

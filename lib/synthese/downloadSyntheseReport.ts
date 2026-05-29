@@ -47,7 +47,7 @@ export async function downloadSyntheseReport(input: DownloadSyntheseReportInput)
 
 function resolveLogoSrc(): string | undefined {
   if (typeof window === "undefined") return undefined;
-  return `${window.location.origin}/images/LogoV3.png`;
+  return `${window.location.origin}/images/Logo/vyzor_ribbon_v3.png`;
 }
 
 function sanitizeFileName(value: string): string {

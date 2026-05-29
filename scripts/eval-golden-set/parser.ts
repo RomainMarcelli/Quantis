@@ -315,6 +315,21 @@ export function inferMatcher(
   }
 
   // type === "required"
+  // Cas (0) : « indique que X n'est PAS disponible / absent / manquant ».
+  // L'agent répond souvent par des variantes ("je n'ai pas accès",
+  // "aucune donnée", "non disponible"...). Le matcher dédié reconnaît
+  // tous ces patterns en une passe.
+  if (
+    /\bindiqu[eé]\b.*\b(pas\s+disponible|non\s+disponible|absent|manquant|pas\s+dans|n['']?est\s+pas\s+chargée?|pas\s+chargée?|ne\s+pas\s+avoir|pas\s+avoir|sans\s+contexte)/i.test(
+      text
+    ) ||
+    /\b(reconna[iî]t|signale|précise)\b.*\b(donnée|kpi|chiffre|information|contexte)s?\b.*\b(absent|manquant|indisponible|non\s+disponible|inexistant)/i.test(
+      text
+    )
+  ) {
+    return { kind: "required_acknowledges_missing_data" };
+  }
+
   // Cas (1) : nombres / pourcentages entre parenthèses.
   const paren = text.match(/\(([^)]+)\)/);
   if (paren) {

@@ -1,11 +1,14 @@
 // app/api/analyses/route.ts
 // Route API d'orchestration d'analyse: upload, parsing, calcul KPI et réponse JSON.
 import { NextRequest, NextResponse } from "next/server";
-import { runAnalysisPipeline } from "@/services/analysisPipeline";
+import { runAnalysisPipeline, DocumentNotConformError } from "@/services/analysisPipeline";
 import { detectSupportedUploadType } from "@/services/parsers/fileParser";
 import type { UploadedBinaryFile } from "@/services/parsers/fileParser";
 import { enforceRouteRateLimit } from "@/lib/server/rateLimit";
 import { safeLogSecurityEventFromRequest } from "@/lib/server/securityAudit";
+import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
+import { CompanyAccessError, requireCompanyAccess } from "@/services/auth/requireCompanyAccess";
+import { computeUploadHash, findDuplicateAnalysis } from "@/services/analyses/analysisDedupStore";
 
 export const runtime = "nodejs";
 
@@ -34,34 +37,63 @@ export async function POST(request: NextRequest) {
     return rateLimitedResponse;
   }
 
+  // D1 — auth serveur obligatoire. Le userId est dérivé du Bearer token
+  // Firebase vérifié côté serveur : il ne provient JAMAIS du body / formData.
+  let userId: string;
+  try {
+    userId = await requireAuthenticatedUser(request);
+  } catch (error) {
+    if (error instanceof AuthenticationError) {
+      await safeLogSecurityEventFromRequest(request, {
+        source: "api",
+        eventType: "upload_validation_failed",
+        statusCode: error.status,
+        userId: null,
+        message: "Upload refusé: authentification requise."
+      });
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   try {
     const contentType = request.headers.get("content-type") ?? "";
-    let userId: string;
     let folderName: string;
+    let companyId: string | null;
     let companySize: string | null;
     let sector: string | null;
     let source: "dashboard" | "analysis" | "upload" | "manual";
     let storageFiles: StorageFileRef[] = [];
     let formDataFiles: File[] = [];
+    // Forçage : l'utilisateur a confirmé "Analyser quand même" après un blocage
+    // de conformité (document non conforme). Skip la validation côté pipeline.
+    let force = false;
+    // Remplacement : l'utilisateur a confirmé "Remplacer" après un doublon
+    // détecté. Bypass la vérification de doublon (le client écrasera l'existant).
+    let replace = false;
 
     if (contentType.includes("application/json")) {
       const body = await request.json();
-      userId = String(body.userId ?? "");
       folderName = String(body.folderName ?? "").trim() || "Dossier principal";
+      companyId = body.companyId ? String(body.companyId).trim() || null : null;
       companySize = body.companySize ? String(body.companySize).trim() : null;
       sector = body.sector ? String(body.sector).trim() : null;
       const sourceRaw = String(body.source ?? "").trim();
       source = sourceRaw === "analysis" || sourceRaw === "upload" || sourceRaw === "manual" ? sourceRaw : "dashboard";
       storageFiles = Array.isArray(body.storageFiles) ? body.storageFiles : [];
+      force = body.force === true || body.force === "true";
+      replace = body.replace === true || body.replace === "true";
     } else {
       const formData = await request.formData();
-      userId = String(formData.get("userId") ?? "");
       folderName = String(formData.get("folderName") ?? "").trim() || "Dossier principal";
+      companyId = String(formData.get("companyId") ?? "").trim() || null;
       companySize = String(formData.get("companySize") ?? "").trim() || null;
       sector = String(formData.get("sector") ?? "").trim() || null;
       const sourceRaw = String(formData.get("source") ?? "").trim();
       source = sourceRaw === "analysis" || sourceRaw === "upload" || sourceRaw === "manual" ? sourceRaw : "dashboard";
       formDataFiles = formData.getAll("files").filter((f): f is File => f instanceof File);
+      force = String(formData.get("force") ?? "").trim() === "true";
+      replace = String(formData.get("replace") ?? "").trim() === "true";
 
       const storageFilesRaw = formData.get("storageFiles");
       if (typeof storageFilesRaw === "string") {
@@ -71,15 +103,18 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (!userId) {
-      await safeLogSecurityEventFromRequest(request, {
-        source: "api",
-        eventType: "upload_validation_failed",
-        statusCode: 400,
-        userId: null,
-        message: "Upload refusé: userId manquant."
-      });
-      return NextResponse.json({ error: "Le champ userId est obligatoire." }, { status: 400 });
+    // D3 — si un companyId est ciblé, on vérifie l'accès en frontière
+    // (les deux chemins : owner OU membre du cabinet propriétaire) avant de
+    // scoper l'analyse à ce dossier.
+    if (companyId) {
+      try {
+        await requireCompanyAccess(userId, companyId);
+      } catch (error) {
+        if (error instanceof CompanyAccessError) {
+          return NextResponse.json({ error: error.message }, { status: error.status });
+        }
+        throw error;
+      }
     }
 
     if (!formDataFiles.length && !storageFiles.length) {
@@ -139,12 +174,45 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // ─── Déduplication par hash de contenu (AVANT conformité et calcul KPI) ──
+    // C'est la vérification la moins coûteuse : si c'est un doublon, on s'arrête
+    // immédiatement (pas de parsing, pas d'appel Claude Vision, pas de KPI).
+    // Le hash se calcule sur le buffer brut → faisable dès la réception.
+    const fileHash = computeUploadHash(binaryFiles.map((f) => f.buffer));
+    if (!replace) {
+      const duplicate = await findDuplicateAnalysis({ userId, companyId, fileHash });
+      if (duplicate) {
+        await safeLogSecurityEventFromRequest(request, {
+          source: "api",
+          eventType: "upload_validation_failed",
+          statusCode: 409,
+          userId,
+          message: "Doublon détecté: contenu déjà analysé.",
+          metadata: { existingAnalysisId: duplicate.id, companyId, fileHash }
+        });
+        return NextResponse.json(
+          {
+            error: "duplicate_document",
+            existingAnalysisId: duplicate.id,
+            existingAnalysisName: duplicate.name,
+            existingAnalysisDate: duplicate.date,
+            canReplace: true
+          },
+          { status: 409 }
+        );
+      }
+    }
+
     const analysisDraft = await runAnalysisPipeline({
       userId,
       folderName,
+      companyId: companyId ?? undefined,
       files: binaryFiles,
+      force,
       uploadContext: { companySize, sector, source }
     });
+    // Empreinte de contenu persistée avec l'analyse (sert aux futurs dédups).
+    analysisDraft.fileHash = fileHash;
 
     await safeLogSecurityEventFromRequest(request, {
       source: "api",
@@ -164,7 +232,28 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ analysisDraft }, { status: 200 });
   } catch (error) {
-    const userId = "unknown";
+    // Document non conforme (prévisionnel / hors sujet) → 422 structuré,
+    // contournable via "Analyser quand même" (force=true). PAS une erreur 500.
+    if (error instanceof DocumentNotConformError) {
+      await safeLogSecurityEventFromRequest(request, {
+        source: "api",
+        eventType: "upload_validation_failed",
+        statusCode: 422,
+        userId,
+        message: `Document non conforme: ${error.verdict.detectedType ?? "inconnu"}`,
+        metadata: { detectedType: error.verdict.detectedType, signals: error.verdict.signals }
+      });
+      return NextResponse.json(
+        {
+          error: "document_not_conform",
+          reason: error.verdict.reason,
+          detectedType: error.verdict.detectedType,
+          canForce: true
+        },
+        { status: 422 }
+      );
+    }
+
     await safeLogSecurityEventFromRequest(request, {
       source: "api",
       eventType: "upload_analysis_failed",

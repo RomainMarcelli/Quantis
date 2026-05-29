@@ -3,11 +3,15 @@
 "use client";
 
 import { type FormEvent, useEffect, useState } from "react";
-import { AlertTriangle, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, LogOut, Trash2, Upload, X } from "lucide-react";
+import { MobilePageBurger, MobilePageNavDrawer } from "@/components/layout/MobilePageNav";
 import { useRouter } from "next/navigation";
+import { CompanyInfoCard } from "@/components/account/CompanyInfoCard";
 import { FeedbackToast } from "@/components/ui/FeedbackToast";
 import { VyzorLogo } from "@/components/ui/VyzorLogo";
 import { VyzorSelect } from "@/components/ui/VyzorSelect";
+import { ACCOUNT_TYPES } from "@/lib/config/account-types";
+import { useAccountType } from "@/hooks/useAccountType";
 import { useTheme } from "@/hooks/useTheme";
 import { deleteAccountData, updateAccountProfile } from "@/lib/account/account";
 import { clearLocalAnalysisHint } from "@/lib/analysis/analysisAvailability";
@@ -40,6 +44,11 @@ type AccountViewProps = {
 export function AccountView({ fromAnalysis = false }: AccountViewProps) {
   const router = useRouter();
   const { isDark } = useTheme();
+  const { accountType } = useAccountType();
+  // Dirigeant : ses infos entreprise vivent sur le doc Company (source unique,
+  // éditable via CompanyInfoCard). On masque alors les champs entreprise du
+  // profil legacy pour éviter deux sources divergentes.
+  const isCompanyOwner = accountType === ACCOUNT_TYPES.COMPANY_OWNER;
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -297,13 +306,33 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
   }
 
   return (
-    <section className="premium-analysis-root relative space-y-6 overflow-hidden rounded-2xl p-4 md:p-8">
+    <section className="premium-analysis-root relative space-y-4 overflow-hidden rounded-2xl p-3 sm:space-y-6 md:p-8">
       <div className="noise-overlay" aria-hidden="true" />
       <div className="spotlight" aria-hidden="true" />
       {toast ? <FeedbackToast type={toast.type} message={toast.message} /> : null}
 
-      <header className="precision-card relative z-10 rounded-2xl p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Drawer de navigation mobile. */}
+      <MobilePageNavDrawer />
+
+      {/* Mobile : burger (ouvre la nav) + bouton retour, compact, en haut à gauche. */}
+      <div className="relative z-10 flex items-center gap-2 lg:hidden">
+        <MobilePageBurger />
+        <button
+          type="button"
+          onClick={() => router.back()}
+          className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+            isDark
+              ? "border-white/20 bg-white/5 text-white/80 hover:bg-white/10"
+              : "border-black/15 bg-white text-black/80 hover:bg-black/5"
+          }`}
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Retour
+        </button>
+      </div>
+
+      <header className="precision-card relative z-10 rounded-2xl p-4 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           {/* Branding: logo agrandi et mieux encadré pour un rendu net dans le header compte. */}
           <div className="flex items-center gap-3">
             <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/20 bg-black/30 shadow-[0_8px_20px_rgba(0,0,0,0.35)]">
@@ -315,12 +344,14 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
             </div>
           </div>
 
-          {/* Hiérarchie d'actions: retour (primaire) puis déconnexion (secondaire risque). */}
-          <div className="flex items-center gap-2">
+          {/* Actions desktop (lg+) inchangées. Sur mobile : "Retour" est en
+              haut de page, l'accès upload (gold) est sous le texte ci-dessous,
+              et "Se déconnecter" est descendu dans la zone sensible. */}
+          <div className="hidden flex-wrap items-center gap-2 lg:flex">
             <button
               type="button"
               onClick={() => router.back()}
-              className={`rounded-xl border px-3.5 py-1.5 text-xs font-medium transition ${
+              className={`whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
                 isDark
                   ? "border-white/20 bg-white/5 text-white/80 hover:bg-white/10"
                   : "border-black/15 bg-white text-black/80 hover:bg-black/5"
@@ -331,14 +362,14 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
             <button
               type="button"
               onClick={() => router.push(fromAnalysis ? "/analysis" : "/documents")}
-              className="btn-gold-premium rounded-xl px-3.5 py-1.5 text-xs font-semibold transition"
+              className="btn-gold-premium whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-semibold transition"
             >
               {fromAnalysis ? "Retour à l’analyse" : "Aller à l’upload"}
             </button>
             <button
               type="button"
               onClick={handleLogout}
-              className={`rounded-xl border px-3.5 py-1.5 text-xs font-medium transition ${
+              className={`whitespace-nowrap rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
                 isDark
                   ? "border-rose-400/30 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20"
                   : "border-rose-700/50 bg-rose-100 text-rose-900 hover:bg-rose-200"
@@ -350,8 +381,25 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
         </div>
 
         <h1 className="mt-1 text-2xl font-semibold text-white">Profil utilisateur</h1>
-        <p className="mt-2 text-sm text-white/75">Mettez à jour vos informations entreprise et personnelles.</p>
+        <p className="mt-2 text-sm text-white/75">
+          {isCompanyOwner
+            ? "Mettez à jour vos informations personnelles."
+            : "Mettez à jour vos informations entreprise et personnelles."}
+        </p>
+
+        {/* Mobile : accès upload/analyse en GOLD, placé sous le texte. */}
+        <button
+          type="button"
+          onClick={() => router.push(fromAnalysis ? "/analysis" : "/documents")}
+          className="btn-gold-premium mt-4 inline-flex w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-semibold transition lg:hidden"
+        >
+          <Upload className="h-4 w-4" />
+          {fromAnalysis ? "Retour à l’analyse" : "Aller à l’upload"}
+        </button>
       </header>
+
+      {/* Dirigeant : carte entreprise adossée au doc Company (source unique). */}
+      {isCompanyOwner ? <CompanyInfoCard /> : null}
 
       <section className="precision-card relative z-10 rounded-2xl p-5">
         <div className="grid gap-4 md:grid-cols-2">
@@ -362,72 +410,78 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
             disabled
             hint="L’email est géré par Firebase Auth."
           />
-          <Field
-            label="SIREN"
-            value={siren}
-            onChange={(value) => setSiren(value.replace(/\D/g, "").slice(0, 9))}
-            error={errors.siren}
-          />
+          {!isCompanyOwner ? (
+            <Field
+              label="SIREN"
+              value={siren}
+              onChange={(value) => setSiren(value.replace(/\D/g, "").slice(0, 9))}
+              error={errors.siren}
+            />
+          ) : null}
           <Field label="Nom" value={lastName} onChange={setLastName} error={errors.lastName} />
           <Field label="Prénom" value={firstName} onChange={setFirstName} error={errors.firstName} />
-          <Field
-            label="Nom de l’entreprise"
-            value={companyName}
-            onChange={setCompanyName}
-            error={errors.companyName}
-          />
+          {!isCompanyOwner ? (
+            <>
+              <Field
+                label="Nom de l’entreprise"
+                value={companyName}
+                onChange={setCompanyName}
+                error={errors.companyName}
+              />
 
-          <SelectField
-            label="Taille de l’entreprise"
-            value={companySize}
-            onChange={(value) => setCompanySize(value as CompanySizeValue | "")}
-            options={COMPANY_SIZE_OPTIONS.map((item) => ({
-              value: item.value,
-              label: `${item.label} - ${item.range}`
-            }))}
-            placeholder="Choisir une taille"
-            error={errors.companySize}
-          />
+              <SelectField
+                label="Taille de l’entreprise"
+                value={companySize}
+                onChange={(value) => setCompanySize(value as CompanySizeValue | "")}
+                options={COMPANY_SIZE_OPTIONS.map((item) => ({
+                  value: item.value,
+                  label: `${item.label} - ${item.range}`
+                }))}
+                placeholder="Choisir une taille"
+                error={errors.companySize}
+              />
 
-          <label className="block">
-            <span className="mb-1.5 block text-sm font-medium text-white/85">Secteur</span>
-            <VyzorSelect
-              value={sector}
-              onChange={(value) => {
-                setSector(value);
-                if (value !== OTHER_SECTOR_OPTION_VALUE) {
-                  setCustomSector("");
-                }
-              }}
-              placeholder="Choisir un secteur"
-              options={[
-                ...SECTOR_OPTIONS.map((item) => ({ value: item, label: item })),
-                { value: OTHER_SECTOR_OPTION_VALUE, label: OTHER_SECTOR_OPTION_VALUE }
-              ]}
-            />
-            {sector === OTHER_SECTOR_OPTION_VALUE ? (
-              <div className="quantis-input relative mt-2 px-3 py-2">
-                <input
-                  value={customSector}
-                  onChange={(event) => setCustomSector(event.target.value)}
-                  className="w-full border-0 bg-transparent pr-8 text-sm text-white outline-none"
-                  placeholder="Précisez votre secteur d'activité"
+              <label className="block">
+                <span className="mb-1.5 block text-sm font-medium text-white/85">Secteur</span>
+                <VyzorSelect
+                  value={sector}
+                  onChange={(value) => {
+                    setSector(value);
+                    if (value !== OTHER_SECTOR_OPTION_VALUE) {
+                      setCustomSector("");
+                    }
+                  }}
+                  placeholder="Choisir un secteur"
+                  options={[
+                    ...SECTOR_OPTIONS.map((item) => ({ value: item, label: item })),
+                    { value: OTHER_SECTOR_OPTION_VALUE, label: OTHER_SECTOR_OPTION_VALUE }
+                  ]}
                 />
-                {customSector ? (
-                  <button
-                    type="button"
-                    onClick={() => setCustomSector("")}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-white/60 transition hover:bg-white/10 hover:text-white"
-                    aria-label="Effacer le secteur"
-                    title="Effacer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                {sector === OTHER_SECTOR_OPTION_VALUE ? (
+                  <div className="quantis-input relative mt-2 px-3 py-2">
+                    <input
+                      value={customSector}
+                      onChange={(event) => setCustomSector(event.target.value)}
+                      className="w-full border-0 bg-transparent pr-8 text-sm text-white outline-none"
+                      placeholder="Précisez votre secteur d'activité"
+                    />
+                    {customSector ? (
+                      <button
+                        type="button"
+                        onClick={() => setCustomSector("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-white/60 transition hover:bg-white/10 hover:text-white"
+                        aria-label="Effacer le secteur"
+                        title="Effacer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
                 ) : null}
-              </div>
-            ) : null}
-            {errors.sector ? <span className="mt-1 block text-sm text-rose-300">{errors.sector}</span> : null}
-          </label>
+                {errors.sector ? <span className="mt-1 block text-sm text-rose-300">{errors.sector}</span> : null}
+              </label>
+            </>
+          ) : null}
         </div>
 
         <div className="mt-5">
@@ -455,27 +509,45 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
           Vous pouvez supprimer uniquement vos statistiques d&apos;analyse ou supprimer totalement le compte.
         </p>
 
-        <div className="mt-4 flex flex-wrap gap-3">
+        {/* Mobile : boutons empilés pleine largeur (harmonie), avec la
+            déconnexion descendue ici (1er bouton). Desktop : en ligne comme
+            avant, sans la déconnexion (restée dans le header). */}
+        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          {/* Mobile only : Se déconnecter (descendu du header). */}
           <button
             type="button"
-            className={`rounded-xl border px-4 py-2 text-sm font-medium transition ${
+            onClick={handleLogout}
+            className={`inline-flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition lg:hidden ${
+              isDark
+                ? "border-white/20 bg-white/5 text-white/85 hover:bg-white/10"
+                : "border-black/15 bg-white text-black/80 hover:bg-black/5"
+            }`}
+          >
+            <LogOut className="h-4 w-4" />
+            Se déconnecter
+          </button>
+          <button
+            type="button"
+            className={`inline-flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition sm:w-auto ${
               isDark
                 ? "border-rose-400/30 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20"
                 : "border-rose-700/50 bg-rose-100 text-rose-900 hover:bg-rose-200"
             }`}
             onClick={() => setDeleteMode("data")}
           >
+            <Trash2 className="h-4 w-4" />
             Supprimer mes statistiques
           </button>
           <button
             type="button"
-            className={`rounded-xl border px-4 py-2 text-sm font-medium transition ${
+            className={`inline-flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium transition sm:w-auto ${
               isDark
                 ? "border-rose-500/40 bg-black/20 text-rose-200 hover:bg-rose-500/20"
                 : "border-rose-800/60 bg-rose-100 text-rose-900 hover:bg-rose-200"
             }`}
             onClick={() => setDeleteMode("account")}
           >
+            <Trash2 className="h-4 w-4" />
             Supprimer mon compte
           </button>
         </div>

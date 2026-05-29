@@ -16,6 +16,11 @@ import { firebaseAuthGateway } from "@/services/auth";
 
 type SyncTriggerButtonProps = {
   connectionId: string;
+  /** Dossier (Company) actif — transmis à /api/sync/trigger pour valider
+   *  l'accès via requireCompanyAccess (chemin membre du cabinet). Sans lui,
+   *  la route retombe sur la 1re Company POSSÉDÉE du user → 404 pour un
+   *  cabinet qui accède au dossier via le firm sans le posséder. */
+  companyId?: string | null;
   /** Disabled exterieur (ex. : tuile en cours d'édition). Pas un état
    *  bloquant pour l'utilisateur — un sync en erreur reste retentable. */
   disabled?: boolean;
@@ -35,6 +40,7 @@ type ToastState = {
 
 export function SyncTriggerButton({
   connectionId,
+  companyId = null,
   disabled = false,
   onSyncSucceeded,
   label = "Synchroniser maintenant",
@@ -65,7 +71,7 @@ export function SyncTriggerButton({
           "Content-Type": "application/json",
           Authorization: `Bearer ${idToken}`,
         },
-        body: JSON.stringify({ connectionId }),
+        body: JSON.stringify(companyId ? { connectionId, companyId } : { connectionId }),
       });
       if (response.status === 429) {
         setToast({

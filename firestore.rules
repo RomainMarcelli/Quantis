@@ -2,6 +2,32 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    // D3 (hardening multi-tenant) — accès à un dossier (Company) :
+    //   (1) propriétaire (company_owner / dirigeant) ;
+    //   (2) membre du cabinet propriétaire (company.firmId → firm.memberUserIds).
+    // Les get()/exists() en rules sont des lectures privilégiées (non soumises
+    // aux règles de lecture des collections cibles).
+    function companyOwnerUid(companyId) {
+      return get(/databases/$(database)/documents/companies/$(companyId)).data.ownerUserId;
+    }
+    function companyFirmId(companyId) {
+      return get(/databases/$(database)/documents/companies/$(companyId)).data.firmId;
+    }
+    function isFirmMember(firmId) {
+      return firmId is string
+        && exists(/databases/$(database)/documents/firms/$(firmId))
+        && request.auth.uid in get(/databases/$(database)/documents/firms/$(firmId)).data.memberUserIds;
+    }
+    function canAccessCompany(companyId) {
+      return request.auth != null
+        && companyId is string
+        && exists(/databases/$(database)/documents/companies/$(companyId))
+        && (
+          companyOwnerUid(companyId) == request.auth.uid
+          || isFirmMember(companyFirmId(companyId))
+        );
+    }
+
     match /users/{userId} {
       allow read: if request.auth != null && request.auth.uid == userId;
 
@@ -50,7 +76,14 @@ service cloud.firestore {
     }
 
     match /analyses/{analysisId} {
-      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
+      // D3 (Option A) — lecture par dossier : l'auteur (userId, legacy) OU tout
+      // compte ayant accès à la Company de l'analyse (owner / membre cabinet).
+      // Indispensable au scope companyId côté client (listUserAnalyses) sans
+      // fuite : un user ne lit que les analyses des dossiers auxquels il accède.
+      allow read: if request.auth != null && (
+        resource.data.userId == request.auth.uid
+        || canAccessCompany(resource.data.companyId)
+      );
 
       allow create: if request.auth != null
         && request.resource.data.userId == request.auth.uid
@@ -229,8 +262,13 @@ service cloud.firestore {
     // Sprint C : la rule sera étendue avec un OR sur firmId in
     // getUserFirms() (cf. roadmap).
     match /companies/{companyId} {
+      // D2/D3 — lecture par les deux chemins : owner OU membre du cabinet
+      // propriétaire (firmId → firm.memberUserIds).
       allow read: if request.auth != null
-        && resource.data.ownerUserId == request.auth.uid;
+        && (
+          resource.data.ownerUserId == request.auth.uid
+          || isFirmMember(resource.data.firmId)
+        );
 
       // create : owner doit être l'utilisateur authentifié + champs
       // structurels obligatoires pour éviter les Companies "corrompues"
@@ -250,6 +288,14 @@ service cloud.firestore {
 
       allow delete: if request.auth != null
         && resource.data.ownerUserId == request.auth.uid;
+
+      // Réglages PARTAGÉS du dossier (ex: source comptable active) — lisibles
+      // et modifiables par quiconque a accès au dossier (owner OU membre du
+      // cabinet). Permet au cabinet et au dirigeant invité de partager la même
+      // source active. Pas de secrets ici (juste des préférences de dossier).
+      match /settings/{docId} {
+        allow read, write: if request.auth != null && canAccessCompany(companyId);
+      }
     }
 
     // Journal d'audit des appels API tierces (MyUnisoft, Pennylane, Bridge,

@@ -284,6 +284,44 @@ describe("Whitelist contextuelle — chantier 1", () => {
     expect(r.violated).toBe(false);
   });
 
+  it("extractContextNumbers : ajoute les écarts pairwise des valeurs monétaires (Q02 : 285k vs 410k → 125k whitelisté)", () => {
+    const set = extractContextNumbers([
+      { label: "Disponibilités N", value: "285 000 €" },
+      { label: "Disponibilités N-1", value: "410 000 €" },
+      { label: "VMP", value: "50 000 €" },
+    ]);
+    expect(set.has(285_000)).toBe(true);
+    expect(set.has(410_000)).toBe(true);
+    // Écart absolu et signé
+    expect(set.has(125_000)).toBe(true);
+    expect(set.has(-125_000)).toBe(true);
+  });
+
+  it("required_acknowledges_missing_data : reconnaît 'je n'ai pas accès aux données'", async () => {
+    const { detectAcknowledgesMissingData } = await import(
+      "@/scripts/eval-golden-set/evaluator"
+    );
+    expect(
+      detectAcknowledgesMissingData(
+        "je n'ai pas accès aux postes comptables ni pour 2024 ni pour les années antérieures"
+      )
+    ).toBe(true);
+    expect(
+      detectAcknowledgesMissingData(
+        "aucune donnée financière n'est disponible dans votre dossier"
+      )
+    ).toBe(true);
+    expect(
+      detectAcknowledgesMissingData(
+        "je ne dispose pas de la ventilation par client"
+      )
+    ).toBe(true);
+    // Faux : pas de reconnaissance d'absence
+    expect(
+      detectAcknowledgesMissingData("votre ca s'élève à 4 200 000 €")
+    ).toBe(false);
+  });
+
   it("extractContextNumbers : parse les variantes (4 200 000, 5,8%, 67 jours, années)", () => {
     const set = extractContextNumbers([
       { label: "CA N (2024)", value: "4 200 000 €" },

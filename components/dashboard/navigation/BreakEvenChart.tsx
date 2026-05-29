@@ -89,13 +89,31 @@ function BreakEvenChartComponent({ model, isDark }: BreakEvenChartProps) {
         />
       </div>
 
-      <BreakEvenChartCanvas
-        model={model}
-        isDark={isDark}
-        instanceId={`${chartId}-inline`}
-        heightClass={INLINE_HEIGHT_CLASS}
-        onOpenFullscreen={() => setIsFullscreenOpen(true)}
-      />
+      {/* Desktop/tablette : chart inline. Mobile : le chart serait trop
+          cramé (marges d'axes larges) → on affiche un bouton clair qui ouvre
+          la vue plein écran (déjà existante), bien plus lisible. */}
+      <div className="hidden md:block">
+        <BreakEvenChartCanvas
+          model={model}
+          isDark={isDark}
+          instanceId={`${chartId}-inline`}
+          heightClass={INLINE_HEIGHT_CLASS}
+          onOpenFullscreen={() => setIsFullscreenOpen(true)}
+        />
+      </div>
+
+      <button
+        type="button"
+        onClick={() => setIsFullscreenOpen(true)}
+        className={`flex w-full items-center justify-center gap-2 rounded-2xl border px-4 py-3.5 text-sm font-medium transition md:hidden ${
+          isDark
+            ? "border-quantis-gold/30 bg-quantis-gold/10 text-quantis-gold hover:bg-quantis-gold/20"
+            : "border-amber-500/40 bg-amber-50 text-amber-700 hover:bg-amber-100"
+        }`}
+      >
+        <Maximize2 className="h-4 w-4" />
+        Afficher le graphique du point mort
+      </button>
 
       <BreakEvenFullscreenModal
         isOpen={isFullscreenOpen}

@@ -170,10 +170,14 @@ export async function buildAndPersistAnalysisFromSync(
   // ─── 5. Construire l'AnalysisDraft ───────────────────────────────────────
   const fiscalYear = options.periodEnd.getFullYear();
   const folderName = options.folderName?.trim() || `Sync ${connection.provider}`;
+  // L'analyse hérite du companyId de la connexion (dossier rattaché) si le
+  // caller n'en fournit pas — sinon elle serait créée sans companyId et
+  // invisible dans la Synthèse du dossier (qui filtre par companyId, D3).
+  const resolvedCompanyId = options.companyId ?? connection.companyId;
 
   const draft: AnalysisDraft = {
     userId: options.userId,
-    ...(options.companyId ? { companyId: options.companyId } : {}),
+    ...(resolvedCompanyId ? { companyId: resolvedCompanyId } : {}),
     folderName,
     createdAt: new Date().toISOString(),
     fiscalYear,

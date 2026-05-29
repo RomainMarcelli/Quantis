@@ -380,6 +380,43 @@ describe("buildSystemPrompt — garde-fous et format", () => {
     expect(idxFormat).toBeGreaterThan(idxMulti);
   });
 
+  it("contient la section exhaustivite_chiffres avec les 5 règles (A→E)", () => {
+    const prompt = buildSystemPrompt({
+      analysis: buildAnalysis(),
+      kpiId: null,
+      userLevel: "intermediate",
+    });
+    expect(prompt).toContain("<exhaustivite_chiffres>");
+    // Règle A — variation en valeur ET en pourcentage
+    expect(prompt).toMatch(/Règle A/);
+    expect(prompt).toMatch(/valeur absolue ET en pourcentage/i);
+    expect(prompt).toMatch(/40%\s+contre\s+41%/);
+    // Règle B — valeurs annuelles complètes
+    expect(prompt).toMatch(/Règle B/);
+    expect(prompt).toMatch(/chaque valeur annuelle/i);
+    expect(prompt).toMatch(/CAGR/);
+    // Règle C — UNE seule priorité
+    expect(prompt).toMatch(/Règle C/);
+    expect(prompt).toMatch(/UNE\s+seule\s+priorité/);
+    // Règle D — rappel du périmètre lors d'un refus
+    expect(prompt).toMatch(/Règle D/);
+    expect(prompt).toMatch(/données financières et le pilotage économique/i);
+    // Règle E — structure de réponse type quand données manquantes
+    expect(prompt).toMatch(/Règle E/);
+    expect(prompt).toMatch(/Données manquantes/i);
+    expect(prompt).toMatch(/action concrète/i);
+  });
+
+  it("contient le pattern 'Votre priorité n°1' pour les multi-questions avec priorisation", () => {
+    const prompt = buildSystemPrompt({
+      analysis: buildAnalysis(),
+      kpiId: null,
+      userLevel: "intermediate",
+    });
+    expect(prompt).toContain("## Votre priorité n°1");
+    expect(prompt).toMatch(/Ensuite,\s+en\s+parallèle/);
+  });
+
   it("ne laisse fuiter aucun chiffre quand il n'y a pas d'analyse", () => {
     const prompt = buildSystemPrompt({
       analysis: null,

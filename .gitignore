@@ -69,3 +69,5 @@ claude-code-reports/
 
 # Reports générés par scripts/eval-golden-set
 scripts/eval-golden-set/reports/
+
+/docs/audits/ai

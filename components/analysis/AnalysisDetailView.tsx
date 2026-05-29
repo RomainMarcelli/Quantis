@@ -65,7 +65,7 @@ import { firebaseAuthGateway } from "@/services/auth";
 import { persistPendingAnalysisForUser } from "@/services/pendingAnalysisSync";
 import { getUserProfile } from "@/services/userProfileStore";
 import { useTemporality } from "@/lib/temporality/temporalityContext";
-import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
+import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import { recomputeKpisForPeriod } from "@/lib/temporality/recomputeKpisForPeriod";
 import { computePreviousPeriod } from "@/lib/temporality/computePreviousPeriod";
 import { computeAvailableRange, shouldShowTemporalityBar } from "@/lib/temporality/availableRange";
@@ -73,7 +73,11 @@ import { TemporalityBar } from "@/components/temporality/TemporalityBar";
 import { StaticYearBar } from "@/components/temporality/StaticYearBar";
 import { ActiveSourceBadge } from "@/components/source/ActiveSourceBadge";
 import { useActiveDataSource } from "@/hooks/useActiveDataSource";
-import { resolveCurrentAnalysisForSource } from "@/lib/source/resolveSourceAnalyses";
+import { useSourceScopedYear } from "@/hooks/useSourceScopedYear";
+import {
+  filterAnalysesBySource,
+  resolveCurrentAnalysisForSource
+} from "@/lib/source/resolveSourceAnalyses";
 import type { AnalysisDraft, AnalysisRecord } from "@/types/analysis";
 import type { AuthenticatedUser } from "@/types/auth";
 import {
@@ -181,7 +185,8 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
 
   // Scope multi-tenant — déclaré tôt pour pouvoir être utilisé dans les
   // useEffect plus bas (loadDashboardData filtre par activeCompanyId).
-  const { activeCompanyId } = useActiveCompany();
+  // Dossier effectif : dirigeant → sa company ; cabinet → dossier actif du store.
+  const activeCompanyId = useEffectiveCompanyId();
 
   // L'onglet Trésorerie n'apparaît que si LES TROIS conditions sont vraies :
   //   1. l'utilisateur a activé Bridge via le toggle de /documents
@@ -217,14 +222,25 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialTabFromQuery]);
+
+  // Garde-fou onglet par défaut : arriver sur /analysis SANS ?tab= normalise
+  // l'URL vers ?tab=creation-valeur (URL cohérente + onglet toujours
+  // sélectionné, plus d'écran sans contenu). On ne touche pas /analysis/[id].
+  useEffect(() => {
+    if (isDocumentsView || analysisId) return;
+    if (!initialTabFromQuery) {
+      router.replace(`/analysis?tab=${DEFAULT_ANALYSIS_TAB}`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialTabFromQuery, isDocumentsView, analysisId]);
   // Phase 4 — modale "Nouveau tableau de bord" pour créer un dashboard custom.
   const [createDashboardOpen, setCreateDashboardOpen] = useState(false);
   // Modale "Télécharger le rapport" — choix synthèse vs sélection multi-tableaux.
   const [dashboardReportOpen, setDashboardReportOpen] = useState(false);
   // Phase 4 — liste des dashboards custom de l'utilisateur (CRUD Firestore).
   const userDashboards = useUserDashboards(user?.uid ?? null);
-  // Le select du menu pilote l'année d'analyse affichée dans le dashboard.
-  const [selectedDashboardYear, setSelectedDashboardYear] = useState<string>("");
+  // L'année du dashboard est gérée par useSourceScopedYear (déclaré plus bas,
+  // après dashboardYearOptions) : scoping par source + mémorisation durable.
   // currentFolder = sous-sélection locale dans la vue Documents (liste des
   // fichiers d'un dossier). Distinct de `activeFecFolderName` (Firestore) qui
   // est l'éventuel folder utilisé comme source active du dashboard. Initialisé
@@ -384,11 +400,45 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
     return () => window.removeEventListener(SEARCH_NAVIGATE_EVENT, onSearchNavigate as EventListener);
   }, []);
 
-  const dashboardYearOptions = useMemo(
-    () => buildSyntheseYearOptions(allAnalyses, currentCalendarYear),
-    [allAnalyses, currentCalendarYear]
+  // Analyses de la SOURCE ACTIVE uniquement — aligné sur /synthese (filtre
+  // unifié partagé filterAnalysesBySource). Le DASHBOARD (KPI + badge de
+  // source) doit refléter la source active réelle (Pennylane si Pennylane est
+  // actif), pas la dernière analyse uploadée. Les listes de fichiers/dossiers
+  // ci-dessous restent, elles, basées sur `allAnalyses` (gestion documentaire).
+  const sourceAnalyses = useMemo(
+    () =>
+      activeAccountingSource
+        ? filterAnalysesBySource(allAnalyses, activeAccountingSource, activeFecFolderName)
+        : [],
+    [allAnalyses, activeAccountingSource, activeFecFolderName]
   );
 
+  // Règle 1 (cf. FIX_ANNEE_PAR_SOURCE) — années du sélecteur = celles de la
+  // source active uniquement.
+  const dashboardYearOptions = useMemo(
+    () => buildSyntheseYearOptions(sourceAnalyses, currentCalendarYear),
+    [sourceAnalyses, currentCalendarYear]
+  );
+
+  // Exercice sélectionné : scoping PAR SOURCE + mémorisé durablement (partagé
+  // avec /synthese). Restaure l'année de la source au changement de source,
+  // recale sur la plus récente si absente. Le sélecteur d'exercice n'est affiché
+  // que pour les sources statiques (Documents) ; pour Pennylane, c'est la
+  // TemporalityBar qui pilote la période → l'année est sans objet mais reste
+  // mémorisée par source sans interférence.
+  const [selectedDashboardYear, setSelectedDashboardYear] = useSourceScopedYear(
+    activeAccountingSource,
+    dashboardYearOptions
+  );
+
+  // Liasse du dashboard, filtrée par source + année sélectionnée.
+  const sourceAnalysesByYear = useMemo(
+    () => filterAnalysesByYear(sourceAnalyses, selectedDashboardYear, currentCalendarYear),
+    [sourceAnalyses, selectedDashboardYear, currentCalendarYear]
+  );
+
+  // Filtrage par année sur TOUTES les analyses — conservé pour la gestion
+  // documentaire (liste de fichiers par dossier), indépendante de la source.
   const analysesFilteredByYear = useMemo(
     () => filterAnalysesByYear(allAnalyses, selectedDashboardYear, currentCalendarYear),
     [allAnalyses, selectedDashboardYear, currentCalendarYear]
@@ -470,7 +520,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
           ? DEFAULT_ANALYSIS_TAB
           : (pendingSearchTarget.section as DashboardTestTabId);
       if (targetTab !== activeDashboardTab) {
-        setActiveDashboardTab(targetTab);
+        selectDashboardTab(targetTab);
         return;
       }
     }
@@ -485,18 +535,39 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
     });
   }, [pendingSearchTarget, isDocumentsView, activeDashboardTab, analysis?.id, loadingAnalysis]);
 
-  useEffect(() => {
-    // Le filtre d'année revient sur une valeur valide quand la liste d'options change.
-    if (!dashboardYearOptions.length) {
-      return;
-    }
+  // Le recalage de l'année (valeur valide quand la liste d'options change) est
+  // désormais géré par useSourceScopedYear (Règle 2) — plus d'effet local ici.
 
-    if (!dashboardYearOptions.some((option) => option.value === selectedDashboardYear)) {
-      setSelectedDashboardYear(dashboardYearOptions[0].value);
-    }
-  }, [dashboardYearOptions, selectedDashboardYear]);
-
+  // ── Sélection de la liasse du DASHBOARD (vue /analysis) ──────────────────
+  // Alignée sur /synthese : filtrée par SOURCE active + année sélectionnée. Le
+  // badge de source et les KPI reflètent ainsi la source réelle (Pennylane,
+  // Documents…), pas la dernière analyse uploadée. Le changement de source
+  // (sélecteur header) se propage ici via `activeAccountingSource`.
   useEffect(() => {
+    if (isDocumentsView) return; // la vue Documents garde sa logique par dossier
+    if (analysisId) return; // /analysis/[id] : analyse explicite, ne pas écraser
+    if (!allAnalyses.length) return;
+    if (!activeAccountingSource) return; // source pas encore résolue (évite un flash)
+    const resolved = resolveCurrentAnalysisForSource(
+      sourceAnalysesByYear,
+      activeAccountingSource,
+      activeFecFolderName
+    );
+    setAnalysis((prev) => (prev && resolved && prev.id === resolved.id ? prev : resolved));
+  }, [
+    isDocumentsView,
+    analysisId,
+    allAnalyses,
+    activeAccountingSource,
+    activeFecFolderName,
+    sourceAnalysesByYear
+  ]);
+
+  // ── Sélection par DOSSIER (vue Documents uniquement) ─────────────────────
+  // Logique historique conservée pour la vue documentaire (navigation par
+  // dossier). N'intervient PAS sur /analysis (gérée par l'effet source ci-dessus).
+  useEffect(() => {
+    if (!isDocumentsView) return;
     if (!allAnalyses.length) {
       return;
     }
@@ -543,17 +614,11 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
     }
   }, [analysis, analysesFilteredByYear, analysesInCurrentFolder, allAnalyses, currentFolder]);
 
-  useEffect(() => {
-    // Brief 09/06/2026 : lors d'un changement d'analyse, on respecte le
-    // tab choisi via l'URL (?tab=<id> poussé par la sidebar globale depuis
-    // Synthèse / Documents). Sans ça, le clic sur "Investissement" depuis
-    // /synthese arrivait sur /analysis?tab=investissement-bfr puis le
-    // chargement de l'analyse écrasait le state pour retomber sur
-    // "Création de valeur".
-    setActiveDashboardTab(
-      (initialTabFromQuery as DashboardTestTabId | null) ?? DEFAULT_ANALYSIS_TAB
-    );
-  }, [analysis?.id, initialTabFromQuery]);
+  // NB : l'onglet n'est PLUS réinitialisé au changement d'analyse/source.
+  // L'URL `?tab=` est la source de vérité (mise à jour à chaque sélection
+  // d'onglet via `selectDashboardTab`) et l'effet de sync `initialTabFromQuery`
+  // ci-dessus suffit. Réinitialiser ici sur `analysis?.id` remettait l'onglet
+  // sur « Création de valeur » dès qu'on changeait de source (bug corrigé).
 
   const folderNames = useMemo(() => {
     const set = new Set<string>();
@@ -666,10 +731,20 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
         );
       }
 
-      selected = selected ?? history[0];
+      // Fallback : seulement s'il n'y a PAS de source active (état transitoire
+      // avant résolution Firestore). Si une source est active mais sans analyse
+      // résolue, on laisse null — l'effet de sélection source-scoped (vue
+      // /analysis) gérera l'état, sans afficher par erreur une analyse d'une
+      // autre source (ex. la dernière uploadée Documents alors que Pennylane est
+      // actif → badge faux).
+      if (!selected && !activeAccountingSource) {
+        selected = history[0] ?? null;
+      }
 
       setAnalysis(selected);
-      setCurrentFolder(normalizeFolderName(selected.folderName));
+      if (selected) {
+        setCurrentFolder(normalizeFolderName(selected.folderName));
+      }
       // Note: on n'écrit PLUS dans le localStorage legacy "active folder" —
       // l'écriture Firestore se fait explicitement via le toggle binaire de
       // /documents (cf. useActiveDataSource).
@@ -682,7 +757,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
     }
   }
 
-  async function handleUploadFiles(files: File[]) {
+  async function handleUploadFiles(files: File[], force = false, replace = false) {
     if (!user || !files.length) {
       return;
     }
@@ -702,14 +777,64 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
       formData.append("userId", user.uid);
       formData.append("folderName", folderName);
       formData.append("source", "analysis");
+      if (force) formData.append("force", "true");
+      if (replace) formData.append("replace", "true");
       files.forEach((file) => formData.append("files", file));
 
+      // D1 — /api/analyses exige le Bearer token (userId dérivé du token).
+      const idToken = await firebaseAuthGateway.getIdToken();
       const response = await fetch("/api/analyses", {
         method: "POST",
+        headers: idToken ? { Authorization: `Bearer ${idToken}` } : {},
         body: formData
       });
 
-      const payload = (await response.json()) as { analysisDraft?: AnalysisDraft; error?: string; detail?: string };
+      const payload = (await response.json()) as {
+        analysisDraft?: AnalysisDraft;
+        error?: string;
+        reason?: string;
+        detectedType?: string;
+        detail?: string;
+        existingAnalysisId?: string;
+        existingAnalysisName?: string;
+        existingAnalysisDate?: string;
+      };
+
+      // 409 = doublon (contenu déjà analysé) → proposer le remplacement.
+      if (response.status === 409 && payload.error === "duplicate_document") {
+        setUploading(false);
+        const existingDate = payload.existingAnalysisDate
+          ? new Date(payload.existingAnalysisDate).toLocaleDateString("fr-FR")
+          : "une date inconnue";
+        const confirmed = window.confirm(
+          `Ce fichier a déjà été analysé le ${existingDate} sous le nom « ${payload.existingAnalysisName ?? "Analyse"} ».\n\n` +
+            "Remplacer l'analyse existante ? Elle sera recalculée et écrasée (pas de doublon)."
+        );
+        if (confirmed) {
+          try {
+            if (payload.existingAnalysisId) {
+              await deleteUserAnalysisById(user.uid, payload.existingAnalysisId);
+            }
+          } catch (err) {
+            console.warn("[analysis] suppression de l'analyse existante (remplacement) échouée", err);
+          }
+          await handleUploadFiles(files, false, true);
+        }
+        return;
+      }
+
+      // 422 = document non conforme → proposer le forçage via confirmation.
+      if (response.status === 422 && payload.error === "document_not_conform") {
+        setUploading(false);
+        const confirmed = window.confirm(
+          `${payload.reason ?? "Ce document ne semble pas être des comptes sociaux réels."}\n\nAnalyser quand même ? Les KPI pourraient être faussés.`
+        );
+        if (confirmed) {
+          await handleUploadFiles(files, true);
+        }
+        return;
+      }
+
       if (!response.ok || !payload.analysisDraft) {
         throw new Error(payload.detail ?? payload.error ?? "Le traitement du fichier a échoué.");
       }
@@ -980,8 +1105,20 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
     void handleSubmitFolderDialog();
   }
 
-  function handleFinancialTabChange(nextTab: DashboardTestTabId) {
+  // Sélection d'onglet (action utilisateur) : met à jour le state ET l'URL
+  // `?tab=`. Garder l'URL synchronisée fait que refresh/partage/retour
+  // conservent l'onglet, et que le changement de source ne réinitialise plus
+  // l'onglet (l'effet de sync lit `?tab=`). Depuis /analysis on `replace`
+  // (pas d'entrée d'historique en trop) ; depuis une autre page (vue partagée)
+  // on `push` vers /analysis.
+  function selectDashboardTab(nextTab: DashboardTestTabId) {
     setActiveDashboardTab(nextTab);
+    const href = `/analysis?tab=${encodeURIComponent(nextTab)}`;
+    if (typeof window !== "undefined" && window.location.pathname === "/analysis") {
+      router.replace(href);
+    } else {
+      router.push(href);
+    }
   }
 
   function onInputFilesSelected(fileList: FileList | null) {
@@ -1198,21 +1335,16 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
                     }))
                   ],
                   activeId: activeDashboardTab,
+                  // Sélection d'onglet → state + URL `?tab=` (cf.
+                  // selectDashboardTab : replace sur /analysis, push sinon).
                   onSelectItem: (id) => {
-                    setActiveDashboardTab(id as DashboardTestTabId);
-                    // Si on est déjà sur /analysis, on met juste à jour le
-                    // state (pas de navigation). Sinon (sécurité depuis
-                    // Documents qui partage cette vue), on push avec le tab
-                    // en query pour que la page cible ouvre la bonne section.
-                    if (window.location.pathname !== "/analysis") {
-                      router.push(`/analysis?tab=${encodeURIComponent(id)}`);
-                    }
+                    selectDashboardTab(id as DashboardTestTabId);
                   },
                   onCreate: user ? () => setCreateDashboardOpen(true) : undefined,
                   onDelete: async (id) => {
                     await userDashboards.deleteDashboard(id);
                     if (activeDashboardTab === id) {
-                      setActiveDashboardTab(DEFAULT_ANALYSIS_TAB);
+                      selectDashboardTab(DEFAULT_ANALYSIS_TAB);
                     }
                   }
                 }
@@ -1473,7 +1605,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
                   setCreateDashboardOpen(false);
                   if (newId) {
                     // Bascule directement sur le nouveau dashboard fraîchement créé.
-                    setActiveDashboardTab(newId as DashboardTestTabId);
+                    selectDashboardTab(newId as DashboardTestTabId);
                   }
                 }}
               />

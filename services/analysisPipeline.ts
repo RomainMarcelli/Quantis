@@ -17,6 +17,7 @@ import { mapLlmDataToMappedFinancialData } from "@/services/pdf-analysis/llmData
 import { extractFinancialsFromPdf } from "@/services/pdf-analysis/claudeVisionExtractor";
 import { parseFec } from "@/services/parsers/fecParser";
 import { sanitizeMappedData } from "@/services/kpiSanitizer";
+import { validateDocumentConformity, type ConformityVerdict } from "@/services/documentConformity";
 import { aggregateEntriesToParsedFinancialData } from "@/services/integrations/aggregations/pcgAggregator";
 import { buildDailyAccounting } from "@/services/integrations/aggregations/dailyAccountingBuilder";
 import { buildBalanceSheetSnapshot } from "@/services/integrations/aggregations/balanceSheetSnapshotBuilder";
@@ -27,10 +28,29 @@ import type {
   NormalizedTrialBalanceEntry,
 } from "@/types/connectors";
 
+/**
+ * Erreur levée quand un document uploadé n'est pas un compte social réel
+ * (prévisionnel, business plan, document hors sujet). Portée par la route
+ * /api/analyses → renvoie un 422 structuré (et non un 500). Contournable via
+ * le flag `force` (l'utilisateur confirme "Analyser quand même").
+ */
+export class DocumentNotConformError extends Error {
+  readonly verdict: ConformityVerdict;
+  constructor(verdict: ConformityVerdict) {
+    super(verdict.reason ?? "Document non conforme.");
+    this.name = "DocumentNotConformError";
+    this.verdict = verdict;
+  }
+}
+
 export async function runAnalysisPipeline(params: {
   userId: string;
   folderName: string;
+  // D3 — dossier ciblé : scope multi-tenant de l'analyse produite.
+  companyId?: string;
   files: UploadedBinaryFile[];
+  /** Si true, on saute la validation de conformité (forçage utilisateur). */
+  force?: boolean;
   uploadContext?: {
     companySize?: string | null;
     sector?: string | null;
@@ -58,6 +78,10 @@ export async function runAnalysisPipeline(params: {
   let parserVersion: "v1" | "v2" = "v1";
   let extractedRawText = "";
   let v2FiscalYear: number | null = null;
+  // Signaux de classification (Partie 1 — Claude Vision). Hoistés hors du bloc
+  // ANTHROPIC_API_KEY pour être disponibles au point de validation plus bas.
+  let documentType: string | null = null;
+  let documentTypeConfidence: number | null = null;
 
   if (pdfFiles.length > 0) {
     const pdfFile = pdfFiles[0]!;
@@ -68,6 +92,12 @@ export async function runAnalysisPipeline(params: {
       try {
         console.log(`[Pipeline] V2 Claude Vision — ${pdfFile.name}`);
         const visionResult = await extractFinancialsFromPdf(pdfBuffer, pdfFile.name);
+
+        // Classification de conformité — disponible même si le score
+        // d'extraction est trop bas pour adopter le V2 (la nature du document
+        // est indépendante de la qualité d'extraction des chiffres).
+        documentType = visionResult.documentType ?? null;
+        documentTypeConfidence = visionResult.documentTypeConfidence ?? null;
 
         if (visionResult.success && visionResult.data && visionResult.confidenceScore >= 0.4) {
           documentAiMappedData = mapLlmDataToMappedFinancialData(visionResult.data);
@@ -153,6 +183,49 @@ export async function runAnalysisPipeline(params: {
     );
   }
 
+  // ─── Validation de conformité (avant tout calcul KPI) ─────────────────
+  // Bloque les prévisionnels / business plans / docs hors sujet, sauf si
+  // l'utilisateur a explicitement forcé (force=true).
+  {
+    const validationFiscalYear =
+      v2FiscalYear ??
+      (() => {
+        const ys = parsedData
+          .map((item) => item.fiscalYear)
+          .filter((y): y is number => y !== null && y <= 2030);
+        return ys.length > 0 ? Math.max(...ys) : null;
+      })();
+    // Texte de conformité = texte PDF V1 (Document AI) + texte des autres
+    // parsers (Excel/CSV : noms d'onglets + libellés de cellules). Sans ça, un
+    // business plan Excel passait faute de signal lexical (le Signal A Claude
+    // ne couvre que le PDF Vision).
+    const conformityRawText = [
+      extractedRawText,
+      ...parsedData.map((item) => item.rawText ?? ""),
+    ]
+      .filter((t) => t.trim().length > 0)
+      .join("\n");
+    const verdict = validateDocumentConformity({
+      documentType: documentType ?? undefined,
+      documentTypeConfidence: documentTypeConfidence ?? undefined,
+      rawText: conformityRawText,
+      mappedData,
+      fiscalYear: validationFiscalYear ?? undefined,
+    });
+    if (!verdict.ok) {
+      if (params.force) {
+        console.warn(
+          `[analysisPipeline] Document non conforme FORCÉ par l'utilisateur — type=${verdict.detectedType} signals=[${verdict.signals.join(", ")}]`
+        );
+      } else {
+        console.warn(
+          `[analysisPipeline] Document bloqué (non conforme) — type=${verdict.detectedType} signals=[${verdict.signals.join(", ")}]`
+        );
+        throw new DocumentNotConformError(verdict);
+      }
+    }
+  }
+
   const kpis = computeKpis(mappedData);
   const quantisScore = calculateVyzorScore(kpis);
   const facts = mapMappedDataToFinancialFacts(mappedData);
@@ -176,6 +249,7 @@ export async function runAnalysisPipeline(params: {
 
   return {
     userId: params.userId,
+    companyId: params.companyId,
     folderName: params.folderName,
     createdAt: new Date().toISOString(),
     fiscalYear,
@@ -228,7 +302,9 @@ async function runFecPipeline(
   params: {
     userId: string;
     folderName: string;
+    companyId?: string;
     files: UploadedBinaryFile[];
+    force?: boolean;
     uploadContext?: {
       companySize?: string | null;
       sector?: string | null;
@@ -277,6 +353,27 @@ async function runFecPipeline(
       sanitizationWarnings
     );
   }
+  // Validation de conformité — un FEC est par nature un grand-livre réel
+  // (faible risque de prévisionnel), mais on applique le même garde-fou par
+  // cohérence (défense en profondeur). Pas de texte/classification Claude ici
+  // → seuls les signaux structurels (année future) peuvent jouer.
+  {
+    const fecFiscalYear = periodEnd.getFullYear();
+    const verdict = validateDocumentConformity({ mappedData, fiscalYear: fecFiscalYear });
+    if (!verdict.ok) {
+      if (params.force) {
+        console.warn(
+          `[analysisPipeline:fec] Document non conforme FORCÉ — type=${verdict.detectedType} signals=[${verdict.signals.join(", ")}]`
+        );
+      } else {
+        console.warn(
+          `[analysisPipeline:fec] Document bloqué (non conforme) — type=${verdict.detectedType} signals=[${verdict.signals.join(", ")}]`
+        );
+        throw new DocumentNotConformError(verdict);
+      }
+    }
+  }
+
   const kpis = computeKpis(mappedData);
   const quantisScore = calculateVyzorScore(kpis);
   const facts = mapMappedDataToFinancialFacts(mappedData);
@@ -296,6 +393,7 @@ async function runFecPipeline(
 
   return {
     userId: params.userId,
+    companyId: params.companyId,
     folderName: params.folderName,
     createdAt: new Date().toISOString(),
     fiscalYear,

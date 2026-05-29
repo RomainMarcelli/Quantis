@@ -10,7 +10,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, X } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Sparkles, X } from "lucide-react";
 import {
   clampLeverDelta,
   computeDynamicLeverBounds,
@@ -355,9 +355,9 @@ export function SimulationToggleButton({
         type="button"
         onClick={() => setOpen(true)}
         data-vyzor-simulate
-        className="inline-flex items-center gap-2 rounded-xl border border-quantis-gold/30 bg-quantis-gold/10 px-4 py-2 text-xs font-semibold text-quantis-gold transition hover:bg-quantis-gold/20"
+        className="inline-flex items-center justify-center gap-2 rounded-xl border border-quantis-gold/30 bg-quantis-gold/10 px-4 py-2 text-xs font-semibold text-quantis-gold transition hover:bg-quantis-gold/20"
       >
-        <span aria-hidden>✨</span>
+        <Sparkles className="h-3.5 w-3.5" aria-hidden />
         Simuler un scénario
       </button>
     );

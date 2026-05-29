@@ -4,8 +4,9 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Check, ShieldCheck, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ShieldCheck, Sparkles } from "lucide-react";
 import { VyzorLogo } from "@/components/ui/VyzorLogo";
+import { MobilePageBurger, MobilePageNavDrawer } from "@/components/layout/MobilePageNav";
 import { FeedbackToast } from "@/components/ui/FeedbackToast";
 import { firebaseAuthGateway } from "@/services/auth";
 import type { AuthenticatedUser } from "@/types/auth";
@@ -112,34 +113,54 @@ export function PricingView() {
     <section className="relative z-10 mx-auto w-full max-w-6xl space-y-6">
       {toast ? <FeedbackToast type={toast.type} message={toast.message} /> : null}
 
+      {/* Drawer de navigation mobile. */}
+      <MobilePageNavDrawer />
+
+      {/* Mobile : burger (ouvre la nav) + bouton retour, en haut à gauche. */}
+      <div className="flex items-center gap-2 lg:hidden">
+        <MobilePageBurger />
+        <button
+          type="button"
+          onClick={() => router.push("/analysis")}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-xs font-medium text-white/85 transition-colors hover:bg-white/10"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Retour
+        </button>
+      </div>
+
       <header className="precision-card rounded-2xl p-5 md:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-3">
-              <VyzorLogo withText={false} size={28} />
+              {/* Logo masqué sur mobile (demande user — bloc allégé). */}
+              <div className="hidden lg:block">
+                <VyzorLogo withText={false} size={28} />
+              </div>
               <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-white/70">
                 Pricing
               </span>
             </div>
-            <h1 className="mt-3 text-3xl font-semibold text-white md:text-4xl">
+            <h1 className="mt-3 text-4xl font-semibold text-white md:text-4xl">
               {"Offres "}
               <span className="text-quantis-gold">Vyzor</span>
             </h1>
-            <p className="mt-2 text-sm text-white/65">
+            <p className="mt-2 text-base text-white/70 md:text-sm md:text-white/65">
               {"Choisissez le niveau adapté à votre cadence de pilotage financier."}
             </p>
-            <div className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/20 px-2.5 py-1.5 text-xs text-white/70">
+            <div className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-black/20 px-2.5 py-1.5 text-sm text-white/75 md:text-xs md:text-white/70">
               <ShieldCheck className="h-3.5 w-3.5 text-quantis-gold" />
               {"Paiement non actif pour le moment (mode démonstration)."}
             </div>
           </div>
 
+          {/* Desktop : bouton retour conservé dans le bloc. */}
           <button
             type="button"
             onClick={() => router.push("/analysis")}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm font-medium text-white/85 transition-colors hover:bg-white/10"
+            className="hidden items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-sm font-medium text-white/85 transition-colors hover:bg-white/10 lg:inline-flex"
           >
-            {"Retour à l’analyse"}
+            {"Retour"}
             <ArrowRight className="h-4 w-4" />
           </button>
         </div>

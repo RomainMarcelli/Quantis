@@ -775,6 +775,21 @@ body {
   color: #f4f7fb;
 }
 
+/* Lisibilité des <option> natives — correctif global.
+   Sur Windows/Chrome, le menu déroulant natif retombe sur un fond blanc OS ;
+   si le <select> force un texte clair (DA sombre), les options deviennent
+   invisibles (blanc sur blanc). On impose donc des couleurs DA explicites à
+   toutes les <option>, en dark ET en light. */
+option {
+  background-color: #111622;
+  color: #f4f7fb;
+}
+
+:root[data-theme="light"] option {
+  background-color: #ffffff;
+  color: #1e293b;
+}
+
 .quantis-select-trigger {
   display: flex;
   width: 100%;

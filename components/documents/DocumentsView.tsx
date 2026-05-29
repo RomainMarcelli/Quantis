@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   FileText,
@@ -22,6 +22,7 @@ import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useDelayedFlag } from "@/lib/ui/useDelayedFlag";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { DEFAULT_FOLDER_NAME } from "@/lib/folders/folderRegistry";
+import { resolveDocumentsFolderToActivate } from "@/lib/source/resolveSourceAnalyses";
 import {
   readSidebarCollapsedPreference,
   writeSidebarCollapsedPreference
@@ -33,8 +34,7 @@ import { AccountingDetailsPanel } from "@/components/documents/AccountingDetails
 import { BankingDetailsPanel } from "@/components/documents/BankingDetailsPanel";
 import { ConnectSourceModal } from "@/components/documents/ConnectSourceModal";
 import { SourceSwitchConfirmModal } from "@/components/documents/SourceSwitchConfirmModal";
-import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
-import { useInvitedByFirm } from "@/hooks/useInvitedByFirm";
+import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import type { ProviderId } from "@/components/integrations/AccountingConnectionWizard";
 import type { AccountingSource } from "@/types/dataSources";
 import type { ConnectionDto } from "@/app/api/integrations/connections/route";
@@ -71,12 +71,10 @@ type DeleteFolderConfirm = {
 
 export function DocumentsView() {
   const router = useRouter();
-  const { activeCompanyId } = useActiveCompany();
-  // Brief 17/05/2026 : un company_owner créé via invitation cabinet
-  // (users/{uid}.invitedByFirmId) ne peut PAS ajouter de nouvelle connexion
-  // — son cabinet gère ça pour lui. On garde la vue read-only des données
-  // déjà connectées + bannière explicative.
-  const { isInvitedByFirm } = useInvitedByFirm();
+  // Dossier effectif : dirigeant → sa company ; cabinet → dossier actif du store.
+  const activeCompanyId = useEffectiveCompanyId();
+  // Une entreprise (company_owner), même invitée par un cabinet, peut connecter
+  // elle-même ses propres sources (upload Excel/FEC, Pennylane company, etc.).
   const [user, setUser] = useState<AuthenticatedUser | null>(() => firebaseAuthGateway.getCurrentUser());
   const [loading, setLoading] = useState(true);
   // Loader visible uniquement si le chargement dépasse 400 ms — évite le flash.
@@ -203,6 +201,40 @@ export function DocumentsView() {
     void loadData();
   }, [loadData]);
 
+  // Retour OAuth Pennylane Company (?pennylane_oauth=success&connection_id=...) :
+  // la connexion a été rattachée à CE dossier par le callback. On active la
+  // source + on lance une sync scopée (companyId requis : un cabinet n'OWN pas
+  // le dossier, l'accès passe par le firm) puis on nettoie l'URL. Attend que le
+  // dossier soit résolu (activeCompanyId) pour ne pas 404 sur sync/trigger.
+  const oauthHandledRef = useRef(false);
+  useEffect(() => {
+    if (oauthHandledRef.current || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("pennylane_oauth") !== "success") return;
+    if (!activeCompanyId) return; // attend la résolution du dossier
+    oauthHandledRef.current = true;
+    const connectionId = params.get("connection_id");
+    window.history.replaceState({}, "", window.location.pathname);
+    void (async () => {
+      try {
+        await setActiveAccountingSource("pennylane");
+        if (connectionId) {
+          const idToken = await firebaseAuthGateway.getIdToken();
+          if (idToken) {
+            await fetch("/api/sync/trigger", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+              body: JSON.stringify({ connectionId, companyId: activeCompanyId }),
+            });
+          }
+        }
+        await loadData();
+      } catch {
+        /* best-effort : la connexion est créée, l'user peut sync manuellement */
+      }
+    })();
+  }, [activeCompanyId, setActiveAccountingSource, loadData]);
+
   const folderItems = useMemo(() => {
     return folderNames.map((name) => ({
       name,
@@ -250,6 +282,16 @@ export function DocumentsView() {
     setDialog({ isOpen: false, mode: "create", targetName: "" });
     if (activeFolder.toLowerCase() === oldName.toLowerCase()) {
       setActiveFolder(newName);
+    }
+    // Correctif 3 — si la source Documents pointait sur l'ancien nom de dossier,
+    // on réaligne activeFecFolderName vers le nouveau nom. Sans ça, le pointeur
+    // persisté reste périmé (le garde-fou du filtre rattrape le cas, mais on
+    // évite ici le mismatch durable à la source).
+    if (
+      activeAccountingSource === "fec" &&
+      (activeFolderName ?? "").toLowerCase() === oldName.toLowerCase()
+    ) {
+      void setActiveAccountingSource("fec", newName);
     }
     void loadData();
   }
@@ -317,10 +359,6 @@ export function DocumentsView() {
   }
 
   function handleAccountingTileClick(target: AccountingSource | "tiime") {
-    // Invited company_owner : aucune action de connexion (le cabinet gère).
-    // On laisse les tuiles cliquables visuellement pour pas casser l'UI, mais
-    // l'ouverture du wizard est no-op. La bannière explique pourquoi.
-    if (isInvitedByFirm) return;
     // Cas spécial : Tiime (TIIME_VISIBLE=true). Pas une source comptable
     // active — on ouvre simplement le step "Bientôt disponible" du wizard
     // (cf. brief 14/05/2026 — la tuile sert juste à recueillir des
@@ -354,8 +392,23 @@ export function DocumentsView() {
       setPendingSwitch({ target, targetLabel: labels[target] });
       return;
     }
-    // Pour FEC : on prend le folder courant (activeFolder) comme sélection.
-    void setActiveAccountingSource(target, target === "fec" ? activeFolder : null);
+    // Pour FEC : on lie la source à un dossier qui contient EFFECTIVEMENT des
+    // analyses Documents (sinon la synthèse serait vide — cf. bug
+    // activeFecFolderName périmé). On ne pose plus aveuglément activeFolder
+    // (état UI au défaut « Dossier principal »).
+    void setActiveAccountingSource(
+      target,
+      target === "fec" ? resolveFecFolderToActivate() : null
+    );
+  }
+
+  // Choisit le dossier à associer à la source « Documents » lors de sa
+  // (ré)activation, en privilégiant le dossier sélectionné dans la sidebar
+  // (`activeFolder`) s'il contient des analyses. Helper PARTAGÉ avec le
+  // sélecteur de source du header (lib/source) → même garantie anti-bug
+  // synthèse vide partout.
+  function resolveFecFolderToActivate(): string | null {
+    return resolveDocumentsFolderToActivate(analyses, activeFolder);
   }
 
   async function confirmPendingSwitch() {
@@ -366,8 +419,6 @@ export function DocumentsView() {
   }
 
   function handleBankingTileClick() {
-    // Invited company_owner : pas d'ajout de connexion bancaire (cf. above).
-    if (isInvitedByFirm) return;
     const state = tileStateForBanking();
     if (state === "active") {
       void setActiveBankingSource(null);
@@ -515,27 +566,6 @@ export function DocumentsView() {
             d'onboarding entre Source comptable, Source bancaire (phase 2)
             et Dossiers & fichiers (phase 3 conditionnelle FEC). */}
         <div className="space-y-8">
-          {/* Bannière "vue dirigeant invité" — affichée seulement si
-              users/{uid}.invitedByFirmId est set. La connexion est pilotée
-              par le cabinet, l'utilisateur consulte mais ne modifie pas. */}
-          {isInvitedByFirm ? (
-            <div
-              className="rounded-2xl p-4 text-sm"
-              style={{
-                backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 8%)",
-                border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 30%)",
-                color: "var(--app-text-secondary)",
-              }}
-            >
-              <strong style={{ color: "var(--app-brand-gold-deep)" }}>
-                Connexion gérée par votre cabinet.
-              </strong>{" "}
-              Vos données comptables sont synchronisées par votre
-              expert-comptable. Pour modifier ou ajouter une connexion,
-              contactez-le directement.
-            </div>
-          ) : null}
-
           {/* ─── BLOC 1 — Source comptable ────────────────────────────
               2 modes :
               - Pas de source active → grille pleine vue (5 tuiles).
@@ -561,6 +591,7 @@ export function DocumentsView() {
                 <AccountingDetailsPanel
                   source={activeAccountingSource}
                   connection={activeAccountingConnection()}
+                  companyId={activeCompanyId}
                   fecFolderName={activeFolderName}
                   fecAnalysisCount={
                     activeAccountingSource === "fec"
@@ -743,6 +774,7 @@ export function DocumentsView() {
       <ConnectSourceModal
         open={connectModalProvider !== null}
         provider={connectModalProvider}
+        companyId={activeCompanyId}
         onClose={() => setConnectModalProvider(null)}
         onConnected={async () => {
           // Map ProviderId (wizard) → AccountingSource (Firestore).
@@ -972,8 +1004,8 @@ function TileLogo({
   if (errored && fallback) {
     return <span className="text-lg">{fallback}</span>;
   }
-  // eslint-disable-next-line @next/next/no-img-element -- logos hostés en static, pas besoin de next/image
   return (
+    // eslint-disable-next-line @next/next/no-img-element -- logos hostés en static, pas besoin de next/image
     <img
       src={src}
       alt={alt}

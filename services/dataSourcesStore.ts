@@ -35,21 +35,19 @@ import {
   type BankingSource,
 } from "@/types/dataSources";
 
-// Doc path scopé par companyId pour le mode cabinet (firm_member ayant
-// plusieurs dossiers — chaque dossier doit avoir SA source active sans
-// fuite croisée). Pour company_owner / firm_member sans dossier actif
-// (companyId nullish), on retombe sur le doc historique "dataSources".
+// Source active d'un DOSSIER : stockée au niveau de la Company
+// (`companies/{companyId}/settings/dataSources`) pour être PARTAGÉE entre tous
+// les comptes qui accèdent au dossier (cabinet + dirigeant invité). Sans ça,
+// chaque user avait son réglage isolé sous `users/{uid}/...` → le dirigeant ne
+// voyait pas la source activée par le cabinet.
+// Fallback historique `users/{uid}/settings/dataSources` quand aucun companyId.
 const SETTINGS_DOC_PATH = (
   uid: string,
   companyId?: string | null
-): readonly [string, string, string, string] => [
-  "users",
-  uid,
-  "settings",
+): readonly [string, string, string, string] =>
   typeof companyId === "string" && companyId.length > 0
-    ? `dataSources_${companyId}`
-    : "dataSources",
-];
+    ? ["companies", companyId, "settings", "dataSources"]
+    : ["users", uid, "settings", "dataSources"];
 
 /**
  * Décode un snapshot Firestore en `ActiveDataSourceState` validé. Toute

@@ -30,7 +30,7 @@ import type { AnalysisRecord, MappedFinancialData } from "@/types/analysis";
 export const runtime = "nodejs";
 
 const ANALYSES_COLLECTION = "analyses";
-const LOGO_PATH = path.join(process.cwd(), "public", "images", "LogoV3.png");
+const LOGO_PATH = path.join(process.cwd(), "public", "images", "Logo", "vyzor_ribbon_v3.png");
 
 type RequestBody = {
   analysisId?: string;

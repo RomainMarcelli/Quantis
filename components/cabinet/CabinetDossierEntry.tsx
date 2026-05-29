@@ -65,14 +65,14 @@ export function CabinetDossierEntry({ companyId }: { companyId: string }) {
             }
 
             if (inferred) {
-              // Lit la source actuelle pour ne pas écrire inutilement si
-              // déjà cohérente avec la dernière analyse.
+              // Lit la source actuelle (doc PARTAGÉ du dossier, cohérent avec
+              // ce que lisent /synthese & co) pour ne pas réécrire inutilement.
               const dsRef = doc(
                 firestoreDb,
-                "users",
-                uid,
+                "companies",
+                companyId,
                 "settings",
-                `dataSources_${companyId}`
+                "dataSources"
               );
               const dsSnap = await getDoc(dsRef);
               const existing = dsSnap.data()?.activeAccountingSource as

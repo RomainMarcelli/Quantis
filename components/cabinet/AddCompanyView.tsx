@@ -9,13 +9,24 @@
 //                  (page form clé API, à créer par provider)
 //   - file_upload→ redirect vers /cabinet/entreprises/ajouter/manuel?source=…
 //
-// Le bouton mock (Pennylane fictif) reste visible en haut si
-// NEXT_PUBLIC_MOCK_OAUTH_ENABLED === "true".
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ExternalLink, Loader2, Lock, Sparkles } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Clock,
+  Database,
+  FileSpreadsheet,
+  FileText,
+  KeyRound,
+  Loader2,
+  Lock,
+  Plug,
+  type LucideIcon,
+} from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { useAccountType } from "@/hooks/useAccountType";
 import { ROUTES } from "@/lib/config/routes";
@@ -26,11 +37,29 @@ import {
   type DataSource,
 } from "@/lib/config/data-sources";
 
+// Erreurs OAuth Pennylane Firm renvoyées par le callback (?error=...).
+const OAUTH_ERROR_MESSAGES: Record<string, string> = {
+  user_denied: "Vous avez refusé l'autorisation sur Pennylane.",
+  missing_params: "Paramètres OAuth manquants côté Pennylane.",
+  state_invalid: "Session OAuth invalide ou expirée. Réessayez.",
+  state_expired: "Délai d'autorisation dépassé. Réessayez.",
+  provider_mismatch: "Erreur OAuth (provider incohérent).",
+  oauth_failed: "Échec de l'échange OAuth. Réessayez ou contactez le support.",
+};
+
 export function AddCompanyView() {
   const router = useRouter();
   const { accountType, loading: accountLoading } = useAccountType();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Erreur OAuth Firm renvoyée par le callback. On lit window.location.search
+  // (et non useSearchParams) pour ne pas forcer de Suspense boundary parent.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const code = new URLSearchParams(window.location.search).get("error");
+    if (code) setError(OAUTH_ERROR_MESSAGES[code] ?? `Erreur OAuth : ${code}`);
+  }, []);
 
   // Garde firm_member-only.
   if (!accountLoading && accountType !== ACCOUNT_TYPES.FIRM_MEMBER) {
@@ -38,7 +67,6 @@ export function AddCompanyView() {
     return null;
   }
 
-  const mockEnabled = process.env.NEXT_PUBLIC_MOCK_OAUTH_ENABLED === "true";
   const enabled = getEnabledDataSources();
   const disabled = DATA_SOURCES.filter((s) => !s.enabled);
   const automated = enabled.filter((s) => s.type === "oauth" || s.type === "api_key");
@@ -67,28 +95,6 @@ export function AddCompanyView() {
     }
   }
 
-  async function handleMockOAuth(): Promise<void> {
-    setBusy(true);
-    setError(null);
-    try {
-      const user = firebaseAuthGateway.getCurrentUser();
-      if (!user) throw new Error("Utilisateur non authentifié.");
-      const firmName =
-        (typeof window !== "undefined" && window.localStorage.getItem("vyzor_firm_name")) ||
-        "Cabinet Test";
-      const url = `${ROUTES.API_MOCK_OAUTH}?uid=${encodeURIComponent(user.uid)}&firmName=${encodeURIComponent(firmName)}`;
-      const res = await fetch(url);
-      if (!res.ok) {
-        const payload = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(payload.error || "Mock OAuth a échoué.");
-      }
-      const data = (await res.json()) as { connectionId: string };
-      router.push(`${ROUTES.CABINET_PICKER}?connectionId=${encodeURIComponent(data.connectionId)}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Mock OAuth a échoué.");
-      setBusy(false);
-    }
-  }
 
   function handleApiKey(source: DataSource): void {
     // Pour l'instant, les API-key providers (MyU…) renvoient sur la page
@@ -140,44 +146,6 @@ export function AddCompanyView() {
         </p>
       </div>
 
-      {mockEnabled ? (
-        <div
-          className="mb-6 rounded-xl p-4"
-          style={{
-            backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 8%)",
-            border: "1px dashed rgb(var(--app-brand-gold-deep-rgb) / 40%)",
-          }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p
-                className="text-[11px] font-semibold uppercase tracking-wider"
-                style={{ color: "var(--app-brand-gold-deep)" }}
-              >
-                ⚠️ Mode développement
-              </p>
-              <p className="mt-1 text-xs" style={{ color: "var(--app-text-secondary)" }}>
-                Seed 3 dossiers Pennylane fictifs sans creds réels.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleMockOAuth()}
-              disabled={busy}
-              className="inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition disabled:opacity-50"
-              style={{
-                border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 60%)",
-                color: "var(--app-brand-gold-deep)",
-                backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 18%)",
-              }}
-            >
-              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-              Simuler Pennylane (3 dossiers)
-            </button>
-          </div>
-        </div>
-      ) : null}
-
       {error ? (
         <p
           className="mb-4 rounded-lg p-3 text-xs"
@@ -222,6 +190,28 @@ export function AddCompanyView() {
   );
 }
 
+// Icône lucide par source (remplace les emojis de data-sources.ts) — choisie
+// selon le sens : connexion automatique (Plug), clé API (KeyRound), fichiers
+// (FileText / FileSpreadsheet), ERP (Database), etc.
+function sourceIcon(provider: string): LucideIcon {
+  switch (provider) {
+    case "pennylane_firm":
+      return Plug;
+    case "myunisoft":
+      return KeyRound;
+    case "fec":
+      return FileText;
+    case "static_file":
+      return FileSpreadsheet;
+    case "odoo":
+      return Database;
+    case "tiime":
+      return Clock;
+    default:
+      return Building2;
+  }
+}
+
 function SectionTitle({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
     <h2
@@ -249,13 +239,14 @@ function SourceCard({
       : source.type === "api_key"
         ? "Clé API"
         : "Upload fichier";
+  const Icon = sourceIcon(source.provider);
 
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="precision-card flex flex-col gap-2 rounded-2xl p-5 text-left transition disabled:opacity-50"
+      className="precision-card flex min-h-[44px] flex-col gap-2 rounded-2xl p-5 text-left transition disabled:opacity-50"
       style={{
         backgroundColor: "rgb(var(--app-card-bg-rgb, 15 15 18) / 85%)",
         border: "1px solid var(--app-border)",
@@ -272,11 +263,20 @@ function SourceCard({
       }}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-2xl">{source.icon}</span>
+        <span
+          className="inline-flex h-10 w-10 items-center justify-center rounded-xl"
+          style={{
+            border: "1px solid var(--app-border)",
+            backgroundColor: "var(--app-surface-soft)",
+            color: "var(--app-brand-gold-deep)",
+          }}
+        >
+          <Icon className="h-5 w-5" aria-hidden />
+        </span>
         <span
           className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wider"
           style={{
-            color: source.enabled ? "var(--app-text-tertiary)" : "var(--app-text-tertiary)",
+            color: "var(--app-text-tertiary)",
             border: "1px solid var(--app-border)",
             backgroundColor: "var(--app-surface-soft)",
           }}
@@ -302,7 +302,7 @@ function SourceCard({
           style={{ color: "var(--app-text-secondary)" }}
         >
           Choisir
-          <ExternalLink className="h-3 w-3" />
+          <ArrowRight className="h-3 w-3" aria-hidden />
         </span>
       ) : null}
     </button>

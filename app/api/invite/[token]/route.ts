@@ -44,5 +44,26 @@ export async function GET(
     return NextResponse.json({ status: "expired", companyName });
   }
 
-  return NextResponse.json({ status: "valid", companyName, email });
+  // Champs Company pré-remplis par le cabinet (pour pré-remplir /activate).
+  // Lecture par companyId de l'invitation (champs non sensibles).
+  let sector: string | null = null;
+  let sizeCategory: string | null = null;
+  let financeLevel: string | null = null;
+  const companyId = typeof data.companyId === "string" ? data.companyId : "";
+  if (companyId) {
+    const companySnap = await db.collection("companies").doc(companyId).get();
+    const c = companySnap.data() ?? {};
+    sector = typeof c.sector === "string" ? c.sector : null;
+    sizeCategory = typeof c.sizeCategory === "string" ? c.sizeCategory : null;
+    financeLevel = typeof c.financeLevel === "string" ? c.financeLevel : null;
+  }
+
+  return NextResponse.json({
+    status: "valid",
+    companyName,
+    email,
+    sector,
+    sizeCategory,
+    financeLevel,
+  });
 }

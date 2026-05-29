@@ -1,11 +1,11 @@
 // File: components/auth/EntryRedirect.tsx
 // Role: composant client unique consommé par `app/page.tsx` (route `/`).
-// Détermine vers où envoyer le visiteur :
-//   - non authentifié                      → /onboarding (picker pré-auth)
-//   - authentifié firm_member              → /cabinet/portefeuille
-//   - authentifié company_owner (ou null)  → /synthese (ou ?next= si fourni)
-//
-// Pendant la résolution Firestore (≤ 1s), affiche un loader minimal.
+// Source d'entrée unique : délègue la destination au routeur unique
+// `resolvePostAuthDestination` (lib/auth/postAuthRouter, décision O2).
+//   - non authentifié → rend la PAGE D'ACCÈS (login / créer un compte) sur `/`,
+//     jamais un carrefour de type de compte (O1).
+//   - authentifié     → redirige vers la destination calculée par le routeur
+//     ({ accountType, onboardingComplete }), ou le deep-link ?next= si fourni.
 "use client";
 
 import { useEffect, useState } from "react";
@@ -13,8 +13,11 @@ import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
 import { doc, getDoc } from "firebase/firestore";
 import { firebaseAuth, firestoreDb } from "@/lib/firebase";
+import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
+import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
+import { applyAccountSetup } from "@/lib/auth/applyAccountSetup";
 import { ROUTES } from "@/lib/config/routes";
-import { ACCOUNT_TYPES } from "@/lib/config/account-types";
+import { VyzorLoginPage } from "@/components/auth/VyzorLoginPage";
 
 type EntryRedirectProps = {
   nextRedirect: string | null;
@@ -22,33 +25,63 @@ type EntryRedirectProps = {
 
 export function EntryRedirect({ nextRedirect }: EntryRedirectProps) {
   const router = useRouter();
-  const [resolving, setResolving] = useState(true);
+  const [phase, setPhase] = useState<"loading" | "anon" | "redirecting">("loading");
 
   useEffect(() => {
     let cancelled = false;
     const unsubscribe = firebaseAuth.onAuthStateChanged(async (user) => {
       if (cancelled) return;
       if (!user) {
-        router.replace(ROUTES.ONBOARDING);
+        // Non authentifié → on rend la page d'accès en place (pas de redirect
+        // vers un carrefour).
+        setPhase("anon");
         return;
       }
+
+      let accountType: AccountType | null = null;
+      let onboardingComplete = false;
       try {
         const snap = await getDoc(doc(firestoreDb, "users", user.uid));
-        if (cancelled) return;
-        const accountType =
-          (snap.data()?.accountType as string | undefined) ?? ACCOUNT_TYPES.COMPANY_OWNER;
-        if (accountType === ACCOUNT_TYPES.FIRM_MEMBER) {
-          router.replace(ROUTES.CABINET_PORTFOLIO);
-        } else if (nextRedirect) {
-          router.replace(nextRedirect);
-        } else {
-          router.replace(ROUTES.SYNTHESE);
-        }
+        const data = snap.data() ?? {};
+        accountType =
+          data.accountType === ACCOUNT_TYPES.FIRM_MEMBER
+            ? ACCOUNT_TYPES.FIRM_MEMBER
+            : data.accountType === ACCOUNT_TYPES.COMPANY_OWNER
+              ? ACCOUNT_TYPES.COMPANY_OWNER
+              : null;
+        onboardingComplete =
+          accountType === ACCOUNT_TYPES.FIRM_MEMBER
+            ? Boolean(data.firmId)
+            : accountType === ACCOUNT_TYPES.COMPANY_OWNER
+              ? Boolean(data.companyId)
+              : false;
       } catch {
-        router.replace(nextRedirect ?? ROUTES.SYNTHESE);
-      } finally {
-        if (!cancelled) setResolving(false);
+        /* defaults — le routeur tranchera une destination déterministe. */
       }
+      if (cancelled) return;
+
+      // Auto-réparation : un compte authentifié SANS accountType est un cabinet
+      // dont la création de Firm n'a pas abouti (une entreprise a toujours son
+      // accountType posé par invite/accept). On (re)crée la Firm puis on route
+      // en cabinet — jamais en entreprise.
+      if (!accountType) {
+        try {
+          await applyAccountSetup();
+        } catch {
+          /* best-effort : on route quand même vers la reprise onboarding cabinet */
+        }
+        if (cancelled) return;
+        setPhase("redirecting");
+        router.replace(ROUTES.CABINET_PORTFOLIO);
+        return;
+      }
+
+      const dest =
+        nextRedirect && nextRedirect.startsWith("/")
+          ? nextRedirect
+          : resolvePostAuthDestination({ authed: true, accountType, onboardingComplete });
+      setPhase("redirecting");
+      router.replace(dest);
     });
     return () => {
       cancelled = true;
@@ -56,17 +89,18 @@ export function EntryRedirect({ nextRedirect }: EntryRedirectProps) {
     };
   }, [router, nextRedirect]);
 
+  if (phase === "anon") {
+    // Page d'accès unique (Se connecter / Créer un compte → /cabinet/setup ;
+    // Google réservé). Le deep-link ?next= est honoré après connexion.
+    return <VyzorLoginPage postLoginRedirect={nextRedirect ?? ""} />;
+  }
+
   return (
     <main
       className="grid min-h-screen w-full place-items-center"
       style={{ backgroundColor: "#09090b" }}
     >
-      {resolving ? (
-        <Loader2
-          className="h-6 w-6 animate-spin"
-          style={{ color: "var(--app-text-tertiary)" }}
-        />
-      ) : null}
+      <Loader2 className="h-6 w-6 animate-spin" style={{ color: "var(--app-text-tertiary)" }} />
     </main>
   );
 }

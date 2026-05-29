@@ -87,8 +87,10 @@ export async function POST(request: NextRequest) {
   // (fallback rétrocompat sur la 1re Company du user).
   const companyIdHint =
     typeof body.companyId === "string" ? body.companyId.trim() : null;
+  let resolvedCompanyId: string | null = null;
   try {
-    await resolveCompanyContext(userId, companyIdHint);
+    const ctx = await resolveCompanyContext(userId, companyIdHint);
+    resolvedCompanyId = ctx.company?.id ?? null;
   } catch (err) {
     if (err instanceof CompanyAccessError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
@@ -159,7 +161,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: message }, { status: 403 });
     }
   } else {
-    analysis = await fetchLatestAnalysisForUser(userId);
+    analysis = await fetchLatestAnalysisForUser(userId, resolvedCompanyId);
   }
 
   // ── Historique éventuel ─────────────────────────────────────────────
@@ -302,15 +304,20 @@ async function fetchAnalysisOwnedBy(
  * pourquoi le contexte n'a pas été chargé.
  */
 async function fetchLatestAnalysisForUser(
-  userId: string
+  userId: string,
+  companyId: string | null
 ): Promise<AnalysisRecord | null> {
   try {
-    const snap = await getFirebaseAdminFirestore()
-      .collection("analyses")
-      .where("userId", "==", userId)
-      .get();
+    // D3 (Option A) — scope par companyId quand un dossier est résolu : le
+    // contexte IA d'un dossier est le même quel que soit le compte (cabinet ou
+    // dirigeant). Sans companyId, fallback rétrocompat par userId.
+    const analysesCol = getFirebaseAdminFirestore().collection("analyses");
+    const snap = await (companyId
+      ? analysesCol.where("companyId", "==", companyId)
+      : analysesCol.where("userId", "==", userId)
+    ).get();
     if (snap.empty) {
-      console.log("[ai/ask] no analysis found for user", userId);
+      console.log("[ai/ask] no analysis found", { userId, companyId });
       return null;
     }
     const docs = snap.docs

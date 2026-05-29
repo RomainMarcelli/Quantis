@@ -13,9 +13,67 @@ import type { AccountingSource } from "@/types/dataSources";
 import type { AnalysisRecord } from "@/types/analysis";
 
 /**
+ * Vrai si l'analyse appartient à la source « Documents » (= "fec" côté code).
+ * Couvre :
+ *  - les imports FEC natifs (provider="fec"),
+ *  - les uploads statiques PDF/Excel (provider="upload"),
+ *  - les analyses SANS `sourceMetadata` (provider=null) : anciennes analyses
+ *    ou saisie manuelle. Une analyse Pennylane/MyUnisoft/Odoo a TOUJOURS un
+ *    provider posé par le connecteur — donc provider=null ⇒ upload/manuel,
+ *    qui relève de Documents. (Rattachement prudent : ne capte jamais une
+ *    source dynamique.)
+ */
+export function isDocumentsAnalysis(a: AnalysisRecord): boolean {
+  const provider = a.sourceMetadata?.provider ?? null;
+  return provider === "fec" || provider === "upload" || provider === null;
+}
+
+/**
+ * Choisit le dossier à associer à la source « Documents » (= "fec") lors de sa
+ * (ré)activation, pour NE PAS reproduire le bug de synthèse vide (un
+ * `activeFecFolderName` pointant sur un dossier sans analyse). Priorité :
+ *   1. `preferredFolder` s'il contient au moins une analyse Documents
+ *      (typiquement : le dossier regardé par l'utilisateur, ou la sous-sélection
+ *      FEC déjà active) ;
+ *   2. sinon, le dossier de l'analyse Documents la plus récente ;
+ *   3. sinon `null` (aucune analyse Documents → pas de sous-sélection, le filtre
+ *      retombe sur « toutes les analyses Documents »).
+ *
+ * Garantit que le dossier retourné contient toujours des analyses (ou est null).
+ * Helper PARTAGÉ entre la page Documents et le sélecteur de source du header.
+ */
+export function resolveDocumentsFolderToActivate(
+  analyses: AnalysisRecord[],
+  preferredFolder?: string | null
+): string | null {
+  const docs = analyses.filter(isDocumentsAnalysis);
+  if (!docs.length) return null;
+  const preferred = preferredFolder?.trim();
+  if (preferred) {
+    const hasPreferred = docs.some(
+      (a) => (a.folderName ?? "").trim().toLowerCase() === preferred.toLowerCase()
+    );
+    if (hasPreferred) return preferred;
+  }
+  const mostRecent = [...docs].sort((a, b) =>
+    (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+  )[0]!;
+  return mostRecent.folderName;
+}
+
+/**
  * Garde uniquement les analyses dont le `sourceMetadata.provider` correspond
- * à la source active. Pour FEC, prend en compte la sous-sélection de folder
- * si fournie (cabinet comptable avec plusieurs clients).
+ * à la source active. Pour FEC ("Documents"), prend en compte la sous-sélection
+ * de folder si fournie (organisation par dossiers).
+ *
+ * Garde-fou anti-synthèse-vide (FEC) : si `fecFolderName` est fourni mais qu'il
+ * ne matche AUCUNE analyse Documents alors que des analyses Documents existent
+ * (cas d'un `activeFecFolderName` périmé : dossier renommé/supprimé, ou défaut
+ * arbitraire posé à la réactivation depuis /documents), on se rabat sur
+ * l'ENSEMBLE des analyses Documents plutôt que de renvoyer vide. Un filtre par
+ * dossier qui ne matche rien ne doit jamais masquer des Documents existants.
+ * Le comportement normal (respect du dossier) est conservé dès qu'au moins une
+ * analyse matche le dossier demandé.
  *
  * Retourne un nouveau tableau (jamais le même que l'entrée). Ne trie pas —
  * l'appelant fait son propre tri (par fiscalYear, createdAt, etc.).
@@ -26,22 +84,18 @@ export function filterAnalysesBySource(
   fecFolderName: string | null = null
 ): AnalysisRecord[] {
   if (!source) return [];
-  return analyses.filter((a) => {
-    const provider = a.sourceMetadata?.provider ?? null;
-    if (source === "fec") {
-      // FEC accepte les imports natifs (provider="fec") ET les uploads
-      // statiques PDF/Excel (provider="upload") — historique du modèle où
-      // les uploads remplissaient le même rôle qu'un FEC.
-      if (provider !== "fec" && provider !== "upload") return false;
-      if (fecFolderName) {
-        return (
-          (a.folderName ?? "").trim().toLowerCase() === fecFolderName.toLowerCase()
-        );
-      }
-      return true;
-    }
-    return provider === source;
-  });
+  if (source === "fec") {
+    const documents = analyses.filter(isDocumentsAnalysis);
+    if (!fecFolderName) return documents;
+    const inFolder = documents.filter(
+      (a) => (a.folderName ?? "").trim().toLowerCase() === fecFolderName.toLowerCase()
+    );
+    // Garde-fou : dossier demandé introuvable mais des Documents existent →
+    // on montre tout plutôt que rien.
+    if (inFolder.length === 0 && documents.length > 0) return documents;
+    return inFolder;
+  }
+  return analyses.filter((a) => (a.sourceMetadata?.provider ?? null) === source);
 }
 
 /**

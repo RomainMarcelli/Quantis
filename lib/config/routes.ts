@@ -26,7 +26,9 @@ export const ROUTES = {
 
   // ─── Cabinet (firm_member) ─────────────────────────────────────────────
   CABINET_SETUP: "/cabinet/setup",
-  CABINET_CONNECT: "/cabinet/onboarding/connect",
+  // La connexion Pennylane Firm passe par « Ajouter une entreprise »
+  // (CABINET_ADD_COMPANY) — l'ancienne étape /cabinet/onboarding/connect a été
+  // supprimée (redondante, plus jamais un gate post-login).
   CABINET_PICKER: "/cabinet/onboarding/picker",
   CABINET_PORTFOLIO: "/cabinet/portefeuille",
   CABINET_DOSSIER: (companyId: string) => `/cabinet/dossier/${companyId}`,
@@ -35,6 +37,12 @@ export const ROUTES = {
 
   // ─── Invitation dirigeant ──────────────────────────────────────────────
   INVITE_ACCEPT: (token: string) => `/invite/${token}`,
+  // Page d'activation entreprise (création mot de passe + rattachement).
+  ACTIVATE: (token: string) => `/activate?token=${encodeURIComponent(token)}`,
+  // Écran « Vérifie ta boîte mail » affiché APRÈS une activation réussie
+  // (le compte est créé mais l'email reste à confirmer avant connexion).
+  // Distinct de /verify-email (qui CONSOMME le token de confirmation).
+  EMAIL_TO_CONFIRM: "/email-a-confirmer",
 
   // ─── API ───────────────────────────────────────────────────────────────
   API_MOCK_OAUTH: "/api/mock/oauth-firm-simulate",
@@ -42,6 +50,7 @@ export const ROUTES = {
   API_OAUTH_CALLBACK: "/api/integrations/pennylane/callback",
   API_CABINET_FIRM_CREATE: "/api/cabinet/firm/create",
   API_CABINET_PORTEFEUILLE: "/api/cabinet/portefeuille",
+  API_CABINET_COMPANY: (companyId: string) => `/api/cabinet/companies/${companyId}`,
   API_CABINET_INVITE: "/api/cabinet/invite",
   API_INVITE_ACCEPT: "/api/invite/accept",
 } as const;

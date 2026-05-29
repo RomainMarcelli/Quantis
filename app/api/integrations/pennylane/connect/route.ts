@@ -16,6 +16,7 @@ import {
   createConnection,
 } from "@/services/integrations/storage/connectionStore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
+import { CompanyAccessError, requireCompanyAccess } from "@/services/auth/requireCompanyAccess";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 
 export const runtime = "nodejs";
@@ -27,6 +28,8 @@ type ConnectRequestBody =
   | {
       mode: "company_token";
       accessToken: string;
+      /** Dossier (Company) ouvert auquel rattacher la connexion. */
+      companyId?: string;
     }
   | {
       mode: "firm_token";
@@ -38,6 +41,9 @@ type ConnectRequestBody =
       /** Brief 13/05/2026 : "firm" pour cabinets, "company" pour entreprises.
        *  Défaut "firm" (cas principal — la Firm API est validée par Pennylane). */
       kind?: PennylaneOAuthKind;
+      /** kind="company" : dossier ouvert auquel rattacher la connexion (au lieu
+       *  de créer une nouvelle Company au callback). Ignoré pour kind="firm". */
+      companyId?: string;
     };
 
 export async function POST(request: NextRequest) {
@@ -63,11 +69,25 @@ export async function POST(request: NextRequest) {
       if (!body.accessToken?.trim()) {
         return NextResponse.json({ error: "accessToken manquant." }, { status: 400 });
       }
+      // Rattachement au dossier ouvert (sinon fallback createConnection sur la
+      // 1re company du user → connexion sur le mauvais dossier / un doublon).
+      const targetCompanyId = body.companyId?.trim() || undefined;
+      if (targetCompanyId) {
+        try {
+          await requireCompanyAccess(userId, targetCompanyId);
+        } catch (error) {
+          if (error instanceof CompanyAccessError) {
+            return NextResponse.json({ error: error.message }, { status: error.status });
+          }
+          throw error;
+        }
+      }
       const auth = await buildCompanyTokenAuth({ accessToken: body.accessToken });
       const connection = await createConnection({
         userId,
         provider: "pennylane",
         providerSub: "pennylane_company",
+        companyId: targetCompanyId,
         auth,
       });
       return NextResponse.json(
@@ -117,6 +137,33 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // kind="company" + companyId : on rattache la connexion au dossier ouvert.
+      // On vérifie l'accès MAINTENANT (avant l'aller-retour OAuth) et on persiste
+      // le companyId dans le state pour le récupérer au callback.
+      const targetCompanyId =
+        kind === "company" && body.companyId?.trim() ? body.companyId.trim() : null;
+      if (targetCompanyId) {
+        try {
+          await requireCompanyAccess(userId, targetCompanyId);
+        } catch (error) {
+          if (error instanceof CompanyAccessError) {
+            return NextResponse.json({ error: error.message }, { status: error.status });
+          }
+          throw error;
+        }
+      }
+
+      // kind="firm" : on persiste le firmId du cabinet dans le state. SANS lui,
+      // le callback ne peut pas dédoublonner (findFirmCompanyByExternalRef exige
+      // firmId) → chaque re-OAuth recrée les Companies (doublons). Aligné sur
+      // /api/cabinet/oauth/start qui le faisait déjà.
+      let firmIdForState: string | undefined;
+      if (kind === "firm") {
+        const userDoc = await getFirebaseAdminFirestore().collection("users").doc(userId).get();
+        const fid = userDoc.exists ? (userDoc.data()?.firmId as string | undefined) : undefined;
+        if (typeof fid === "string" && fid) firmIdForState = fid;
+      }
+
       const state = randomBytes(24).toString("base64url");
       const expiresAt = new Date(Date.now() + OAUTH_STATE_TTL_MS).toISOString();
       // Brief 13/05/2026 : on persiste le `kind` dans le state pour le
@@ -128,6 +175,8 @@ export async function POST(request: NextRequest) {
           userId,
           provider: "pennylane",
           kind,
+          ...(targetCompanyId ? { companyId: targetCompanyId } : {}),
+          ...(firmIdForState ? { firmId: firmIdForState } : {}),
           createdAt: new Date().toISOString(),
           expiresAt,
         });

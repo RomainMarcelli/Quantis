@@ -256,6 +256,11 @@ export function KpiTooltip({ kpiId, value, align = "right" }: KpiTooltipProps) {
         aria-describedby={open ? tooltipId : undefined}
         onFocus={handleEnter}
         onBlur={handleLeave}
+        // Tactile (mobile/tablette) : pas de survol → on ouvre AUSSI au tap.
+        // `handleEnter` est idempotent (annule le timer de fermeture + open),
+        // donc l'éventuel mouseenter synthétique d'iOS suivi du click n'inverse
+        // pas l'état. La fermeture tactile se fait en tapant le backdrop.
+        onClick={handleEnter}
         className="relative inline-flex h-6 w-6 items-center justify-center rounded-full border border-quantis-gold/40 bg-quantis-gold/10 text-quantis-gold transition hover:border-quantis-gold/70 hover:bg-quantis-gold/20"
       >
         <Sparkles className="h-3 w-3" />
@@ -264,10 +269,13 @@ export function KpiTooltip({ kpiId, value, align = "right" }: KpiTooltipProps) {
       {mounted && renderInDom
         ? createPortal(
             <>
-              {/* Backdrop animé */}
+              {/* Backdrop animé. Tactile : cliquable pour FERMER le tooltip
+                  (sur mobile il n'y a pas de "souris qui quitte" pour fermer).
+                  Sur desktop ça permet aussi de fermer en cliquant à côté. */}
               <div
                 aria-hidden
-                className="pointer-events-none fixed inset-0 z-[998]"
+                onClick={() => setOpen(false)}
+                className="fixed inset-0 z-[998]"
                 style={backdropStyle}
               />
 

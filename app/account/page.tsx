@@ -12,7 +12,7 @@ export default async function AccountPage({ searchParams }: AccountPageProps) {
   const fromAnalysis = params.from === "analysis";
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-6xl px-4 py-8">
+    <main className="mx-auto min-h-screen w-full max-w-6xl px-2 py-3 sm:px-4 sm:py-8">
       <AuthGate>
         <AccountView fromAnalysis={fromAnalysis} />
       </AuthGate>

@@ -13,6 +13,7 @@ import {
   X
 } from "lucide-react";
 import { useProductTour } from "@/hooks/useProductTour";
+import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import { VyzorSelect } from "@/components/ui/VyzorSelect";
 import { VyzorLogo } from "@/components/ui/VyzorLogo";
 import { UploadProcessingOverlay } from "@/components/upload/UploadProcessingOverlay";
@@ -33,10 +34,36 @@ import { ref, uploadBytes, getDownloadURL } from "firebase/storage";
 import { firebaseStorage } from "@/lib/firebase";
 import { setLocalAnalysisHint } from "@/lib/analysis/analysisAvailability";
 import { getPendingAnalysisDraft, savePendingAnalysisDraft } from "@/lib/analysis/pendingAnalysis";
-import { saveAnalysisDraft } from "@/services/analysisStore";
+import { saveAnalysisDraft, deleteUserAnalysisById } from "@/services/analysisStore";
 import { firebaseAuthGateway } from "@/services/auth";
 import type { AnalysisDraft } from "@/types/analysis";
 import type { AuthenticatedUser } from "@/types/auth";
+
+/** Erreur client levée quand l'API renvoie 422 document_not_conform — porte le
+ *  message + le type détecté pour afficher le blocage + le bouton de forçage. */
+class DocumentNotConformClientError extends Error {
+  detectedType?: string;
+  constructor(reason: string, detectedType?: string) {
+    super(reason);
+    this.name = "DocumentNotConformClientError";
+    this.detectedType = detectedType;
+  }
+}
+
+/** Erreur client levée quand l'API renvoie 409 duplicate_document — porte les
+ *  infos de l'analyse existante pour proposer "Remplacer" / "Annuler". */
+class DuplicateDocumentClientError extends Error {
+  existingAnalysisId: string;
+  existingAnalysisName: string;
+  existingAnalysisDate: string;
+  constructor(id: string, name: string, date: string) {
+    super("duplicate_document");
+    this.name = "DuplicateDocumentClientError";
+    this.existingAnalysisId = id;
+    this.existingAnalysisName = name;
+    this.existingAnalysisDate = date;
+  }
+}
 
 export function UploadPageView() {
   const router = useRouter();
@@ -44,6 +71,10 @@ export function UploadPageView() {
   const selectedFilesRef = useRef<File[]>([]);
   const hasDispatchedContextStepRef = useRef(false);
   const { currentStep } = useProductTour();
+  // Dossier actif — l'analyse doit être scopée dessus (D3 : la Synthèse lit par
+  // companyId). Sans ça, l'analyse est créée sans companyId → invisible dans le
+  // dossier (cabinet) qui filtre par companyId.
+  const activeCompanyId = useEffectiveCompanyId();
 
   const [user, setUser] = useState<AuthenticatedUser | null>(() => firebaseAuthGateway.getCurrentUser());
   const [isDragging, setIsDragging] = useState(false);
@@ -57,6 +88,16 @@ export function UploadPageView() {
   );
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isAnalysisComplete, setIsAnalysisComplete] = useState(false);
+  // Blocage de conformité (document non conforme) — porte le message + le type
+  // détecté ; quand non-null, on affiche l'encart + le bouton "Analyser quand même".
+  const [conformityBlock, setConformityBlock] = useState<{ reason: string; detectedType?: string } | null>(null);
+  // Blocage de doublon (contenu déjà analysé) — porte les infos de l'analyse
+  // existante ; quand non-null, on affiche l'encart "Remplacer / Annuler".
+  const [duplicateBlock, setDuplicateBlock] = useState<{
+    existingAnalysisId: string;
+    existingAnalysisName: string;
+    existingAnalysisDate: string;
+  } | null>(null);
   const shouldShowContextFields = !user;
 
   useEffect(() => {
@@ -178,10 +219,19 @@ export function UploadPageView() {
   async function requestAnalysisDraft(
     targetUserId: string,
     sectorValue: string,
-    filesToSubmit: File[]
+    filesToSubmit: File[],
+    force = false,
+    replace = false
   ): Promise<AnalysisDraft> {
     const folderName = DEFAULT_FOLDER_NAME;
     registerKnownFolderName(folderName);
+
+    // D1 — /api/analyses exige le Bearer token (userId dérivé du token serveur,
+    // jamais du body). Sans ce header : « Authentification manquante ».
+    const idToken = await firebaseAuthGateway.getIdToken();
+    const authHeader: Record<string, string> = idToken
+      ? { Authorization: `Bearer ${idToken}` }
+      : {};
 
     const uploadedFiles: { pdfUrl: string; fileName: string; fileSize: number }[] = [];
     const nonPdfFiles: File[] = [];
@@ -200,24 +250,32 @@ export function UploadPageView() {
       const formData = new FormData();
       formData.append("userId", targetUserId);
       formData.append("folderName", folderName);
+      if (activeCompanyId) formData.append("companyId", activeCompanyId);
       formData.append("companySize", companySize);
       formData.append("sector", sectorValue);
       formData.append("source", "upload");
+      if (force) formData.append("force", "true");
+      if (replace) formData.append("replace", "true");
       if (uploadedFiles.length > 0) {
         formData.append("storageFiles", JSON.stringify(uploadedFiles));
       }
       nonPdfFiles.forEach((file) => formData.append("files", file));
-      response = await fetch("/api/analyses", { method: "POST", body: formData });
+      // Pas de Content-Type manuel sur le FormData (le navigateur pose le
+      // boundary multipart) — uniquement le header d'auth.
+      response = await fetch("/api/analyses", { method: "POST", headers: authHeader, body: formData });
     } else {
       response = await fetch("/api/analyses", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...authHeader },
         body: JSON.stringify({
           userId: targetUserId,
           folderName,
+          ...(activeCompanyId ? { companyId: activeCompanyId } : {}),
           companySize,
           sector: sectorValue,
           source: "upload",
+          ...(force ? { force: true } : {}),
+          ...(replace ? { replace: true } : {}),
           storageFiles: uploadedFiles
         })
       });
@@ -226,8 +284,32 @@ export function UploadPageView() {
     const payload = (await response.json()) as {
       analysisDraft?: AnalysisDraft;
       error?: string;
+      reason?: string;
+      detectedType?: string;
+      canForce?: boolean;
       detail?: string;
+      existingAnalysisId?: string;
+      existingAnalysisName?: string;
+      existingAnalysisDate?: string;
     };
+
+    // 409 = doublon (contenu déjà analysé) → erreur typée pour proposer le
+    // remplacement de l'analyse existante (jamais de conservation en double).
+    if (response.status === 409 && payload.error === "duplicate_document") {
+      throw new DuplicateDocumentClientError(
+        payload.existingAnalysisId ?? "",
+        payload.existingAnalysisName ?? "Analyse",
+        payload.existingAnalysisDate ?? new Date().toISOString()
+      );
+    }
+
+    // 422 = document non conforme → erreur typée pour proposer le forçage.
+    if (response.status === 422 && payload.error === "document_not_conform") {
+      throw new DocumentNotConformClientError(
+        payload.reason ?? "Ce document ne semble pas être des comptes sociaux réels.",
+        payload.detectedType
+      );
+    }
 
     if (!response.ok || !payload.analysisDraft) {
       throw new Error(payload.detail ?? payload.error ?? "Le traitement du fichier a échoué.");
@@ -236,7 +318,7 @@ export function UploadPageView() {
     return payload.analysisDraft;
   }
 
-  async function onSubmit() {
+  async function onSubmit(force = false, replace = false) {
     const filesToSubmit = selectedFilesRef.current;
     const resolvedSector =
       sector === OTHER_SECTOR_OPTION_VALUE ? customSector.trim() : sector.trim();
@@ -254,6 +336,8 @@ export function UploadPageView() {
     setIsSubmitting(true);
     setErrors({});
     setSuccessMessage(null);
+    if (!force) setConformityBlock(null);
+    if (!replace) setDuplicateBlock(null);
 
     try {
       if (!user) {
@@ -263,7 +347,9 @@ export function UploadPageView() {
         const pendingDraft = await requestAnalysisDraft(
           temporaryUserId,
           resolvedSector,
-          filesToSubmit
+          filesToSubmit,
+          force,
+          replace
         );
         savePendingAnalysisDraft(pendingDraft);
         if (!getPendingAnalysisDraft()) {
@@ -288,7 +374,9 @@ export function UploadPageView() {
       const persistedDraft = await requestAnalysisDraft(
         user.uid,
         resolvedSector,
-        filesToSubmit
+        filesToSubmit,
+        force,
+        replace
       );
       await saveAnalysisDraft(persistedDraft);
       registerKnownFolderName(persistedDraft.folderName);
@@ -301,9 +389,8 @@ export function UploadPageView() {
       // mais on n'empêche PAS la redirection — la liste des analyses est
       // sauvée, l'utilisateur pourra activer manuellement plus tard.
       try {
-        await writeActiveAccountingSource(user.uid, "fec", persistedDraft.folderName);
+        await writeActiveAccountingSource(user.uid, "fec", persistedDraft.folderName, activeCompanyId);
       } catch (err) {
-        // eslint-disable-next-line no-console -- monitoring temporaire
         console.warn("[upload] auto-activate FEC source failed", err);
       }
       setLocalAnalysisHint(true);
@@ -312,13 +399,74 @@ export function UploadPageView() {
       await new Promise((r) => setTimeout(r, 1200));
       router.push("/synthese");
     } catch (error) {
-      setErrors({
-        general: error instanceof Error ? error.message : "Erreur inattendue pendant la création de l'analyse."
-      });
+      if (error instanceof DuplicateDocumentClientError) {
+        // Doublon → encart "Remplacer / Annuler" (jamais de conservation double).
+        setDuplicateBlock({
+          existingAnalysisId: error.existingAnalysisId,
+          existingAnalysisName: error.existingAnalysisName,
+          existingAnalysisDate: error.existingAnalysisDate
+        });
+      } else if (error instanceof DocumentNotConformClientError) {
+        // Document non conforme → on n'affiche PAS une erreur technique, mais
+        // l'encart pédagogique + le bouton "Analyser quand même".
+        setConformityBlock({ reason: error.message, detectedType: error.detectedType });
+      } else {
+        setErrors({
+          general: error instanceof Error ? error.message : "Erreur inattendue pendant la création de l'analyse."
+        });
+      }
     } finally {
       setIsSubmitting(false);
       if (!isAnalysisComplete) setIsAnalysisComplete(false);
     }
+  }
+
+  /** "Choisir un autre fichier" / "Changer de fichier" : on vide le fichier
+   *  courant (retour à l'étape 1) et on ouvre directement le sélecteur. */
+  function onChooseAnotherFile() {
+    setConformityBlock(null);
+    setDuplicateBlock(null);
+    selectedFilesRef.current = [];
+    setSelectedFiles([]);
+    setErrors((current) => ({ ...current, files: undefined, general: undefined }));
+    setSuccessMessage(null);
+    fileInputRef.current?.click();
+  }
+
+  /** "Annuler" (doublon) : on enlève le fichier de la sélection pour repartir de
+   *  zéro, sans rouvrir le sélecteur. */
+  function onCancelDuplicate() {
+    setDuplicateBlock(null);
+    selectedFilesRef.current = [];
+    setSelectedFiles([]);
+    setErrors((current) => ({ ...current, files: undefined, general: undefined }));
+    setSuccessMessage(null);
+  }
+
+  /** "Remplacer" : supprime l'analyse existante (le doublon) puis relance
+   *  l'analyse en mode remplacement → une seule analyse au final, pas de double. */
+  async function onReplaceExisting() {
+    const block = duplicateBlock;
+    if (!block) return;
+    setDuplicateBlock(null);
+    try {
+      if (user && block.existingAnalysisId) {
+        await deleteUserAnalysisById(user.uid, block.existingAnalysisId);
+      }
+    } catch (err) {
+      console.warn("[upload] suppression de l'analyse existante (remplacement) échouée", err);
+    }
+    void onSubmit(false, true);
+  }
+
+  function onForceAnalyze() {
+    const confirmed = window.confirm(
+      "Êtes-vous sûr ? Ce document ne semble pas être des comptes sociaux réels — " +
+        "les KPI calculés pourraient être faussés."
+    );
+    if (!confirmed) return;
+    setConformityBlock(null);
+    void onSubmit(true);
   }
 
   return (
@@ -533,6 +681,97 @@ export function UploadPageView() {
         />
 
         {errors.general ? <InlineError message={errors.general} /> : null}
+
+        {conformityBlock ? (
+          <div
+            className="mt-4 rounded-xl border p-4"
+            style={{
+              borderColor: "var(--app-border-strong)",
+              backgroundColor: "var(--app-card-bg)",
+            }}
+            role="alert"
+          >
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-amber-400/40 bg-amber-500/15">
+                <FileText className="h-4 w-4 text-amber-300" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white">Document probablement non conforme</p>
+                <p className="mt-1 text-sm text-white/75">{conformityBlock.reason}</p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onForceAnalyze}
+                    disabled={isSubmitting}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Analyser quand même
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onChooseAnotherFile}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs text-white/85 transition hover:bg-white/10"
+                  >
+                    Choisir un autre fichier
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
+        {duplicateBlock ? (
+          <div
+            className="mt-4 rounded-xl border p-4"
+            style={{
+              borderColor: "var(--app-border-strong)",
+              backgroundColor: "var(--app-card-bg)",
+            }}
+            role="alert"
+          >
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full border border-sky-400/40 bg-sky-500/15">
+                <RefreshCcw className="h-4 w-4 text-sky-300" />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white">Ce fichier a déjà été analysé</p>
+                <p className="mt-1 text-sm text-white/75">
+                  Un fichier au contenu identique a déjà été analysé le{" "}
+                  {formatDuplicateDate(duplicateBlock.existingAnalysisDate)} sous le nom{" "}
+                  «&nbsp;{duplicateBlock.existingAnalysisName}&nbsp;». Vous pouvez remplacer
+                  l&apos;analyse existante (elle sera recalculée et écrasée) ou annuler.
+                </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void onReplaceExisting()}
+                    disabled={isSubmitting}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Remplacer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onChooseAnotherFile}
+                    disabled={isSubmitting}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs text-white/85 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Changer de fichier
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onCancelDuplicate}
+                    disabled={isSubmitting}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs text-white/85 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Annuler
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {successMessage ? (
           <p className="mt-3 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-3 py-2 text-sm text-emerald-200">
             {successMessage}
@@ -541,6 +780,13 @@ export function UploadPageView() {
       </section>
     </section>
   );
+}
+
+/** Formate une date ISO en date lisible (fr-FR), avec repli si non parsable. */
+function formatDuplicateDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "une date inconnue";
+  return d.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
 }
 
 function StepCard({ step, title, active = false }: { step: string; title: string; active?: boolean }) {

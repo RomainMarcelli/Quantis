@@ -37,7 +37,12 @@ import {
   writeSidebarCollapsedPreference,
 } from "@/lib/ui/sidebarPreference";
 import { LegalFooter } from "@/components/layout/LegalFooter";
+import { CompanySelector } from "@/components/cabinet/CompanySelector";
+import { VyzorLogo } from "@/components/ui/VyzorLogo";
 import { useAccountType } from "@/hooks/useAccountType";
+import { useEntityName } from "@/hooks/useEntityName";
+import { useMobileNav } from "@/lib/stores/mobileNavStore";
+import { useIsBelowLg } from "@/lib/hooks/useIsBelowLg";
 
 export type SidebarRoute =
   | "synthese"
@@ -62,7 +67,9 @@ const PRIMARY_NAV: NavItem[] = [
   // clients (scopés par activeCompanyId via CompanySelector). Seul l'item
   // Portefeuille reste réservé aux firm_member.
   { id: "synthese", label: "Synthèse", icon: Sparkles, href: "/synthese" },
-  { id: "analysis", label: "Tableau de bord", icon: LayoutDashboard, href: "/analysis" },
+  // href avec ?tab= : « Tableau de bord » ouvre directement le 1er onglet.
+  // Sans ?tab=, /analysis pouvait afficher un écran sans onglet sélectionné.
+  { id: "analysis", label: "Tableau de bord", icon: LayoutDashboard, href: "/analysis?tab=creation-valeur" },
   { id: "assistant-ia", label: "Assistant IA", icon: Bot, href: "/assistant-ia" },
   { id: "etats-financiers", label: "États financiers", icon: Receipt, href: "/etats-financiers" },
   { id: "documents", label: "Documents", icon: FileText, href: "/documents" },
@@ -99,7 +106,10 @@ const FINANCIAL_DOCS: ReadonlyArray<{ id: string; label: string; href: string }>
 ];
 
 type AppSidebarProps = {
-  activeRoute: SidebarRoute;
+  /** Route active à surligner. Optionnel : sur les pages utilitaires
+   *  (Paramètres, Offres, Compte) le drawer sert juste de navigation, aucun
+   *  item n'est surligné. */
+  activeRoute?: SidebarRoute;
   /**
    * Slot optionnel rendu sous la nav primaire et au-dessus du bloc Compte
    * — pour les widgets contextuels (sélecteur d'année sur Synthèse,
@@ -139,7 +149,10 @@ export function AppSidebar({
 }: AppSidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
-  const { accountType } = useAccountType();
+  const { accountType, firmId, companyId } = useAccountType();
+  // Drawer mobile (< lg) : état d'ouverture partagé avec le burger du header.
+  const isBelowLg = useIsBelowLg();
+  const { isOpen: drawerOpen, close: closeDrawer } = useMobileNav();
   const visibleNav = PRIMARY_NAV.filter((item) => !item.onlyFor || item.onlyFor === accountType);
   const accountTypeLabel =
     accountType === "firm_member"
@@ -147,6 +160,14 @@ export function AppSidebar({
       : accountType === "company_owner"
         ? "Entreprise"
         : accountPlan;
+  // Bloc Compte : on affiche le NOM DE L'ENTITÉ de rattachement (cabinet pour un
+  // firm_member, entreprise pour un company_owner), sur toutes les pages, pas le
+  // prénom. Fallback sur accountFirstName tant que le nom n'est pas résolu.
+  const entityName = useEntityName(
+    accountType === "firm_member" ? "firms" : accountType === "company_owner" ? "companies" : null,
+    accountType === "firm_member" ? firmId : accountType === "company_owner" ? companyId : null,
+  );
+  const accountDisplayName = entityName || accountFirstName || "";
   const [collapsed, setCollapsed] = useState(false);
   const [ready, setReady] = useState(false);
   // L'AppSidebar est rendue À L'INTÉRIEUR de chaque page (pas dans un
@@ -205,27 +226,92 @@ export function AppSidebar({
     writeSidebarCollapsedPreference(collapsed);
   }, [collapsed, ready]);
 
+  // Drawer mobile : se ferme automatiquement au changement de route.
+  useEffect(() => {
+    closeDrawer();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname]);
+
+  // En mode drawer (< lg), on ignore la préférence "replié" desktop : le
+  // drawer affiche toujours la nav complète (labels + sous-menus). La
+  // préférence `collapsed` ne pilote que le rail desktop.
+  const effectiveCollapsed = isBelowLg ? false : collapsed;
+
+  // Helper : navigation depuis un item — ferme le drawer puis route.
+  const navigateAndClose = (href: string) => {
+    closeDrawer();
+    router.push(href);
+  };
+
   return (
-    <aside
+    <>
+      {/* Backdrop du drawer mobile — cliquable pour fermer. Jamais rendu
+          sur desktop (lg:hidden) ni quand le drawer est fermé. */}
+      {drawerOpen ? (
+        <div
+          aria-hidden="true"
+          onClick={closeDrawer}
+          className="fixed inset-0 z-[90] bg-black/50 lg:hidden"
+        />
+      ) : null}
+
+      <aside
       data-scroll-reveal-ignore
       data-sidebar-shell
-      // Brief 09/06/2026 : sidebar figée comme l'en-tête — `lg:!sticky` avec
-      // un offset qui passe SOUS le header sticky (top: 1rem + hauteur
-      // header ~108 px data variant + 16 px de gap visuel) ≈ 9rem (144 px).
-      // `max-h-[calc(100vh-9.5rem)]` + scroll interne pour ne jamais
-      // dépasser le viewport sur les écrans courts. Le `!` est requis car
-      // `.precision-card` (définie après @tailwind utilities) impose
-      // `position: relative` et écraserait `sticky`.
-      className={`precision-card h-fit rounded-2xl lg:!sticky lg:top-36 lg:max-h-[calc(100vh-9.5rem)] lg:overflow-y-auto ${
-        collapsed ? "p-3" : "p-4"
-      }`}
+      // Desktop (lg+) : sidebar figée comme l'en-tête — `lg:!sticky` avec
+      // un offset qui passe SOUS le header sticky (≈ 9rem). Le `!` est
+      // requis car `.precision-card` (définie après @tailwind utilities)
+      // impose `position: relative` et écraserait `sticky`.
+      //
+      // Mobile/tablette (< lg) : drawer off-canvas. `!fixed` (idem, beat
+      // precision-card) ancré à gauche pleine hauteur, masqué par défaut
+      // (`-translate-x-full`), glisse à l'écran quand `drawerOpen`. z-[60]
+      // pour passer AU-DESSUS du header sticky (z-50) et du backdrop (z-55).
+      className={`precision-card rounded-r-2xl rounded-l-none lg:rounded-2xl ${
+        // Desktop : largeur FIXE et compacte (le rail replié ≈ 5rem, le menu
+        // déplié ≈ 16rem — assez pour que "Tableau de bord" / "États financiers"
+        // tiennent sur une seule ligne) au lieu de `w-auto`. Mobile : drawer
+        // 85vw inchangé.
+        effectiveCollapsed ? "p-3 lg:w-20" : "p-4 lg:w-64"
+      } !fixed inset-y-0 left-0 z-[100] h-full w-[85vw] max-w-[320px] !overflow-y-auto transition-transform duration-300 ease-out motion-reduce:transition-none ${
+        // `max-lg:hover:!...` : sur mobile, le translate-x du drawer doit
+        // BATTRE le `transform: translateY(-2px)` du `.precision-card:hover`
+        // (sinon survoler le drawer ouvert annule le `-translate-x-full` →
+        // la croix « ne ferme pas », et le drawer « apparaît au survol »).
+        // Fermé : on décale au-delà de 100% (+2rem) pour que l'OMBRE de
+        // `.precision-card` (qui déborde à droite) ne laisse pas un liseré
+        // visible sur le bord gauche de l'écran (« menu pas fermé à 100% »).
+        drawerOpen
+          ? "translate-x-0 max-lg:hover:!translate-x-0"
+          : "-translate-x-[calc(100%_+_2rem)] max-lg:hover:!-translate-x-[calc(100%_+_2rem)]"
+      } lg:!sticky lg:inset-auto lg:left-auto lg:top-36 lg:z-auto lg:h-fit lg:max-w-none lg:!translate-x-0 lg:max-h-[calc(100vh-9.5rem)] lg:!overflow-y-auto lg:[scrollbar-width:none] lg:[&::-webkit-scrollbar]:hidden`}
     >
-      {/* Bouton replier — historiquement à droite. */}
-      <div className={`mb-2 flex ${collapsed ? "justify-center" : "justify-end"}`}>
+      {/* Barre du haut. Sur mobile : bouton fermer (X). Sur desktop :
+          bouton replier historique (à droite). `relative z-10` garantit
+          que cette rangée (et le bouton X) reste cliquable au-dessus des
+          pseudo-éléments décoratifs de .precision-card. */}
+      <div className={`relative !z-[60] mb-2 flex items-center justify-between lg:justify-end ${effectiveCollapsed ? "lg:justify-center" : ""}`}>
+        {/* Logo Vyzor — drawer mobile uniquement, en haut à gauche (demande
+            user). Masqué sur desktop (le logo vit dans le header). */}
+        <div className="lg:hidden">
+          <VyzorLogo withText={false} size={28} />
+        </div>
+        {/* Fermer le drawer — mobile uniquement. Touch target 44px. `!z-[60]`
+            sur la rangée pour battre `.precision-card > * { z-index:1 }` (défini
+            après les utilitaires Tailwind) qui rendait le bouton non fiable. */}
+        <button
+          type="button"
+          onClick={closeDrawer}
+          className="relative !z-[60] inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white/85 transition hover:border-quantis-gold/60 hover:bg-black/80 lg:hidden"
+          aria-label="Fermer le menu"
+        >
+          <X className="h-5 w-5" />
+        </button>
+        {/* Replier la sidebar — desktop uniquement. */}
         <button
           type="button"
           onClick={() => setCollapsed((v) => !v)}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white/85 transition hover:border-quantis-gold/60 hover:bg-black/80"
+          className="hidden h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-black/60 text-white/85 transition hover:border-quantis-gold/60 hover:bg-black/80 lg:inline-flex"
           aria-label={collapsed ? "Ouvrir le menu latéral" : "Réduire le menu latéral"}
           title={collapsed ? "Ouvrir le menu latéral" : "Réduire le menu latéral"}
         >
@@ -235,6 +321,19 @@ export function AppSidebar({
             <PanelLeftClose className="h-4 w-4" />
           )}
         </button>
+      </div>
+
+      {/* Sélecteur de dossier — DRAWER MOBILE UNIQUEMENT (lg:hidden). Sur
+          desktop il vit dans le header (AppHeader). Placé en tête du drawer
+          comme sélecteur de contexte, au-dessus de la nav : on choisit le
+          dossier dans le menu de navigation. Le composant se gate déjà aux
+          firm_member en interne (rend null sinon) — rien pour un dirigeant. */}
+      {/* `relative !z-30` : le dropdown du sélecteur doit passer AU-DESSUS des
+          items de nav (frères en z-1 via `.precision-card > *`, peints après
+          dans le DOM). Sans ça, le texte de la nav transparaissait par-dessus
+          le menu → effet "transparent / texte qui passe dessous". */}
+      <div className="relative !z-30 mb-3 lg:hidden" data-drawer-company-selector>
+        <CompanySelector inline />
       </div>
 
       {/* Nav primaire. */}
@@ -247,7 +346,7 @@ export function AppSidebar({
           // leur sous-arborescence depuis n'importe quelle route. Caché
           // en mode replié (réapparaît en dépliant la sidebar).
           const submenuKind: "dashboard" | "financial" | null =
-            !collapsed
+            !effectiveCollapsed
               ? item.id === "analysis"
                 ? "dashboard"
                 : item.id === "etats-financiers"
@@ -264,6 +363,13 @@ export function AppSidebar({
             if (submenuKind === "dashboard") setDashboardSubmenuOpen((v) => !v);
             else if (submenuKind === "financial") setFinancialSubmenuOpen((v) => !v);
           };
+
+          // « Tableau de bord » doit re-naviguer même quand il est déjà actif
+          // (clic depuis /analysis → réouvre l'onglet Création de valeur). Les
+          // autres items restent inertes sur leur page courante.
+          const allowNavWhenActive = item.id === "analysis";
+          const navClick =
+            active && !allowNavWhenActive ? undefined : () => navigateAndClose(item.href);
 
           return (
             <div key={item.id}>
@@ -282,11 +388,11 @@ export function AppSidebar({
                 >
                   <button
                     type="button"
-                    onClick={active ? undefined : () => router.push(item.href)}
+                    onClick={navClick}
                     className="flex flex-1 items-center gap-2 rounded-xl px-3 py-2 text-left"
                   >
-                    <Icon className="h-4 w-4" />
-                    <span className="flex-1">{item.label}</span>
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="flex-1 whitespace-nowrap">{item.label}</span>
                   </button>
                   <button
                     type="button"
@@ -305,20 +411,32 @@ export function AppSidebar({
                 <NavRow
                   icon={<Icon className="h-4 w-4" />}
                   active={active}
-                  collapsed={collapsed}
-                  onClick={active ? undefined : () => router.push(item.href)}
+                  collapsed={effectiveCollapsed}
+                  onClick={navClick}
                 >
                   {item.label}
                 </NavRow>
               )}
 
               {submenuKind === "dashboard" && submenuOpen ? (
-                <DashboardSubmenuList submenu={effectiveDashboardSubmenu} />
+                <DashboardSubmenuList
+                  // Ferme le drawer mobile au choix d'un sous-onglet. Ces
+                  // sélections ne changent que la query (`?tab=`) et pas le
+                  // pathname → l'effet de fermeture sur [pathname] ne suffit
+                  // pas, on ferme donc explicitement ici.
+                  submenu={{
+                    ...effectiveDashboardSubmenu,
+                    onSelectItem: (id: string) => {
+                      closeDrawer();
+                      effectiveDashboardSubmenu.onSelectItem(id);
+                    },
+                  }}
+                />
               ) : null}
               {submenuKind === "financial" && submenuOpen ? (
                 <FinancialSubmenuList
                   activeId={financialActiveId}
-                  onSelect={(href) => router.push(href)}
+                  onSelect={(href) => navigateAndClose(href)}
                 />
               ) : null}
             </div>
@@ -327,7 +445,7 @@ export function AppSidebar({
       </nav>
 
       {/* Slot contextuel (year selector, dossier actif…). */}
-      {!collapsed && contextSlot ? <div className="mt-4">{contextSlot}</div> : null}
+      {!effectiveCollapsed && contextSlot ? <div className="mt-4">{contextSlot}</div> : null}
 
       {/* Bloc Compte — clic = /account. Conserve le style historique
           (avatar avec initiale en haut quand replié, carte avec nom + plan
@@ -335,26 +453,26 @@ export function AppSidebar({
       {accountFirstName ? (
         <button
           type="button"
-          onClick={() => router.push("/account?from=app")}
+          onClick={() => navigateAndClose("/account?from=app")}
           className={`mt-4 rounded-xl border border-white/10 bg-black/20 transition-colors hover:bg-white/10 ${
-            collapsed ? "flex w-full justify-center p-2" : "w-full p-3 text-left"
+            effectiveCollapsed ? "flex w-full justify-center p-2" : "w-full p-3 text-left"
           }`}
           aria-label="Ouvrir mon compte"
           title="Mon compte"
         >
-          {collapsed ? (
+          {effectiveCollapsed ? (
             <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-white/10 text-sm font-semibold text-white">
-              {accountFirstName.charAt(0).toUpperCase()}
+              {accountDisplayName.charAt(0).toUpperCase()}
             </span>
           ) : (
             <>
               <p className="text-[11px] uppercase tracking-wide text-white/50">Compte</p>
               <div className="mt-2 flex items-center gap-3">
                 <span className="flex h-9 w-9 items-center justify-center rounded-full border border-white/20 bg-white/10 text-sm font-semibold text-white">
-                  {accountFirstName.charAt(0).toUpperCase()}
+                  {accountDisplayName.charAt(0).toUpperCase()}
                 </span>
                 <div>
-                  <p className="text-sm font-medium text-white">{accountFirstName}</p>
+                  <p className="truncate text-sm font-medium text-white">{accountDisplayName}</p>
                   <p className="text-xs text-white/55">{accountTypeLabel}</p>
                 </div>
               </div>
@@ -367,12 +485,18 @@ export function AppSidebar({
           sidebar avec un séparateur fin. Masqués en mode replié pour
           économiser la verticalité — ils restent accessibles via le footer
           de la page d'auth ou directement par URL (/cgu, /privacy). */}
-      {!collapsed ? (
-        <div className="mt-4 border-t border-white/[0.06] pt-3">
-          <LegalFooter variant="stacked" tone="subtle" showCopyright />
+      {!effectiveCollapsed ? (
+        <div className="mt-6 border-t border-white/[0.08] pt-4">
+          <LegalFooter
+            variant="row"
+            tone="subtle"
+            showCopyright
+            className="justify-center text-center leading-relaxed"
+          />
         </div>
       ) : null}
-    </aside>
+      </aside>
+    </>
   );
 }
 
@@ -421,7 +545,7 @@ function NavRow({
       ) : (
         icon
       )}
-      {!collapsed ? <span className="flex-1">{children}</span> : null}
+      {!collapsed ? <span className="flex-1 whitespace-nowrap">{children}</span> : null}
     </button>
   );
 }

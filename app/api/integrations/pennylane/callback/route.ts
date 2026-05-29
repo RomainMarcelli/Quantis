@@ -53,6 +53,8 @@ type StoredOAuthState = {
   provider: string;
   kind?: PennylaneOAuthKind;
   firmId?: string;
+  /** kind="company" lancé depuis un dossier ouvert → on y rattache la connexion. */
+  companyId?: string;
   expiresAt: string;
 };
 
@@ -76,11 +78,13 @@ function buildDocumentsRedirect(
   return target;
 }
 
-function buildConnectRedirect(
+function buildAddCompanyRedirect(
   request: NextRequest,
   params: Record<string, string>
 ): URL {
-  const target = new URL("/cabinet/onboarding/connect", request.nextUrl.origin);
+  // L'OAuth Firm est initié depuis « Ajouter une entreprise » — on y renvoie en
+  // cas d'erreur (l'ancienne page /cabinet/onboarding/connect a été supprimée).
+  const target = new URL("/cabinet/entreprises/ajouter", request.nextUrl.origin);
   for (const [key, value] of Object.entries(params)) {
     target.searchParams.set(key, value);
   }
@@ -256,10 +260,18 @@ export async function GET(request: NextRequest) {
     }
 
     // ─── Flow Company ────────────────────────────────────────────────────
+    // Si le state porte un companyId (connexion lancée depuis un dossier ouvert
+    // dans /documents), on rattache la connexion À CE dossier au lieu d'en créer
+    // un nouveau. L'accès a déjà été vérifié au connect (requireCompanyAccess).
+    const targetCompanyId =
+      typeof stateData.companyId === "string" && stateData.companyId.trim()
+        ? stateData.companyId.trim()
+        : undefined;
     const connection = await createConnection({
       userId,
       provider: "pennylane",
       providerSub,
+      companyId: targetCompanyId,
       auth,
     });
 
@@ -277,11 +289,11 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(successUrl);
   } catch (error) {
     const detail = error instanceof Error ? error.message : "unknown";
-    // Pour le flow Firm, on redirige vers /cabinet/onboarding/connect (origine
-    // du flow) avec error param. Pour Company, vers /documents.
+    // Pour le flow Firm, on redirige vers « Ajouter une entreprise » (origine du
+    // flow) avec error param. Pour Company, vers /documents.
     if (kind === "firm") {
       return NextResponse.redirect(
-        buildConnectRedirect(request, {
+        buildAddCompanyRedirect(request, {
           error: "oauth_failed",
           detail: detail.slice(0, 200),
         })

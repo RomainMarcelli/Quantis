@@ -25,6 +25,16 @@ export const runtime = "nodejs";
 type DossierDto = {
   companyId: string;
   name: string;
+  siren: string | null;
+  sector: string | null;
+  sizeCategory: string | null;
+  financeLevel: string | null;
+  ownerUserId: string | null;
+  // Cycle de vie déduit de la collection `invitations` (cf. enrichCompany) :
+  //   "active"  : dirigeant a accepté (ownerUserId transféré ou invitation acceptée)
+  //   "invited" : invitation pending non expirée
+  //   "pending" : aucune invitation (ou seulement expirées)
+  lifecycleStatus: "pending" | "invited" | "active";
   externalCompanyId: string | null;
   externalCompanyName: string | null;
   connectionId: string | null;
@@ -96,7 +106,7 @@ export async function GET(request: NextRequest) {
   // séquentielle. Avec ~20 dossiers et 3-4 reads Firestore chacun, on passe
   // de 60+ round-trips séquentiels à ~4 round-trips parallèles.
   const dossiers = await Promise.all(
-    companies.map((company) => enrichCompany(db, userId, company))
+    companies.map((company) => enrichCompany(db, userId, company, firm.memberUserIds))
   );
 
   return NextResponse.json(
@@ -114,11 +124,40 @@ type FirestoreDb = ReturnType<typeof getFirebaseAdminFirestore>;
 async function enrichCompany(
   db: FirestoreDb,
   userId: string,
-  company: Record<string, unknown> & { id: string }
+  company: Record<string, unknown> & { id: string },
+  firmMemberIds: string[]
 ): Promise<DossierDto> {
     const companyId = company.id;
     const name = String(company.name ?? "Sans nom");
     const source = typeof company.source === "string" ? company.source : null;
+    const ownerUserId = typeof company.ownerUserId === "string" ? company.ownerUserId : null;
+
+    // Cycle de vie via la collection `invitations` (source de vérité fiable :
+    // ownerUserId vaut l'uid du cabinet à la création, pas null).
+    let lifecycleStatus: DossierDto["lifecycleStatus"] = "pending";
+    try {
+      const invSnap = await db
+        .collection("invitations")
+        .where("companyId", "==", companyId)
+        .get();
+      const nowMs = Date.now();
+      let hasAccepted = false;
+      let hasPending = false;
+      for (const d of invSnap.docs) {
+        const inv = d.data();
+        if (inv.status === "accepted") hasAccepted = true;
+        else if (inv.status === "pending") {
+          const exp = inv.expiresAt as { toDate?: () => Date } | undefined;
+          const expired = exp?.toDate ? exp.toDate().getTime() < nowMs : false;
+          if (!expired) hasPending = true;
+        }
+      }
+      // ownerUserId transféré à un non-membre du cabinet = dirigeant actif.
+      const ownerIsDirigeant = ownerUserId !== null && !firmMemberIds.includes(ownerUserId);
+      lifecycleStatus = hasAccepted || ownerIsDirigeant ? "active" : hasPending ? "invited" : "pending";
+    } catch {
+      /* swallow — best effort, défaut "pending" */
+    }
 
     // Mapping optionnel (les ajouts manuels n'en ont pas).
     let connectionId: string | null = null;
@@ -190,10 +229,13 @@ async function enrichCompany(
           ? (dsData.activeFecFolderName as string)
           : null;
 
+      // D3 (Option A) — scope par companyId SEUL (filtre userId retiré) : un
+      // dossier montre toutes ses analyses, créées par le cabinet ET par le
+      // dirigeant (continuité au transfert). L'accès est déjà borné en amont
+      // (companies filtrées par firmId du cabinet).
       const analysesSnap = await db
         .collection("analyses")
         .where("companyId", "==", companyId)
-        .where("userId", "==", userId)
         .get();
       const analysesAll: Array<Record<string, unknown> & { id: string }> =
         analysesSnap.docs.map((d) => ({
@@ -257,6 +299,12 @@ async function enrichCompany(
     return {
       companyId,
       name,
+      siren: typeof company.siren === "string" ? company.siren : null,
+      sector: typeof company.sector === "string" ? company.sector : null,
+      sizeCategory: typeof company.sizeCategory === "string" ? company.sizeCategory : null,
+      financeLevel: typeof company.financeLevel === "string" ? company.financeLevel : null,
+      ownerUserId,
+      lifecycleStatus,
       externalCompanyId,
       externalCompanyName,
       connectionId,

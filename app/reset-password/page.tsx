@@ -1,18 +1,16 @@
-import { ResetPasswordForm } from "@/components/auth/ResetPasswordForm";
+// app/reset-password/page.tsx
+// Réinitialisation mot de passe — design system unifié (VyzorResetPasswordPage).
+// Niveau 2 : le token MAISON (uuid) arrive via l'URL (?token=). Le composant
+// fournit son fond.
+import { VyzorResetPasswordPage } from "@/components/auth/VyzorResetPasswordPage";
 
 type ResetPasswordPageProps = {
-  searchParams?: Promise<{ oobCode?: string | string[]; mode?: string | string[] }>;
+  searchParams?: Promise<{ token?: string | string[] }>;
 };
 
 export default async function ResetPasswordPage({ searchParams }: ResetPasswordPageProps) {
   const params = (await searchParams) ?? {};
+  const token = Array.isArray(params.token) ? params.token[0] ?? "" : params.token ?? "";
 
-  // Le token Firebase arrive via l'URL (oobCode) sur le handler custom.
-  const oobCode = Array.isArray(params.oobCode) ? params.oobCode[0] ?? "" : params.oobCode ?? "";
-
-  return (
-    <main className="mx-auto flex min-h-screen w-full items-center justify-center px-4 py-10">
-      <ResetPasswordForm oobCode={oobCode} />
-    </main>
-  );
+  return <VyzorResetPasswordPage token={token} />;
 }

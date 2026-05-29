@@ -11,12 +11,14 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Loader2, Mail, Plus, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, Mail, Plus, X } from "lucide-react";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { firebaseAuthGateway } from "@/services/auth";
 import { ROUTES } from "@/lib/config/routes";
+import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
 import { PortfolioTable, type PortfolioCompany } from "@/components/cabinet/PortfolioTable";
+import { CompanyDrawer, type CompanyPatch } from "@/components/cabinet/CompanyDrawer";
 
 type PortfolioData = {
   firm: { firmId: string; name: string };
@@ -26,10 +28,64 @@ type PortfolioData = {
 
 export function FirmPortfolioView() {
   const router = useRouter();
+  const { setActiveCompanyId } = useActiveCompany();
   const [data, setData] = useState<PortfolioData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [firstName, setFirstName] = useState<string | undefined>(undefined);
   const [inviteTarget, setInviteTarget] = useState<{ companyId: string; companyName: string } | null>(null);
+  const [selected, setSelected] = useState<PortfolioCompany | null>(null);
+
+  // Patch local de la ligne après enregistrement dans le drawer (pas de reload).
+  function applyPatch(companyId: string, patch: CompanyPatch) {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            dossiers: prev.dossiers.map((d) =>
+              d.companyId === companyId
+                ? {
+                    ...d,
+                    name: patch.name,
+                    siren: patch.siren,
+                    sector: patch.sector,
+                    sizeCategory: patch.sizeCategory,
+                    financeLevel: patch.financeLevel,
+                  }
+                : d
+            ),
+          }
+        : prev
+    );
+  }
+
+  // Retrait local de la ligne après archivage.
+  function removeRow(companyId: string) {
+    setData((prev) =>
+      prev ? { ...prev, dossiers: prev.dossiers.filter((d) => d.companyId !== companyId), total: prev.total - 1 } : prev
+    );
+    setSelected(null);
+  }
+
+  function openCockpit(companyId: string) {
+    setActiveCompanyId(companyId);
+    router.push(ROUTES.CABINET_DOSSIER(encodeURIComponent(companyId)));
+  }
+
+  // Bascule optimiste de la ligne en "Invitée" dès l'invitation créée.
+  function markInvited(companyId: string) {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            dossiers: prev.dossiers.map((d) =>
+              d.companyId === companyId && d.lifecycleStatus !== "active"
+                ? { ...d, lifecycleStatus: "invited" }
+                : d
+            ),
+          }
+        : prev
+    );
+  }
 
   async function reload() {
     setError(null);
@@ -56,7 +112,16 @@ export function FirmPortfolioView() {
   useEffect(() => {
     void reload();
     const user = firebaseAuthGateway.getCurrentUser();
-    if (user?.displayName) setFirstName(user.displayName.split(" ")[0]);
+    // Nom affiché dans la carte Compte : displayName, sinon préfixe de l'email
+    // (un compte cabinet n'a pas forcément de prénom). Garantit l'affichage de
+    // la carte Compte sur le portefeuille (alignement avec DocumentsView).
+    if (user?.displayName?.trim()) {
+      setFirstName(user.displayName.trim().split(" ")[0] || "Utilisateur");
+    } else if (user?.email) {
+      setFirstName(user.email.split("@")[0] || "Utilisateur");
+    } else {
+      setFirstName("Utilisateur");
+    }
   }, []);
 
   const companyCount = data?.dossiers.length ?? 0;
@@ -71,15 +136,18 @@ export function FirmPortfolioView() {
           <button
             type="button"
             onClick={() => router.push(ROUTES.CABINET_ADD_COMPANY)}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition"
+            aria-label="Ajouter une entreprise"
+            // Mobile (< sm) : bouton carré 44px (icône seule) aligné avec la
+            // cloche / kebab du header. Dès sm : largeur auto + texte complet.
+            className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition sm:h-auto sm:w-auto sm:px-3 sm:py-1.5"
             style={{
               border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
               color: "var(--app-brand-gold-deep)",
               backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
             }}
           >
-            <Plus className="h-3.5 w-3.5" />
-            Ajouter une entreprise
+            <Plus className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Ajouter une entreprise</span>
           </button>
         }
       />
@@ -124,6 +192,7 @@ export function FirmPortfolioView() {
             <>
               <PortfolioTable
                 companies={data.dossiers}
+                onSelect={(c) => setSelected(c)}
                 onInvite={(c) =>
                   setInviteTarget({
                     companyId: c.companyId,
@@ -136,11 +205,26 @@ export function FirmPortfolioView() {
         </section>
       </div>
 
+      {selected ? (
+        <CompanyDrawer
+          company={selected}
+          onClose={() => setSelected(null)}
+          onSaved={applyPatch}
+          onDeleted={removeRow}
+          onOpenCockpit={openCockpit}
+          onInvite={(c) => {
+            setSelected(null);
+            setInviteTarget({ companyId: c.companyId, companyName: c.externalCompanyName || c.name });
+          }}
+        />
+      ) : null}
+
       {inviteTarget ? (
         <InviteDirigeantModal
           companyId={inviteTarget.companyId}
           companyName={inviteTarget.companyName}
           onClose={() => setInviteTarget(null)}
+          onInvited={() => markInvited(inviteTarget.companyId)}
         />
       ) : null}
     </div>
@@ -152,14 +236,17 @@ function InviteDirigeantModal({
   companyId,
   companyName,
   onClose,
+  onInvited,
 }: {
   companyId: string;
   companyName: string;
   onClose: () => void;
+  onInvited?: () => void;
 }) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
-  const [inviteUrl, setInviteUrl] = useState<string | null>(null);
+  // Résultat de l'envoi : url = lien d'activation (secours), emailSent = email parti.
+  const [result, setResult] = useState<{ url: string; emailSent: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -175,11 +262,26 @@ function InviteDirigeantModal({
         headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
         body: JSON.stringify({ companyId, email }),
       });
-      const payload = (await res.json().catch(() => ({}))) as { inviteUrl?: string; error?: string };
-      if (!res.ok || !payload.inviteUrl) {
-        throw new Error(payload.error || "Création de l'invitation échouée.");
+      const payload = (await res.json().catch(() => ({}))) as {
+        inviteUrl?: string;
+        emailSent?: boolean;
+        error?: string;
+        message?: string;
+      };
+      // Doublon d'email (compte déjà existant) : message dédié et clair, on
+      // laisse l'utilisateur corriger l'adresse et réessayer (pas de throw).
+      if (res.status === 409) {
+        setError(
+          payload.message ||
+            "Cette adresse est déjà utilisée par un compte existant. Utilisez une autre adresse."
+        );
+        return;
       }
-      setInviteUrl(payload.inviteUrl);
+      if (!res.ok || !payload.inviteUrl) {
+        throw new Error(payload.error || "Envoi de l'invitation échoué.");
+      }
+      setResult({ url: payload.inviteUrl, emailSent: Boolean(payload.emailSent) });
+      onInvited?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erreur inconnue.");
     } finally {
@@ -221,38 +323,66 @@ function InviteDirigeantModal({
           </button>
         </div>
 
-        {inviteUrl ? (
+        {result ? (
           <div className="mt-4 space-y-3">
-            <p className="text-xs font-medium" style={{ color: "var(--app-text-secondary)" }}>
-              Lien d'invitation créé — copiez-le pour l'envoyer au dirigeant :
-            </p>
-            <div
-              className="rounded-lg p-3"
-              style={{
-                backgroundColor: "var(--app-surface-soft)",
-                border: "1px solid var(--app-border)",
-              }}
-            >
-              <p className="break-all font-mono text-[11px]" style={{ color: "var(--app-text-primary)" }}>
-                {inviteUrl}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={async () => {
-                await navigator.clipboard.writeText(inviteUrl);
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              }}
-              className="inline-flex w-full items-center justify-center rounded-lg px-3 py-2 text-xs font-medium transition"
-              style={{
-                border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
-                color: "var(--app-brand-gold-deep)",
-                backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
-              }}
-            >
-              {copied ? "Lien copié ✓" : "Copier le lien"}
-            </button>
+            {result.emailSent ? (
+              <div
+                className="flex items-start gap-2.5 rounded-lg p-3"
+                style={{
+                  backgroundColor: "rgba(34,197,94,0.10)",
+                  border: "1px solid rgba(34,197,94,0.30)",
+                }}
+              >
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "#22C55E" }} />
+                <p className="text-xs leading-relaxed" style={{ color: "#bbf7d0" }}>
+                  Invitation envoyée à <strong style={{ color: "#fff" }}>{email}</strong>. Le
+                  dirigeant va recevoir un email avec un lien pour activer son accès (valable 7 jours).
+                </p>
+              </div>
+            ) : (
+              <>
+                <div
+                  className="flex items-start gap-2.5 rounded-lg p-3"
+                  style={{
+                    backgroundColor: "rgba(245,158,11,0.10)",
+                    border: "1px solid rgba(245,158,11,0.30)",
+                  }}
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "#F59E0B" }} />
+                  <p className="text-xs leading-relaxed" style={{ color: "var(--app-text-secondary)" }}>
+                    Invitation créée, mais l&apos;email n&apos;a pas pu être envoyé (service email
+                    non configuré). Copiez le lien ci-dessous et transmettez-le au dirigeant :
+                  </p>
+                </div>
+                <div
+                  className="rounded-lg p-3"
+                  style={{
+                    backgroundColor: "var(--app-surface-soft)",
+                    border: "1px solid var(--app-border)",
+                  }}
+                >
+                  <p className="break-all font-mono text-[11px]" style={{ color: "var(--app-text-primary)" }}>
+                    {result.url}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(result.url);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1500);
+                  }}
+                  className="inline-flex w-full items-center justify-center rounded-lg px-3 py-2 text-xs font-medium transition"
+                  style={{
+                    border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
+                    color: "var(--app-brand-gold-deep)",
+                    backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+                  }}
+                >
+                  {copied ? "Lien copié ✓" : "Copier le lien"}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -271,31 +401,43 @@ function InviteDirigeantModal({
               placeholder="dirigeant@entreprise.fr"
               autoFocus
               disabled={busy}
-              className="w-full rounded-lg px-3 py-2 text-sm outline-none"
+              className="w-full rounded-lg px-3 py-2.5 text-sm outline-none"
               style={{
                 border: "1px solid var(--app-border-strong)",
                 backgroundColor: "var(--app-surface-soft)",
                 color: "var(--app-text-primary)",
+                minHeight: 44,
               }}
             />
             {error ? (
-              <p className="text-[11px]" style={{ color: "var(--app-danger, #EF4444)" }}>
-                {error}
-              </p>
+              <div
+                className="flex items-start gap-2.5 rounded-lg p-3"
+                role="alert"
+                style={{
+                  backgroundColor: "rgb(var(--app-danger-rgb, 239 68 68) / 10%)",
+                  border: "1px solid rgb(var(--app-danger-rgb, 239 68 68) / 30%)",
+                }}
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--app-danger, #EF4444)" }} />
+                <p className="text-xs leading-relaxed" style={{ color: "var(--app-text-secondary)" }}>
+                  {error}
+                </p>
+              </div>
             ) : null}
             <button
               type="button"
               onClick={() => void send()}
               disabled={busy || !email}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition disabled:opacity-50"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2.5 text-xs font-medium transition disabled:opacity-50"
               style={{
                 border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
                 color: "var(--app-brand-gold-deep)",
                 backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+                minHeight: 44,
               }}
             >
               {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
-              {busy ? "Génération du lien…" : "Créer le lien d'invitation"}
+              {busy ? "Envoi…" : "Envoyer l'invitation"}
             </button>
             <button
               type="button"

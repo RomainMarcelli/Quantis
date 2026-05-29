@@ -29,6 +29,8 @@ type AccountingDetailsPanelProps = {
   source: AccountingSource;
   /** Connexion correspondante (null pour FEC ou si non chargée). */
   connection: ConnectionDto | null;
+  /** Dossier (Company) actif — transmis au SyncTriggerButton pour l'accès. */
+  companyId?: string | null;
   /** Folder FEC actif (uniquement quand source === "fec"). */
   fecFolderName?: string | null;
   /** Compteur de liasses dans le folder FEC actif (uniquement source === "fec"). */
@@ -60,6 +62,7 @@ const SOURCE_LABELS: Record<AccountingSource, string> = {
 export function AccountingDetailsPanel({
   source,
   connection,
+  companyId = null,
   fecFolderName,
   fecAnalysisCount = 0,
   onSync,
@@ -154,6 +157,7 @@ export function AccountingDetailsPanel({
           // liste des connections / KPIs après le sync).
           <SyncTriggerButton
             connectionId={connection.id}
+            companyId={companyId}
             disabled={disconnecting}
             onSyncSucceeded={async () => {
               await onSync();
