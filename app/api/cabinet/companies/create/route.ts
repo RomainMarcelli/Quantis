@@ -19,6 +19,7 @@ import { Timestamp } from "firebase-admin/firestore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 import { createCompany } from "@/services/companies/companyStore";
+import { ensureCompanyFolder } from "@/services/folders/companyFolderAdmin";
 import type { CompanySource } from "@/services/companies/types";
 
 export const runtime = "nodejs";
@@ -119,6 +120,23 @@ export async function POST(request: NextRequest) {
       status: "active",
       createdAtOverride: Timestamp.now(),
     });
+
+    // Création auto du dossier au nom de l'entreprise, scopé sur son companyId.
+    // Best-effort : la Company est déjà créée ; si la création du dossier
+    // échoue, l'onglet réapparaîtra dès qu'une analyse y sera rattachée (l'union
+    // des onglets dans DocumentsView dérive aussi des folderName des analyses).
+    try {
+      await ensureCompanyFolder({
+        userId,
+        companyId: company.id,
+        companyName: company.name,
+      });
+    } catch (folderError) {
+      console.warn(
+        "[companies/create] ensureCompanyFolder failed (non-blocking)",
+        folderError
+      );
+    }
 
     return NextResponse.json(
       { companyId: company.id, name: company.name, firmId },

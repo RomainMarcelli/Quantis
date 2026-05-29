@@ -145,3 +145,44 @@ describe("Fix C-3 — suppression du dossier au retrait (analyses conservées)",
     expect(FOLDER_STORE).not.toMatch(/analysisStore/);
   });
 });
+
+// ─── Fix — création auto du dossier d'entreprise + import scopé ───────────────
+describe("Fix auto — dossier auto au nom de l'entreprise (centralisé serveur)", () => {
+  const CREATE_ROUTE = read("app/api/cabinet/companies/create/route.ts");
+  const COMPANY_MATCHING = read("services/companies/companyMatching.ts");
+  const FOLDER_ADMIN = read("services/folders/companyFolderAdmin.ts");
+
+  it("la route create appelle ensureCompanyFolder avec le companyId créé", () => {
+    expect(CREATE_ROUTE).toMatch(/ensureCompanyFolder\(/);
+    expect(CREATE_ROUTE).toMatch(/companyId: company\.id/);
+    expect(CREATE_ROUTE).toMatch(/companyName: company\.name/);
+  });
+
+  it("le chemin OAuth Pennylane Firm (companyMatching) crée aussi le dossier à isNew", () => {
+    expect(COMPANY_MATCHING).toMatch(/ensureCompanyFolder\(/);
+    // appelé après création, juste avant le return final isNew: true.
+    expect(COMPANY_MATCHING).toMatch(/ensureCompanyFolder[\s\S]*return \{ company, isNew: true \}/);
+  });
+
+  it("ensureCompanyFolder est idempotent (check par companyId avant création)", () => {
+    expect(FOLDER_ADMIN).toMatch(/where\("companyId", "==", params\.companyId\)/);
+    expect(FOLDER_ADMIN).toMatch(/if \(already\)/);
+    expect(FOLDER_ADMIN).toMatch(/const COLLECTION = "folders"/);
+  });
+
+  it("AddCompanyManualView ne crée plus le dossier côté client (centralisé serveur)", () => {
+    expect(ADD_MANUAL).not.toMatch(/createUserFolder\(/);
+  });
+});
+
+describe("Fix 3 — import scopé sur le dossier de l'entité active", () => {
+  it("UploadPageView utilise le nom de l'entité active comme dossier cible", () => {
+    expect(UPLOAD).toMatch(/useEntityName\("companies", activeCompanyId\)/);
+    expect(UPLOAD).toMatch(/const folderName = targetFolderName/);
+  });
+
+  it("ManualKpiEntryView utilise aussi le dossier de l'entité active", () => {
+    expect(MANUAL).toMatch(/useEntityName\("companies", activeCompanyId\)/);
+    expect(MANUAL).toMatch(/folderName: targetFolderName/);
+  });
+});

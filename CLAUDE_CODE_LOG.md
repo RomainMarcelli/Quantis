@@ -1,5 +1,45 @@
 # Claude Code Log — Vyzor
-Derniere mise a jour : 2026-04-17 11:00
+Derniere mise a jour : 2026-05-29 11:30
+
+## Fix Firestore rules `folders` + export synthese 500 (2026-05-29)
+
+Rapport detaille : `claude-code-reports/sources-synthese/FIX_FIRESTORE_RULES_FOLDERS.md`.
+
+### Partie 1 — regression « Missing or insufficient permissions » sur `folders`
+- Cause : le Fix C a scope les dossiers par `companyId` (`listUserFolders` fait
+  `where("companyId","==",X)`), mais la rule `folders` n'autorisait que
+  `userId == auth.uid`. Une query renvoyant un doc cree par un autre compte du
+  cabinet (dossier partage cabinet/dirigeant) est rejetee en entier → crash
+  `/analysis`, Documents, import. Synthese OK car elle lit `analyses` (deja scopee).
+- Fix : `firestore.rules` bloc `folders` aligne EXACTEMENT sur `analyses` —
+  read/delete = `userId==auth.uid || canAccessCompany(companyId)` ; create =
+  auteur + name valide + (companyId null OU canAccessCompany) ; update = acces +
+  `userId` immuable + `companyId` immuable (tolere legacy sans champ) + name valide.
+  Helpers existants reutilises (`canAccessCompany` / `isFirmMember`).
+- Legacy (sans companyId) : `canAccessCompany(null)==false` → lisible seulement
+  par le createur → aucun dossier existant ne disparait, aucune fuite.
+- Tests : +14 tests emulateur dans `firestore.rules.test.ts`
+  (`npm run test:rules` → 20 passed). Java/emulateur dispo sur la machine.
+
+### Partie 2 — export synthese `POST /api/reports/financial 500`
+- Cause : `runPython` spawnait `python3` (defaut) introuvable sous Windows (seul
+  `py` present) → ENOENT → 500 ; + deps Python (`reportlab`, `python-docx`)
+  absentes.
+- Fix code : `services/reports/financialReportPdf.ts` → `resolvePythonBin()`
+  sonde des candidats (`py`/`python`/`python3` sous win32) via
+  `spawnSync(--version)` et memoise le 1er valide. `PYTHON_BIN` env prime toujours.
+- Fix env : `py -m pip install reportlab python-docx Pillow` (Pillow requis pour
+  le logo PNG). Smoke test : pipeline charge jusqu'aux pages, OK.
+- Le 422 des logs n'est PAS emis par cette route (400/403/404/429/500 seulement)
+  — requete distincte, hors scope.
+
+### Validation
+- `npm run test:rules` (emulateur) → 20 passed
+- `npm run build` → exit 0
+- `npx tsc --noEmit` → 0 erreur dans les fichiers source modifies (erreurs
+  residuelles = fixtures *.test.ts pre-existantes, hors scope)
+
+
 
 ## Diagnostic dashboard N/D (2026-04-17)
 

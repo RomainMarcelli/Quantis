@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useProductTour } from "@/hooks/useProductTour";
 import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
+import { useEntityName } from "@/hooks/useEntityName";
 import { useAccountType } from "@/hooks/useAccountType";
 import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import { ROUTES } from "@/lib/config/routes";
@@ -79,6 +80,12 @@ export function UploadPageView() {
   // companyId). Sans ça, l'analyse est créée sans companyId → invisible dans le
   // dossier (cabinet) qui filtre par companyId.
   const activeCompanyId = useEffectiveCompanyId();
+  // Fix 3 — l'import doit atterrir dans le dossier de l'entité ACTIVE (au nom
+  // de l'entreprise, créé automatiquement à sa création), pas dans le
+  // « Dossier principal » générique. On résout le nom de l'entreprise active ;
+  // fallback DEFAULT_FOLDER_NAME (invité, ou nom non encore résolu).
+  const activeCompanyName = useEntityName("companies", activeCompanyId);
+  const targetFolderName = (activeCompanyName ?? "").trim() || DEFAULT_FOLDER_NAME;
   // Fix B3 — un cabinet (firm_member) doit avoir une entreprise active avant
   // d'importer : sinon l'analyse serait créée SANS companyId (orpheline,
   // invisible dans le dossier). Un company_owner a toujours sa propre companyId.
@@ -233,7 +240,7 @@ export function UploadPageView() {
     force = false,
     replace = false
   ): Promise<AnalysisDraft> {
-    const folderName = DEFAULT_FOLDER_NAME;
+    const folderName = targetFolderName;
     registerKnownFolderName(folderName);
 
     // D1 — /api/analyses exige le Bearer token (userId dérivé du token serveur,

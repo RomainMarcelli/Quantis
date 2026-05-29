@@ -24,7 +24,6 @@ import { ROUTES } from "@/lib/config/routes";
 import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import { getDataSourceByProvider } from "@/lib/config/data-sources";
 import { saveAnalysisDraft } from "@/services/analysisStore";
-import { createUserFolder } from "@/services/folderStore";
 import { writeActiveAccountingSource } from "@/services/dataSourcesStore";
 import { isValidSiren, lookupSiren } from "@/lib/onboarding/sirenLookup";
 import { SECTOR_OPTIONS } from "@/lib/onboarding/options";
@@ -164,13 +163,10 @@ export function AddCompanyManualView() {
         const user = firebaseAuthGateway.getCurrentUser();
         if (user) {
           try {
-            // 1) Crée le dossier user/folders pour que l'analyse apparaisse
-            //    dans /documents (la vue groupe les analyses par folderName
-            //    et n'affiche que les dossiers présents dans la collection
-            //    `folders`).
-            await createUserFolder(user.uid, trimmedName, createPayload.companyId);
-
-            // 2) Pipeline /api/analyses → AnalysisDraft.
+            // Le dossier au nom de l'entreprise est créé côté serveur par la
+            // route /api/cabinet/companies/create (ensureCompanyFolder),
+            // scopé sur le companyId. L'analyse ci-dessous est rattachée à ce
+            // même dossier via `folderName` + `companyId`.
             const formData = new FormData();
             formData.append("folderName", trimmedName);
             formData.append("companyId", createPayload.companyId);

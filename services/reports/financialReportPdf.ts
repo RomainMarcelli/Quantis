@@ -7,7 +7,7 @@
 // Format = "pdf" → financial_report.py (reportlab)
 // Format = "docx" → financial_report_docx.py (python-docx)
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
 import type { AnalysisRecord } from "@/types/analysis";
 import {
@@ -19,7 +19,40 @@ import type { DashboardLayout } from "@/types/dashboard";
 
 export type ReportFormat = "pdf" | "docx";
 
-const PYTHON_BIN = process.env.PYTHON_BIN || "python3";
+// Résolution robuste du binaire Python. `PYTHON_BIN` (env) prime si fourni,
+// sinon on sonde une liste de candidats et on garde le premier qui répond à
+// `--version`. Indispensable sous Windows où `python3`/`python` peuvent être
+// absents du PATH alors que le launcher `py` est présent (sinon spawn ENOENT
+// → 500 « Échec de la génération du rapport »).
+let resolvedPythonBin: string | null = null;
+
+function resolvePythonBin(): string {
+  if (resolvedPythonBin) return resolvedPythonBin;
+
+  const candidates = process.env.PYTHON_BIN
+    ? [process.env.PYTHON_BIN]
+    : process.platform === "win32"
+      ? ["py", "python", "python3"]
+      : ["python3", "python"];
+
+  for (const candidate of candidates) {
+    try {
+      const probe = spawnSync(candidate, ["--version"], { stdio: "ignore" });
+      if (!probe.error && probe.status === 0) {
+        resolvedPythonBin = candidate;
+        return candidate;
+      }
+    } catch {
+      // Candidat indisponible — on essaie le suivant.
+    }
+  }
+
+  // Aucun candidat trouvé : on retombe sur le 1er (l'erreur de spawn remontera
+  // un message explicite « Failed to spawn ... »).
+  resolvedPythonBin = candidates[0];
+  return resolvedPythonBin;
+}
+
 const SCRIPT_PDF = path.join(process.cwd(), "services", "reports", "python", "financial_report.py");
 const SCRIPT_DOCX = path.join(process.cwd(), "services", "reports", "python", "financial_report_docx.py");
 const LOGO_PATH = path.join(process.cwd(), "public", "images", "Logo", "vyzor_ribbon_v3.png");
@@ -42,8 +75,10 @@ function runPython(payload: object, format: ReportFormat): Promise<Buffer> {
   // Magic bytes pour valider la sortie : %PDF- pour PDF, PK\x03\x04 (zip) pour DOCX.
   const expectedMagic = format === "docx" ? "PK\x03\x04" : "%PDF-";
 
+  const pythonBin = resolvePythonBin();
+
   return new Promise((resolve, reject) => {
-    const proc = spawn(PYTHON_BIN, [scriptPath], { stdio: ["pipe", "pipe", "pipe"] });
+    const proc = spawn(pythonBin, [scriptPath], { stdio: ["pipe", "pipe", "pipe"] });
 
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
@@ -58,7 +93,7 @@ function runPython(payload: object, format: ReportFormat): Promise<Buffer> {
 
     proc.on("error", (err) => {
       clearTimeout(timer);
-      reject(new Error(`Failed to spawn ${PYTHON_BIN}: ${err.message}`));
+      reject(new Error(`Failed to spawn ${pythonBin}: ${err.message}`));
     });
 
     proc.on("close", (code) => {

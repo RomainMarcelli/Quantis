@@ -17,6 +17,7 @@ import { createEmptyMappedFinancialData } from "@/services/mapping/financialData
 import { saveAnalysisDraft } from "@/services/analysisStore";
 import { firebaseAuthGateway } from "@/services/auth";
 import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
+import { useEntityName } from "@/hooks/useEntityName";
 import type { AnalysisDraft } from "@/types/analysis";
 import type { AuthenticatedUser } from "@/types/auth";
 
@@ -71,6 +72,11 @@ const REQUIRED_FIELDS: Array<keyof ManualFormState> = ["ca", "ebe", "resultatNet
 export function ManualKpiEntryView() {
   const router = useRouter();
   const activeCompanyId = useEffectiveCompanyId();
+  // Fix 3 — la saisie atterrit dans le dossier de l'entité active (au nom de
+  // l'entreprise), pas dans le « Dossier principal » générique. Fallback si
+  // non résolu.
+  const activeCompanyName = useEntityName("companies", activeCompanyId);
+  const targetFolderName = (activeCompanyName ?? "").trim() || DEFAULT_FOLDER_NAME;
   // Fix B3 — garde-fou cabinet : un firm_member doit avoir une entreprise active
   // avant de saisir, sinon l'analyse serait créée sans companyId (orpheline).
   const { accountType, loading: accountLoading } = useAccountType();
@@ -176,7 +182,7 @@ export function ManualKpiEntryView() {
       const draft: AnalysisDraft = {
         userId: user.uid,
         ...(activeCompanyId ? { companyId: activeCompanyId } : {}),
-        folderName: DEFAULT_FOLDER_NAME,
+        folderName: targetFolderName,
         createdAt: new Date().toISOString(),
         fiscalYear: new Date().getFullYear(),
         sourceFiles: [
@@ -234,12 +240,12 @@ export function ManualKpiEntryView() {
 
       await saveAnalysisDraft(draft);
       setLocalAnalysisHint(true);
-      registerKnownFolderName(DEFAULT_FOLDER_NAME);
+      registerKnownFolderName(targetFolderName);
       // Saisie manuelle = équivalent d'un upload FEC → on active la source
       // pour que la synthèse affiche les données saisies (sinon
       // activeAccountingSource = null → "Aucune synthèse disponible").
       try {
-        await writeActiveAccountingSource(user.uid, "fec", DEFAULT_FOLDER_NAME, activeCompanyId);
+        await writeActiveAccountingSource(user.uid, "fec", targetFolderName, activeCompanyId);
       } catch (err) {
         console.warn("[manual-entry] auto-activate FEC source failed", err);
       }

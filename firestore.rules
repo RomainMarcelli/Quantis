@@ -97,22 +97,67 @@ service cloud.firestore {
         && resource.data.userId == request.auth.uid;
     }
 
+    // Fix — dossiers scopés par companyId (alignés sur la rule `analyses`).
+    // Depuis le Fix C, un dossier porte un `companyId` et `listUserFolders`
+    // lit par `where("companyId","==",X)` (dossiers PARTAGÉS cabinet↔dirigeant)
+    // en plus du legacy `where("userId","==",uid)`. La rule doit donc reproduire
+    // EXACTEMENT le périmètre d'accès des analyses, sinon la query companyId
+    // échoue dès qu'un doc du dossier appartient à un autre compte du cabinet
+    // (« Missing or insufficient permissions »).
+    //   - accès = auteur (userId, legacy) OU accès à la Company (owner / membre
+    //     cabinet via canAccessCompany) ;
+    //   - dossiers legacy (companyId null) → canAccessCompany(null) == false,
+    //     donc lisibles UNIQUEMENT par leur créateur (userId) — legacy préservé.
+    // Isolation multi-tenant : un compte n'atteint que les dossiers de SES
+    // entreprises (ni plus large ni plus étroit que les analyses).
     match /folders/{folderId} {
-      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow read: if request.auth != null && (
+        resource.data.userId == request.auth.uid
+        || canAccessCompany(resource.data.companyId)
+      );
 
+      // create : l'auteur reste l'utilisateur authentifié ; si le dossier est
+      // rattaché à une Company, l'utilisateur doit y avoir accès (sinon il
+      // pourrait créer un dossier dans le périmètre d'un autre cabinet).
+      // companyId null/absent = dossier legacy autorisé.
       allow create: if request.auth != null
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.name is string
-        && request.resource.data.name.size() > 0;
+        && request.resource.data.name.size() > 0
+        && (
+          !("companyId" in request.resource.data)
+          || request.resource.data.companyId == null
+          || canAccessCompany(request.resource.data.companyId)
+        );
 
+      // update : tout compte ayant accès au dossier peut le renommer (un membre
+      // du cabinet renomme un dossier créé par le dirigeant et vice-versa). On
+      // interdit le transfert d'ownership (userId) et le déplacement de Company
+      // (companyId), et on borne au renommage (name valide).
       allow update: if request.auth != null
-        && resource.data.userId == request.auth.uid
-        && request.resource.data.userId == request.auth.uid
+        && (
+          resource.data.userId == request.auth.uid
+          || canAccessCompany(resource.data.companyId)
+        )
+        && request.resource.data.userId == resource.data.userId
+        && (
+          // companyId immuable (pas d'injection dans un autre périmètre). On
+          // tolère les dossiers legacy SANS champ companyId (lire un champ
+          // absent ferait échouer la règle).
+          (!("companyId" in resource.data) && !("companyId" in request.resource.data))
+          || (
+            "companyId" in resource.data
+            && "companyId" in request.resource.data
+            && request.resource.data.companyId == resource.data.companyId
+          )
+        )
         && request.resource.data.name is string
         && request.resource.data.name.size() > 0;
 
-      allow delete: if request.auth != null
-        && resource.data.userId == request.auth.uid;
+      allow delete: if request.auth != null && (
+        resource.data.userId == request.auth.uid
+        || canAccessCompany(resource.data.companyId)
+      );
     }
 
     // Connections aux logiciels comptables tiers (Pennylane, Chift, Bridge).
