@@ -1,9 +1,13 @@
 ﻿"use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { ArrowLeft, ChevronDown, Info, Save } from "lucide-react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { ArrowLeft, Building2, ChevronDown, Info, Save } from "lucide-react";
 import { VyzorLogo } from "@/components/ui/VyzorLogo";
+import { useAccountType } from "@/hooks/useAccountType";
+import { ACCOUNT_TYPES } from "@/lib/config/account-types";
+import { ROUTES } from "@/lib/config/routes";
 import { setLocalAnalysisHint } from "@/lib/analysis/analysisAvailability";
 import { buildCompleteKpis, type ManualKpiInput } from "@/lib/kpiBuilder";
 import { calculateVyzorScore } from "@/lib/vyzorScore";
@@ -13,6 +17,7 @@ import { createEmptyMappedFinancialData } from "@/services/mapping/financialData
 import { saveAnalysisDraft } from "@/services/analysisStore";
 import { firebaseAuthGateway } from "@/services/auth";
 import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
+import { useEntityName } from "@/hooks/useEntityName";
 import type { AnalysisDraft } from "@/types/analysis";
 import type { AuthenticatedUser } from "@/types/auth";
 
@@ -66,7 +71,19 @@ const REQUIRED_FIELDS: Array<keyof ManualFormState> = ["ca", "ebe", "resultatNet
 
 export function ManualKpiEntryView() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedFolder = (searchParams?.get("folder") ?? "").trim();
   const activeCompanyId = useEffectiveCompanyId();
+  // Priorité : dossier explicite (?folder=) > dossier au nom de l'entreprise
+  // active > « Dossier principal ». La sélection UI prime sur le dossier auto.
+  const activeCompanyName = useEntityName("companies", activeCompanyId);
+  const targetFolderName =
+    requestedFolder || (activeCompanyName ?? "").trim() || DEFAULT_FOLDER_NAME;
+  // Fix B3 — garde-fou cabinet : un firm_member doit avoir une entreprise active
+  // avant de saisir, sinon l'analyse serait créée sans companyId (orpheline).
+  const { accountType, loading: accountLoading } = useAccountType();
+  const cabinetNeedsCompany =
+    !accountLoading && accountType === ACCOUNT_TYPES.FIRM_MEMBER && !activeCompanyId;
   const [user, setUser] = useState<AuthenticatedUser | null>(() => firebaseAuthGateway.getCurrentUser());
   const [formState, setFormState] = useState<ManualFormState>(INITIAL_STATE);
   const [fieldErrors, setFieldErrors] = useState<ManualValidationErrors>({});
@@ -122,6 +139,15 @@ export function ManualKpiEntryView() {
       return;
     }
 
+    // Fix B3 — pas d'entreprise active côté cabinet → on refuse (analyse
+    // orpheline sinon). Un company_owner a toujours sa propre companyId.
+    if (cabinetNeedsCompany) {
+      setErrorMessage(
+        "Ouvrez d'abord le dossier d'une entreprise depuis votre portefeuille avant la saisie : sans entreprise active, les données ne seraient rattachées à aucun dossier."
+      );
+      return;
+    }
+
     const parsed = parseManualInput(formState);
     if (!parsed.valid || !parsed.value) {
       setFieldErrors(parsed.errors);
@@ -158,7 +184,7 @@ export function ManualKpiEntryView() {
       const draft: AnalysisDraft = {
         userId: user.uid,
         ...(activeCompanyId ? { companyId: activeCompanyId } : {}),
-        folderName: DEFAULT_FOLDER_NAME,
+        folderName: targetFolderName,
         createdAt: new Date().toISOString(),
         fiscalYear: new Date().getFullYear(),
         sourceFiles: [
@@ -216,12 +242,12 @@ export function ManualKpiEntryView() {
 
       await saveAnalysisDraft(draft);
       setLocalAnalysisHint(true);
-      registerKnownFolderName(DEFAULT_FOLDER_NAME);
+      registerKnownFolderName(targetFolderName);
       // Saisie manuelle = équivalent d'un upload FEC → on active la source
       // pour que la synthèse affiche les données saisies (sinon
       // activeAccountingSource = null → "Aucune synthèse disponible").
       try {
-        await writeActiveAccountingSource(user.uid, "fec", DEFAULT_FOLDER_NAME, activeCompanyId);
+        await writeActiveAccountingSource(user.uid, "fec", targetFolderName, activeCompanyId);
       } catch (err) {
         console.warn("[manual-entry] auto-activate FEC source failed", err);
       }
@@ -263,6 +289,38 @@ export function ManualKpiEntryView() {
           </div>
         </div>
       </header>
+
+      {cabinetNeedsCompany ? (
+        <div
+          className="flex items-start gap-3 rounded-2xl border p-4"
+          role="alert"
+          style={{
+            borderColor: "rgb(var(--app-brand-gold-deep-rgb) / 40%)",
+            backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 10%)",
+          }}
+        >
+          <Building2 className="mt-0.5 h-5 w-5 flex-shrink-0" style={{ color: "var(--app-brand-gold-deep)" }} aria-hidden />
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-white">Aucune entreprise active</p>
+            <p className="mt-1 text-xs leading-relaxed text-white/70">
+              Ouvrez d&apos;abord le dossier d&apos;une entreprise depuis votre portefeuille.
+              Sans entreprise active, la saisie ne serait rattachée à aucun dossier.
+            </p>
+            <Link
+              href={ROUTES.CABINET_PORTFOLIO}
+              className="mt-2 inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition"
+              style={{
+                minHeight: 44,
+                border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
+                color: "var(--app-brand-gold-deep)",
+                backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+              }}
+            >
+              Aller au portefeuille
+            </Link>
+          </div>
+        </div>
+      ) : null}
 
       <section className="precision-card rounded-2xl p-5">
         <div className="space-y-5">

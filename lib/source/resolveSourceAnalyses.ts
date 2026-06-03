@@ -99,6 +99,51 @@ export function filterAnalysesBySource(
 }
 
 /**
+ * Filtre STRICT des analyses d'un dossier pour la page Documents.
+ *
+ * Chaque onglet n'affiche QUE ses propres analyses (match exact sur
+ * `folderName`, insensible à la casse). Le scope `companyId` est déjà appliqué
+ * en amont par `listUserAnalyses` → ce filtre ne fait que le cloisonnement par
+ * dossier (Fix C : plus de « Dossier principal qui montre tout »).
+ *
+ * Fonction pure (ne trie pas — l'appelant trie). Retourne un nouveau tableau.
+ */
+export function filterAnalysesByFolder(
+  analyses: AnalysisRecord[],
+  folderName: string
+): AnalysisRecord[] {
+  const target = folderName.trim().toLowerCase();
+  return analyses.filter((a) => (a.folderName ?? "").trim().toLowerCase() === target);
+}
+
+/**
+ * Choisit le dossier à afficher PAR DÉFAUT dans Documents pour ne pas tomber sur
+ * un onglet vide alors que des analyses existent (sans réintroduire le « tout
+ * afficher » : on sélectionne un seul dossier qui contient des données).
+ * Priorité :
+ *   1. `preferred` s'il contient au moins une analyse du périmètre ;
+ *   2. sinon le dossier de l'analyse la plus récente ;
+ *   3. sinon `null` (aucune analyse → l'appelant retombe sur le dossier par défaut).
+ */
+export function resolveDocumentsDefaultFolder(
+  analyses: AnalysisRecord[],
+  preferred?: string | null
+): string | null {
+  if (!analyses.length) return null;
+  const pref = preferred?.trim();
+  if (pref) {
+    const hasPref = analyses.some(
+      (a) => (a.folderName ?? "").trim().toLowerCase() === pref.toLowerCase()
+    );
+    if (hasPref) return pref;
+  }
+  const mostRecent = [...analyses].sort((a, b) =>
+    (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
+  )[0]!;
+  return mostRecent.folderName?.trim() || null;
+}
+
+/**
  * Résout l'analyse "courante" pour une source active : la plus récente par
  * createdAt (desc) parmi celles qui matchent. Retourne null si aucune ne
  * matche (état "rien à afficher" → l'utilisateur doit changer de source).

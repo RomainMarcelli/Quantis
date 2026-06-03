@@ -19,11 +19,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, Upload } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { useAccountType } from "@/hooks/useAccountType";
+import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
 import { ROUTES } from "@/lib/config/routes";
 import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import { getDataSourceByProvider } from "@/lib/config/data-sources";
 import { saveAnalysisDraft } from "@/services/analysisStore";
-import { createUserFolder } from "@/services/folderStore";
 import { writeActiveAccountingSource } from "@/services/dataSourcesStore";
 import { isValidSiren, lookupSiren } from "@/lib/onboarding/sirenLookup";
 import { SECTOR_OPTIONS } from "@/lib/onboarding/options";
@@ -58,6 +58,7 @@ export function AddCompanyManualView() {
   const source = getDataSourceByProvider(sourceProvider);
 
   const { accountType, firmId, loading: accountLoading } = useAccountType();
+  const { setActiveCompanyId } = useActiveCompany();
 
   const [companyName, setCompanyName] = useState("");
   const [siren, setSiren] = useState("");
@@ -147,6 +148,12 @@ export function AddCompanyManualView() {
         throw new Error(createPayload.error || "Création de l'entreprise échouée.");
       }
 
+      // Fix B2 — la nouvelle entreprise devient l'entreprise ACTIVE. Sans ça,
+      // /documents (et le cockpit) resteraient pointés sur l'ancien
+      // activeCompanyId → la nouvelle entreprise paraîtrait vide. Garantit aussi
+      // que l'upload ci-dessous est scopé sur le bon companyId.
+      setActiveCompanyId(createPayload.companyId);
+
       // Upload optionnel — pipeline existant /api/analyses parse le fichier
       // et renvoie un AnalysisDraft. On l'enrichit avec le companyId de la
       // nouvelle entreprise puis on persiste via saveAnalysisDraft (client
@@ -156,13 +163,10 @@ export function AddCompanyManualView() {
         const user = firebaseAuthGateway.getCurrentUser();
         if (user) {
           try {
-            // 1) Crée le dossier user/folders pour que l'analyse apparaisse
-            //    dans /documents (la vue groupe les analyses par folderName
-            //    et n'affiche que les dossiers présents dans la collection
-            //    `folders`).
-            await createUserFolder(user.uid, trimmedName);
-
-            // 2) Pipeline /api/analyses → AnalysisDraft.
+            // Le dossier au nom de l'entreprise est créé côté serveur par la
+            // route /api/cabinet/companies/create (ensureCompanyFolder),
+            // scopé sur le companyId. L'analyse ci-dessous est rattachée à ce
+            // même dossier via `folderName` + `companyId`.
             const formData = new FormData();
             formData.append("folderName", trimmedName);
             formData.append("companyId", createPayload.companyId);

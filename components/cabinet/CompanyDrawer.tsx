@@ -13,7 +13,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, ArrowRight, Loader2, Mail, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, Mail, Trash2, X } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { ROUTES } from "@/lib/config/routes";
 import { OTHER_SECTOR_OPTION_VALUE, SECTOR_OPTIONS, isSectorValue } from "@/lib/onboarding/options";
@@ -45,13 +45,17 @@ export function CompanyDrawer({
   onClose,
   onSaved,
   onDeleted,
+  onRestore,
   onInvite,
   onOpenCockpit,
 }: {
   company: PortfolioCompany;
   onClose: () => void;
   onSaved: (companyId: string, patch: CompanyPatch) => void;
+  /** Retire la ligne du portefeuille (étape 1 : archivage côté serveur réussi). */
   onDeleted: (companyId: string) => void;
+  /** Restaure la ligne si l'archivage serveur a échoué (rollback UI optimiste). */
+  onRestore?: (company: PortfolioCompany) => void;
   onInvite: (company: PortfolioCompany) => void;
   onOpenCockpit: (companyId: string) => void;
 }) {
@@ -75,6 +79,16 @@ export function CompanyDrawer({
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  // Étape 2 — proposer la suppression définitive des données (analyses +
+  // dossiers) APRÈS un archivage réussi. Tant que `archivedCompanyId` est
+  // null, le drawer reste en mode normal. Une fois renseigné, on bascule
+  // l'UI sur l'écran "Supprimer aussi les données ?". Choix de l'utilisateur :
+  //   • "Supprimer les données"  → DELETE /api/cabinet/companies/:id/data
+  //   • "Conserver les données"  → on ferme simplement le drawer.
+  const [archivedCompanyId, setArchivedCompanyId] = useState<string | null>(null);
+  const [purging, setPurging] = useState(false);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
+  const [purgeDone, setPurgeDone] = useState<{ analyses: number; folders: number } | null>(null);
 
   // Fermeture à la touche Échap.
   useEffect(() => {
@@ -131,25 +145,93 @@ export function CompanyDrawer({
     }
   }
 
+  // Étape 1 — Archivage du dossier (soft-delete). On retire la ligne du
+  // portefeuille de façon OPTIMISTE pour la réactivité UI, MAIS on attend
+  // la confirmation serveur : en cas d'échec, on rollback (restauration de
+  // la ligne + alerte). Une fois confirmé, on bascule l'UI sur l'étape 2
+  // (proposition de suppression définitive des données).
   async function handleDelete() {
     if (deleting) return;
     setDeleting(true);
     setError(null);
+    const companyId = company.companyId;
+    const displayName = company.externalCompanyName || name;
+
+    // Optimistic remove de la ligne (mais le drawer reste ouvert, on attend
+    // la confirmation serveur avant de proposer l'étape 2).
+    onDeleted(companyId);
+
     try {
       const idToken = await firebaseAuthGateway.getIdToken();
       if (!idToken) throw new Error("Session expirée.");
-      const res = await fetch(ROUTES.API_CABINET_COMPANY(company.companyId), {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      const payload = (await res.json().catch(() => ({}))) as { error?: string };
-      if (!res.ok) throw new Error(payload.error || "Suppression échouée.");
-      onDeleted(company.companyId);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      let res: Response;
+      try {
+        res = await fetch(ROUTES.API_CABINET_COMPANY(companyId), {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${idToken}` },
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res.ok) {
+        const payload = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(payload.error || "Suppression échouée.");
+      }
+      // Archivage confirmé → étape 2 : on propose la suppression définitive
+      // des données. Le drawer change d'écran (ne se ferme pas tout de suite).
+      setArchivedCompanyId(companyId);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erreur inconnue.");
+      // Rollback : on remet la ligne dans le portefeuille + on rouvre le mode
+      // confirmation pour que l'utilisateur voie clairement l'échec.
+      console.error("[cabinet] archiveCompany failed", err);
+      onRestore?.(company);
+      setError(
+        `Le retrait de « ${displayName} » a échoué : ${
+          err instanceof Error ? err.message : "erreur inconnue"
+        }. Réessayez ou rechargez le portefeuille.`
+      );
       setDeleting(false);
       setConfirmDelete(false);
     }
+  }
+
+  // Étape 2 — Suppression DÉFINITIVE des données (analyses + dossiers) de
+  // la company archivée. Irréversible. Scope strict côté serveur via
+  // purgeCompanyData(companyId).
+  async function handlePurgeData() {
+    if (purging || !archivedCompanyId) return;
+    setPurging(true);
+    setPurgeError(null);
+    try {
+      const idToken = await firebaseAuthGateway.getIdToken();
+      if (!idToken) throw new Error("Session expirée.");
+      const res = await fetch(ROUTES.API_CABINET_COMPANY_DATA(archivedCompanyId), {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        analysesDeleted?: number;
+        foldersDeleted?: number;
+      };
+      if (!res.ok) throw new Error(payload.error || "Suppression des données échouée.");
+      setPurgeDone({
+        analyses: payload.analysesDeleted ?? 0,
+        folders: payload.foldersDeleted ?? 0,
+      });
+    } catch (err) {
+      setPurgeError(err instanceof Error ? err.message : "Erreur inconnue.");
+    } finally {
+      setPurging(false);
+    }
+  }
+
+  function handleKeepData() {
+    // L'utilisateur garde les données → on referme simplement le drawer.
+    onClose();
   }
 
   return (
@@ -171,6 +253,22 @@ export function CompanyDrawer({
         </div>
 
         <div className="vy-body">
+          {/* ÉTAPE 2 — Suppression définitive des données (sur confirmation).
+              Affichée APRÈS un archivage réussi. Tout le reste du drawer est
+              masqué pour focaliser l'utilisateur sur le choix conserver /
+              supprimer. */}
+          {archivedCompanyId ? (
+            <PurgeDataStep
+              companyName={company.externalCompanyName || name}
+              purging={purging}
+              purgeError={purgeError}
+              purgeDone={purgeDone}
+              onPurge={() => void handlePurgeData()}
+              onKeep={handleKeepData}
+              onCloseAfterPurge={onClose}
+            />
+          ) : (
+          <>
           {!profileComplete ? (
             <div className="vy-banner" role="status">
               <AlertTriangle size={15} className="vy-banner-icon" />
@@ -285,19 +383,23 @@ export function CompanyDrawer({
                 className="vy-action vy-action-danger"
                 onClick={() => setConfirmDelete(true)}
               >
-                <Trash2 size={15} /> Supprimer l&apos;entreprise
+                <Trash2 size={15} /> Retirer du portefeuille
               </button>
             ) : (
               <div className="vy-confirm">
                 <p className="vy-confirm-txt">
-                  Retirer définitivement <strong>{company.externalCompanyName || name}</strong> du portefeuille ?
+                  Retirer <strong>{company.externalCompanyName || name}</strong> de votre
+                  portefeuille ? Le dossier disparaîtra de votre liste. Les données et
+                  l&apos;historique sont <strong>conservés</strong>, et l&apos;accès du
+                  dirigeant à son entreprise n&apos;est pas modifié. Vous pourrez le
+                  ré-ajouter plus tard.
                 </p>
                 <div className="vy-confirm-btns">
                   <button type="button" className="vy-confirm-cancel" onClick={() => setConfirmDelete(false)} disabled={deleting}>
                     Annuler
                   </button>
                   <button type="button" className="vy-confirm-yes" onClick={() => void handleDelete()} disabled={deleting}>
-                    {deleting ? <Loader2 size={14} className="vy-spin" /> : <Trash2 size={14} />} Supprimer
+                    {deleting ? <Loader2 size={14} className="vy-spin" /> : <Trash2 size={14} />} Retirer
                   </button>
                 </div>
               </div>
@@ -305,14 +407,18 @@ export function CompanyDrawer({
           </div>
 
           {error ? <div className="vy-error" role="alert">{error}</div> : null}
+          </>
+          )}
         </div>
 
-        {/* Footer sticky */}
+        {/* Footer sticky — masqué en mode "étape 2 purge". */}
+        {!archivedCompanyId ? (
         <div className="vy-foot">
           <button type="button" className="vy-save" onClick={() => void handleSave()} disabled={saving}>
             {saving ? <Loader2 size={16} className="vy-spin" /> : "Enregistrer"}
           </button>
         </div>
+        ) : null}
       </aside>
 
       <style jsx>{`
@@ -393,6 +499,116 @@ export function CompanyDrawer({
         .vy-save:hover:not(:disabled) { filter: brightness(1.05); box-shadow: 0 0 34px rgba(197,160,89,0.35); }
         .vy-save:disabled { opacity: 0.7; cursor: default; }
 
+        .vy-spin { animation: vy-spin 0.7s linear infinite; }
+        @keyframes vy-spin { to { transform: rotate(360deg); } }
+      `}</style>
+    </div>
+  );
+}
+
+// ─── Étape 2 : suppression définitive des données ────────────────────────
+// Affichée APRÈS un archivage réussi. L'utilisateur choisit explicitement
+// de conserver ou de supprimer les données financières (analyses + dossiers)
+// de l'entreprise retirée. Action irréversible côté serveur.
+function PurgeDataStep({
+  companyName,
+  purging,
+  purgeError,
+  purgeDone,
+  onPurge,
+  onKeep,
+  onCloseAfterPurge,
+}: {
+  companyName: string;
+  purging: boolean;
+  purgeError: string | null;
+  purgeDone: { analyses: number; folders: number } | null;
+  onPurge: () => void;
+  onKeep: () => void;
+  onCloseAfterPurge: () => void;
+}) {
+  if (purgeDone) {
+    return (
+      <div className="vy-purge-done" role="status">
+        <CheckCircle2 size={28} className="vy-purge-done-icon" />
+        <p className="vy-purge-done-title">Données supprimées</p>
+        <p className="vy-purge-done-desc">
+          {purgeDone.analyses} analyse{purgeDone.analyses > 1 ? "s" : ""} et{" "}
+          {purgeDone.folders} dossier{purgeDone.folders > 1 ? "s" : ""} de «{" "}
+          <strong>{companyName}</strong> » supprimés définitivement.
+        </p>
+        <button type="button" className="vy-purge-close" onClick={onCloseAfterPurge}>
+          Fermer
+        </button>
+        <style jsx>{`
+          .vy-purge-done { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 16px 4px; gap: 10px; }
+          .vy-purge-done-icon { color: #10b981; }
+          .vy-purge-done-title { color: #fff; font-size: 16px; font-weight: 600; margin: 0; }
+          .vy-purge-done-desc { color: #9CA3AF; font-size: 13px; line-height: 1.5; margin: 0; }
+          .vy-purge-done-desc strong { color: #fff; }
+          .vy-purge-close { margin-top: 6px; min-height: 44px; padding: 0 18px; border-radius: 11px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: #e5e7eb; font-size: 13px; font-weight: 600; font-family: inherit; cursor: pointer; transition: background 0.15s; }
+          .vy-purge-close:hover { background: rgba(255,255,255,0.1); }
+        `}</style>
+      </div>
+    );
+  }
+
+  return (
+    <div className="vy-purge-step">
+      <div className="vy-purge-head">
+        <span className="vy-purge-success">
+          <CheckCircle2 size={14} />
+          Dossier retiré du portefeuille
+        </span>
+        <p className="vy-purge-title">Supprimer aussi les données ?</p>
+        <p className="vy-purge-desc">
+          Voulez-vous supprimer définitivement les <strong>dossiers</strong> et{" "}
+          <strong>analyses</strong> de « <strong>{companyName}</strong> » ?
+          Cette action est <strong>irréversible</strong>. Si vous conservez les
+          données, vous pourrez ré-ajouter l&apos;entreprise plus tard sans
+          perte.
+        </p>
+      </div>
+
+      <div className="vy-purge-actions">
+        <button
+          type="button"
+          className="vy-purge-keep"
+          onClick={onKeep}
+          disabled={purging}
+        >
+          Conserver les données
+        </button>
+        <button
+          type="button"
+          className="vy-purge-delete"
+          onClick={onPurge}
+          disabled={purging}
+        >
+          {purging ? <Loader2 size={14} className="vy-spin" /> : <Trash2 size={14} />}
+          Supprimer définitivement
+        </button>
+      </div>
+
+      {purgeError ? (
+        <div className="vy-error" role="alert">{purgeError}</div>
+      ) : null}
+
+      <style jsx>{`
+        .vy-purge-step { display: flex; flex-direction: column; gap: 18px; padding-top: 4px; }
+        .vy-purge-head { display: flex; flex-direction: column; gap: 10px; }
+        .vy-purge-success { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 5px 10px; border-radius: 999px; background: rgba(16,185,129,0.10); border: 1px solid rgba(16,185,129,0.32); color: #6ee7b7; font-size: 11px; font-weight: 600; }
+        .vy-purge-title { margin: 0; color: #fff; font-size: 17px; font-weight: 600; letter-spacing: -0.2px; }
+        .vy-purge-desc { margin: 0; color: #9CA3AF; font-size: 13px; line-height: 1.55; }
+        .vy-purge-desc strong { color: #fff; }
+        .vy-purge-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+        .vy-purge-keep, .vy-purge-delete { min-height: 44px; padding: 0 14px; border-radius: 11px; font-size: 13px; font-weight: 600; font-family: inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 8px; transition: all 0.18s; }
+        .vy-purge-keep { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.12); color: #e5e7eb; }
+        .vy-purge-keep:hover:not(:disabled) { background: rgba(255,255,255,0.08); }
+        .vy-purge-delete { background: rgba(239,68,68,0.10); border: 1px solid rgba(239,68,68,0.40); color: #fca5a5; }
+        .vy-purge-delete:hover:not(:disabled) { background: rgba(239,68,68,0.20); }
+        .vy-purge-keep:disabled, .vy-purge-delete:disabled { opacity: 0.5; cursor: default; }
+        .vy-error { padding: 10px 13px; border-radius: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25); color: #fca5a5; font-size: 13px; }
         .vy-spin { animation: vy-spin 0.7s linear infinite; }
         @keyframes vy-spin { to { transform: rotate(360deg); } }
       `}</style>

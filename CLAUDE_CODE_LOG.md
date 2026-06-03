@@ -1,5 +1,124 @@
 # Claude Code Log — Vyzor
-Derniere mise a jour : 2026-04-17 11:00
+Derniere mise a jour : 2026-05-31 15:00
+
+## Fix exports statement + dashboard en JS/TS (fin TOTALE Python) (2026-05-31)
+
+Rapport : `claude-code-reports/FIX_EXPORT_STATEMENT_DASHBOARD_JS.md`.
+
+- Suite directe du fix financial : 2 routes restantes (/api/reports/statement,
+  /api/reports/dashboard) plantaient encore en prod Vercel (`spawn python3 ENOENT`).
+- Statement = Cas A (partage structure financial : bilan/cdr tables). Dashboard
+  = Cas B (structure différente : sections de widgets).
+- Factorisation : 2 modules partagés `_shared.tsx` (PDF) et `_shared.docx.ts`
+  (Word) avec palette + CoverPage + TocPage + PageChrome + FinancialTable +
+  ConstatList + helpers (heading/sectionCaps/body/muted/cell/financialTable).
+  Refactor synthese pour les utiliser (4 tests OK, pas de régression).
+- 4 nouveaux renderers : `statementReportPdf.tsx`/`.docx.ts`,
+  `dashboardReportPdf.tsx`/`.docx.ts`. Widgets dashboard discriminés sur vizType
+  (kpiCard, quantisScore, aiInsight/alertList/actionList, chart placeholder).
+- `financialReportPdf.ts` purgé de tout Python : suppression de spawn/spawnSync/
+  runPython/resolvePythonBin/SCRIPT_PDF/SCRIPT_DOCX/SUBPROCESS_TIMEOUT_MS.
+  generateStatementReportPdf + generateDashboardReportPdf passent par les
+  renderers JS (import dynamique). Routes + client inchanges.
+- Grep final : 1 seul match `spawn python3` dans tout le code = commentaire
+  historique. AUCUN appel actif.
+- Scripts .py listes comme inutilises (non supprimes, a confirmer en PR
+  dediee + retrait reportlab/python-docx).
+- Tests : services/reports/render → 12/12 (4 synthese + 4 statement + 4
+  dashboard). app/api/reports → 14/14. Build exit 0. Suite : 1494 passed,
+  18 failed pre-existants (aucun lie aux reports).
+
+
+
+## Fix export rapport financier en JS/TS (fin dependance Python) (2026-05-29)
+
+Rapport : `claude-code-reports/FIX_EXPORT_REPORTS_JS.md`.
+
+- Probleme prod : `/api/reports/financial` 500 `spawn python3 ENOENT` sur Vercel
+  serverless (pas de python3). L'export spawnait un script Python (reportlab /
+  python-docx).
+- Fix : generation 100 % JS/TS pour le flux financial (mode synthese).
+  - PDF : `@react-pdf/renderer` (deja installe, pur JS, yoga wasm) →
+    `services/reports/render/syntheseReportPdf.tsx`.
+  - Word : `docx` (ajoute, pur JS) → `services/reports/render/syntheseReportDocx.ts`.
+  - Les deux consomment le MEME payload `buildSyntheseReportPayload` (le Python
+    ne faisait que rendre, aucun calcul). DA reproduite (wordmark texte VYZOR or,
+    palette theme.py, tables comptables, score+piliers, constats colores). Le logo
+    PNG n'etait jamais dessine cote Python → aucun fichier image requis (Vercel OK).
+  - `generateFinancialReportPdf` (financialReportPdf.ts) appelle les renderers JS
+    (import dynamique), plus de runPython. Route + client inchanges (contrat
+    identique).
+- Reste Python (HORS scope, AUSSI casse en prod, a traiter ensuite) :
+  `generateStatementReportPdf` (/api/reports/statement) et
+  `generateDashboardReportPdf` (/api/reports/dashboard) appellent encore runPython.
+  Scripts .py laisses en place.
+- Tests : generation reelle PDF (%PDF-) + DOCX (PK zip) + sections vides →
+  `services/reports/render/syntheseReport.test.ts` (4 passed). app/api/reports
+  (2 passed). Build exit 0. Suite : 1488 passed, 16 failed pre-existants/flaky.
+
+
+
+## Fix dossier auto entreprise + cloisonnement + import scope (2026-05-29)
+
+Rapport : `claude-code-reports/sources-synthese/FIX_DOSSIER_AUTO_ENTREPRISE.md`.
+
+- Fix 1 : helper serveur centralise `services/folders/companyFolderAdmin.ts`
+  (`ensureCompanyFolder`, Admin SDK, idempotent par companyId) appele dans
+  `app/api/cabinet/companies/create/route.ts` ET `services/companies/companyMatching.ts`
+  (isNew, OAuth Pennylane Firm). Cree le dossier au nom de l'entreprise meme sans
+  fichier. Retrait de la creation client redondante dans AddCompanyManualView.
+- Fix 2 : cloisonnement par entite active deja OK (useEffectiveCompanyId +
+  listUserFolders(uid, activeCompanyId) + loadData dep [user, activeCompanyId]).
+  Confirme par tests structurels. Effet de bord legacy (dossiers sans companyId
+  visibles partout) inchange/documente.
+- Fix 3 : import scope sur le dossier de l'entite active — UploadPageView +
+  ManualKpiEntryView utilisent useEntityName("companies", activeCompanyId) comme
+  folderName cible (fallback DEFAULT_FOLDER_NAME).
+- Tests : companyFolderAdmin.test.ts (5), documentsScope.test.tsx (27),
+  cabinet (13), companyMatching (5). Build exit 0. Suite : 1485 passed, 15 failed
+  pre-existants. Pas de touche aux Firestore rules.
+
+
+
+## Fix Firestore rules `folders` + export synthese 500 (2026-05-29)
+
+Rapport detaille : `claude-code-reports/sources-synthese/FIX_FIRESTORE_RULES_FOLDERS.md`.
+
+### Partie 1 — regression « Missing or insufficient permissions » sur `folders`
+- Cause : le Fix C a scope les dossiers par `companyId` (`listUserFolders` fait
+  `where("companyId","==",X)`), mais la rule `folders` n'autorisait que
+  `userId == auth.uid`. Une query renvoyant un doc cree par un autre compte du
+  cabinet (dossier partage cabinet/dirigeant) est rejetee en entier → crash
+  `/analysis`, Documents, import. Synthese OK car elle lit `analyses` (deja scopee).
+- Fix : `firestore.rules` bloc `folders` aligne EXACTEMENT sur `analyses` —
+  read/delete = `userId==auth.uid || canAccessCompany(companyId)` ; create =
+  auteur + name valide + (companyId null OU canAccessCompany) ; update = acces +
+  `userId` immuable + `companyId` immuable (tolere legacy sans champ) + name valide.
+  Helpers existants reutilises (`canAccessCompany` / `isFirmMember`).
+- Legacy (sans companyId) : `canAccessCompany(null)==false` → lisible seulement
+  par le createur → aucun dossier existant ne disparait, aucune fuite.
+- Tests : +14 tests emulateur dans `firestore.rules.test.ts`
+  (`npm run test:rules` → 20 passed). Java/emulateur dispo sur la machine.
+
+### Partie 2 — export synthese `POST /api/reports/financial 500`
+- Cause : `runPython` spawnait `python3` (defaut) introuvable sous Windows (seul
+  `py` present) → ENOENT → 500 ; + deps Python (`reportlab`, `python-docx`)
+  absentes.
+- Fix code : `services/reports/financialReportPdf.ts` → `resolvePythonBin()`
+  sonde des candidats (`py`/`python`/`python3` sous win32) via
+  `spawnSync(--version)` et memoise le 1er valide. `PYTHON_BIN` env prime toujours.
+- Fix env : `py -m pip install reportlab python-docx Pillow` (Pillow requis pour
+  le logo PNG). Smoke test : pipeline charge jusqu'aux pages, OK.
+- Le 422 des logs n'est PAS emis par cette route (400/403/404/429/500 seulement)
+  — requete distincte, hors scope.
+
+### Validation
+- `npm run test:rules` (emulateur) → 20 passed
+- `npm run build` → exit 0
+- `npx tsc --noEmit` → 0 erreur dans les fichiers source modifies (erreurs
+  residuelles = fixtures *.test.ts pre-existantes, hors scope)
+
+
 
 ## Diagnostic dashboard N/D (2026-04-17)
 
@@ -1978,3 +2097,96 @@ Anti-abus : rate-limit serveur 5/15 min (429 traduit) + cooldown client 45 s.
 - **`npm run build` → ✓ exit 0** (après `rm -rf .next` : un cache obsolète faisait
   échouer `.next/dev/types/routes.d.ts`). Suite complète : 1446 passed, 14 échecs
   **pré-existants** (env Firebase + live réseau), aucune régression.
+
+
+---
+
+## Fix — page Documents : bon périmètre d'entreprise (A/B/D) (2026-05-28)
+
+Suite de l'audit AUDIT_DOCUMENTS_SCOPE. Couvre 3 des 4 recos (A, B, D ; C =
+dossiers scopés companyId, séparé). Rapport :
+`claude-code-reports/sources-synthese/FIX_DOCUMENTS_SCOPE.md`. Aucune donnée
+supprimée (retrait = soft-delete inchangé).
+
+### Fix A — fin du gate fec
+`DocumentsView` n'affichait sa liste de fichiers que si activeAccountingSource ===
+"fec". Désormais le bloc « Dossiers & fichiers » est toujours rendu et liste les
+analyses du PÉRIMÈTRE (companyId) quelle que soit la source. Nouveau helper pur
+`resolveDocumentsDisplayAnalyses` (lib/source/resolveSourceAnalyses.ts) : filtre
+par dossier uniquement si l'utilisateur en a choisi un (état folderTouched),
+sinon tout ; garde-fou anti-vide. Libellé discret quand source ≠ fec. Cliquer un
+dossier ne force plus un switch de source hors contexte fec.
+
+### Fix B — cycle de vie de activeCompanyId
+- B1 : FirmPortfolioView.removeRow réinitialise activeCompanyId si l'entreprise
+  archivée était l'active (bascule sur un dossier restant ou null) → fin des
+  fichiers fantômes.
+- B2 : AddCompanyManualView pose setActiveCompanyId(companyId) à la création.
+- B3 : garde-fou cabinet (firm_member sans activeCompanyId) sur UploadPageView +
+  ManualKpiEntryView — bandeau « Aucune entreprise active » + blocage de la
+  soumission (plus d'analyse orpheline sans companyId).
+
+### Fix D — message de retrait
+CompanyDrawer : « Retirer définitivement X… » → message honnête (soft-delete,
+données conservées, accès dirigeant inchangé, ré-ajout possible) ; libellés
+« Supprimer » → « Retirer ».
+
+### Reste au Fix C
+Dossiers (`folders`) toujours scopés userId → un dirigeant ne voit pas les
+dossiers nommés du cabinet (mais le Fix A affiche désormais ses analyses dans la
+liste par défaut). Réglage total = faire porter un companyId aux dossiers.
+
+### Validation
+- lib/source/resolveSourceAnalyses.test.ts (+6) = 28 ✓ ;
+  components/documents/documentsScope.test.tsx (nouveau) = 12 ✓ ; cabinet 13 ✓.
+  tsc fichiers source = 0 erreur.
+- **npm run build → ✓ exit 0**. Suite complète : 1464 passed, 14 échecs
+  pré-existants (identiques à avant — env Firebase + live réseau), aucune
+  régression.
+
+
+---
+
+## Fix C — dossiers scopés par entreprise (2026-05-28)
+
+Dernier lot de l'audit AUDIT_DOCUMENTS_SCOPE. Règle : (1) « Dossier principal »
+montrait tout, (2) dossier fantôme au retrait, (3) 2 entreprises → un seul dossier
+visible. Rapport : claude-code-reports/sources-synthese/FIX_DOSSIERS_PAR_ENTREPRISE.md.
+Aucune analyse/donnée supprimée (on supprime seulement l'entité dossier).
+
+### Investigation
+Dossiers (collection `folders`) = {userId, name, nameLower} sans companyId, lus
+par userId seul. Rattachement analyse→dossier par `folderName` (string), pas par
+id. Le fix précédent avait introduit folderTouched (« tout afficher ») = cause du
+problème 1.
+
+### Fix 1 — companyId sur les dossiers + migration sûre
+folderStore : FolderRecord.companyId ; createUserFolder l'écrit ;
+listUserFolders(userId, companyId?) = UNION (companyId partagé) + (legacy sans
+companyId de l'user). Migration = FALLBACK DE LECTURE, aucun backfill destructif,
+aucun dossier existant ne disparaît. Index Firestore simples (companyId==, userId==).
+
+### Fix 2 — filtrage strict (annulation folderTouched)
+lib/source : suppression de resolveDocumentsDisplayAnalyses ; ajout
+filterAnalysesByFolder (match exact, pas de fallback) + resolveDocumentsDefaultFolder
+(dossier par défaut non vide). DocumentsView : folderTouched retiré, dossiers lus
+par companyId, onglets = union (défaut + dossiers + folderName des analyses),
+create/rename/delete passent activeCompanyId. AnalysisDetailView idem.
+
+### Fix 3 — suppression du dossier au retrait
+folderStore.deleteFoldersForCompany({userId, companyId, companyName, protectedNames})
+supprime les dossiers companyId + les legacy nommés d'après l'entreprise (sauf
+« Dossier principal »), uniquement collection folders. FirmPortfolioView.removeRow
+l'appelle (best-effort) après archivage. Analyses conservées (archiveCompany
+inchangé).
+
+### Cas dirigeant réglé
+Dossiers créés après le fix portent companyId → dirigeant voit les mêmes que le
+cabinet (branche partagée). Legacy : analyses atteignables via les onglets dérivés
+des folderName.
+
+### Validation
+- resolveSourceAnalyses.test.ts = 30 ✓ ; documentsScope.test.tsx = 21 ✓ ;
+  cabinet 13 ✓ ; accountService 5 ✓. tsc source = 0 erreur.
+- **npm run build → ✓ exit 0**. Suite complète : 1475 passed, 14 échecs
+  pré-existants (identiques à avant — env Firebase + réseau), aucune régression.

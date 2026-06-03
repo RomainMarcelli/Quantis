@@ -208,5 +208,25 @@ export async function findOrCreateCompanyForConnection(
     `[companyMatching] create company=${company.id} name="${name}" ` +
       `source=${params.source} externalCompanyId=${externalCompanyId} for user=${params.userId}`
   );
+
+  // Création auto du dossier au nom de l'entreprise (parité avec l'ajout manuel
+  // cabinet). Scopé sur le companyId → cloisonné + partagé cabinet↔dirigeant.
+  // Best-effort : ne bloque pas la création de la Company / le flow OAuth.
+  try {
+    const { ensureCompanyFolder } = await import(
+      "@/services/folders/companyFolderAdmin"
+    );
+    await ensureCompanyFolder({
+      userId: params.userId,
+      companyId: company.id,
+      companyName: name,
+    });
+  } catch (folderError) {
+    console.warn(
+      "[companyMatching] ensureCompanyFolder failed (non-blocking)",
+      folderError
+    );
+  }
+
   return { company, isNew: true };
 }

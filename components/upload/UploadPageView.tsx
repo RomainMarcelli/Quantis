@@ -2,9 +2,10 @@
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
+  Building2,
   FileSpreadsheet,
   FileText,
   Plus,
@@ -14,6 +15,10 @@ import {
 } from "lucide-react";
 import { useProductTour } from "@/hooks/useProductTour";
 import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
+import { useEntityName } from "@/hooks/useEntityName";
+import { useAccountType } from "@/hooks/useAccountType";
+import { ACCOUNT_TYPES } from "@/lib/config/account-types";
+import { ROUTES } from "@/lib/config/routes";
 import { VyzorSelect } from "@/components/ui/VyzorSelect";
 import { VyzorLogo } from "@/components/ui/VyzorLogo";
 import { UploadProcessingOverlay } from "@/components/upload/UploadProcessingOverlay";
@@ -67,6 +72,13 @@ class DuplicateDocumentClientError extends Error {
 
 export function UploadPageView() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  // Fix 1 — dossier de destination explicite via ?folder=<name>. La page
+  // Documents passe le dossier actuellement ouvert, pour que le fichier
+  // atterrisse là où l'utilisateur l'a déclenché (pas forcément le dossier
+  // au nom de l'entreprise). Sans ce paramètre, on retombe sur l'ancien
+  // comportement (dossier auto au nom de l'entreprise active).
+  const requestedFolder = (searchParams?.get("folder") ?? "").trim();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedFilesRef = useRef<File[]>([]);
   const hasDispatchedContextStepRef = useRef(false);
@@ -75,6 +87,22 @@ export function UploadPageView() {
   // companyId). Sans ça, l'analyse est créée sans companyId → invisible dans le
   // dossier (cabinet) qui filtre par companyId.
   const activeCompanyId = useEffectiveCompanyId();
+  // Fix 3 — l'import doit atterrir dans le dossier de l'entité ACTIVE (au nom
+  // de l'entreprise, créé automatiquement à sa création), pas dans le
+  // « Dossier principal » générique. On résout le nom de l'entreprise active ;
+  // fallback DEFAULT_FOLDER_NAME (invité, ou nom non encore résolu).
+  const activeCompanyName = useEntityName("companies", activeCompanyId);
+  // Fix 1 — priorité : dossier explicite (?folder=) > dossier au nom de
+  // l'entreprise active > « Dossier principal ». Le scope companyId reste
+  // imposé par l'entité active (isolation préservée).
+  const targetFolderName =
+    requestedFolder || (activeCompanyName ?? "").trim() || DEFAULT_FOLDER_NAME;
+  // Fix B3 — un cabinet (firm_member) doit avoir une entreprise active avant
+  // d'importer : sinon l'analyse serait créée SANS companyId (orpheline,
+  // invisible dans le dossier). Un company_owner a toujours sa propre companyId.
+  const { accountType, loading: accountLoading } = useAccountType();
+  const cabinetNeedsCompany =
+    !accountLoading && accountType === ACCOUNT_TYPES.FIRM_MEMBER && !activeCompanyId;
 
   const [user, setUser] = useState<AuthenticatedUser | null>(() => firebaseAuthGateway.getCurrentUser());
   const [isDragging, setIsDragging] = useState(false);
@@ -223,7 +251,7 @@ export function UploadPageView() {
     force = false,
     replace = false
   ): Promise<AnalysisDraft> {
-    const folderName = DEFAULT_FOLDER_NAME;
+    const folderName = targetFolderName;
     registerKnownFolderName(folderName);
 
     // D1 — /api/analyses exige le Bearer token (userId dérivé du token serveur,
@@ -330,6 +358,16 @@ export function UploadPageView() {
     );
     if (!validation.valid) {
       setErrors(validation.errors);
+      return;
+    }
+
+    // Fix B3 — garde-fou cabinet : pas d'entreprise active → on REFUSE l'import
+    // (créerait une analyse orpheline sans companyId, invisible dans le dossier).
+    if (cabinetNeedsCompany) {
+      setErrors({
+        general:
+          "Ouvrez d'abord le dossier d'une entreprise depuis votre portefeuille, puis relancez l'import : sans entreprise active, le fichier ne serait rattaché à aucun dossier.",
+      });
       return;
     }
 
@@ -506,6 +544,40 @@ export function UploadPageView() {
       </header>
 
       <section className="precision-card rounded-2xl p-5 md:p-6">
+        {cabinetNeedsCompany ? (
+          <div
+            className="mb-5 flex items-start gap-3 rounded-xl border p-4"
+            role="alert"
+            style={{
+              borderColor: "rgb(var(--app-brand-gold-deep-rgb) / 40%)",
+              backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 10%)",
+            }}
+          >
+            <Building2 className="mt-0.5 h-5 w-5 flex-shrink-0" style={{ color: "var(--app-brand-gold-deep)" }} aria-hidden />
+            <div className="min-w-0">
+              <p className="text-sm font-semibold" style={{ color: "var(--app-text-primary)" }}>
+                Aucune entreprise active
+              </p>
+              <p className="mt-1 text-xs leading-relaxed" style={{ color: "var(--app-text-secondary)" }}>
+                Ouvrez d&apos;abord le dossier d&apos;une entreprise depuis votre portefeuille.
+                Sans entreprise active, le fichier importé ne serait rattaché à aucun dossier.
+              </p>
+              <Link
+                href={ROUTES.CABINET_PORTFOLIO}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition"
+                style={{
+                  minHeight: 44,
+                  border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
+                  color: "var(--app-brand-gold-deep)",
+                  backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+                }}
+              >
+                Aller au portefeuille
+              </Link>
+            </div>
+          </div>
+        ) : null}
+
         <div className="grid gap-4 md:grid-cols-3">
           <StepCard step="1" title="Ajoutez vos fichiers" active={selectedFiles.length === 0} />
           <StepCard

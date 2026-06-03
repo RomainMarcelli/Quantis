@@ -28,7 +28,7 @@ type PortfolioData = {
 
 export function FirmPortfolioView() {
   const router = useRouter();
-  const { setActiveCompanyId } = useActiveCompany();
+  const { activeCompanyId, setActiveCompanyId } = useActiveCompany();
   const [data, setData] = useState<PortfolioData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [firstName, setFirstName] = useState<string | undefined>(undefined);
@@ -58,12 +58,37 @@ export function FirmPortfolioView() {
     );
   }
 
-  // Retrait local de la ligne après archivage.
+  // Retrait local de la ligne après archivage (étape 1 réussie côté serveur).
+  // NB : on NE supprime PAS les analyses ni les dossiers ici — c'est l'étape 2
+  // (PurgeDataStep dans le drawer) qui le fait sur confirmation explicite.
   function removeRow(companyId: string) {
     setData((prev) =>
       prev ? { ...prev, dossiers: prev.dossiers.filter((d) => d.companyId !== companyId), total: prev.total - 1 } : prev
     );
-    setSelected(null);
+    // Réinitialise le pointeur global si l'entreprise retirée était active.
+    // Sans ça, /documents et /synthese continueraient à pointer dessus
+    // (fichiers / synthèse fantômes). On bascule sur la 1re entreprise
+    // restante s'il y en a, sinon null (état vide propre).
+    if (activeCompanyId === companyId) {
+      const remaining = data?.dossiers.filter((d) => d.companyId !== companyId) ?? [];
+      setActiveCompanyId(remaining[0]?.companyId ?? null);
+    }
+  }
+
+  // Rollback : si l'archivage côté serveur a échoué, on remet la ligne dans
+  // le portefeuille (le drawer reste ouvert et affiche l'erreur).
+  function restoreRow(row: PortfolioCompany) {
+    setData((prev) => {
+      if (!prev) return prev;
+      if (prev.dossiers.some((d) => d.companyId === row.companyId)) return prev;
+      return {
+        ...prev,
+        dossiers: [...prev.dossiers, row].sort((l, r) =>
+          (l.externalCompanyName || l.name).localeCompare(r.externalCompanyName || r.name, "fr")
+        ),
+        total: prev.total + 1,
+      };
+    });
   }
 
   function openCockpit(companyId: string) {
@@ -103,7 +128,19 @@ export function FirmPortfolioView() {
         }
         throw new Error(payload.error || "Chargement portefeuille échoué.");
       }
-      setData(payload as PortfolioData);
+      const portfolio = payload as PortfolioData;
+      setData(portfolio);
+      // Nettoyage du pointeur global : si activeCompanyId pointe sur une
+      // entreprise qui n'est plus dans le portefeuille (archivée par un
+      // autre onglet/session, ou ID persisté périmé en localStorage), on
+      // le réinitialise pour éviter que /documents et /synthese affichent
+      // des données fantômes au prochain rendu.
+      if (
+        activeCompanyId &&
+        !portfolio.dossiers.some((d) => d.companyId === activeCompanyId)
+      ) {
+        setActiveCompanyId(portfolio.dossiers[0]?.companyId ?? null);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erreur inconnue.");
     }
@@ -211,6 +248,7 @@ export function FirmPortfolioView() {
           onClose={() => setSelected(null)}
           onSaved={applyPatch}
           onDeleted={removeRow}
+          onRestore={restoreRow}
           onOpenCockpit={openCockpit}
           onInvite={(c) => {
             setSelected(null);

@@ -22,7 +22,11 @@ import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useDelayedFlag } from "@/lib/ui/useDelayedFlag";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { DEFAULT_FOLDER_NAME } from "@/lib/folders/folderRegistry";
-import { resolveDocumentsFolderToActivate } from "@/lib/source/resolveSourceAnalyses";
+import {
+  resolveDocumentsFolderToActivate,
+  filterAnalysesByFolder,
+  resolveDocumentsDefaultFolder
+} from "@/lib/source/resolveSourceAnalyses";
 import {
   readSidebarCollapsedPreference,
   writeSidebarCollapsedPreference
@@ -67,6 +71,15 @@ type DeleteFolderConfirm = {
   isOpen: boolean;
   folderName: string;
   analysisCount: number;
+};
+
+// Libellés des sources comptables (pour le bandeau discret quand la source
+// active n'est pas « Documents »/fec mais qu'on liste quand même ses analyses).
+const ACCOUNTING_SOURCE_LABELS: Record<AccountingSource, string> = {
+  pennylane: "Pennylane",
+  myunisoft: "MyUnisoft",
+  odoo: "Odoo",
+  fec: "Documents",
 };
 
 export function DocumentsView() {
@@ -160,15 +173,32 @@ export function DocumentsView() {
     try {
       const [allAnalyses, folders, idToken] = await Promise.all([
         listUserAnalyses(user.uid, undefined, activeCompanyId),
-        listUserFolders(user.uid),
+        // Fix C : dossiers scopés par entreprise (partagés cabinet↔dirigeant),
+        // avec fallback legacy géré dans listUserFolders.
+        listUserFolders(user.uid, activeCompanyId),
         firebaseAuthGateway.getIdToken(),
       ]);
       setAnalyses(allAnalyses);
-      const names = folders.map((f) => f.name);
-      if (!names.some((n) => n.toLowerCase() === DEFAULT_FOLDER_NAME.toLowerCase())) {
-        names.unshift(DEFAULT_FOLDER_NAME);
+      // Onglets = union (dossier par défaut + dossiers déclarés du périmètre +
+      // tout folderName présent dans les analyses du périmètre). L'union sur les
+      // analyses garantit qu'AUCUNE analyse n'est inatteignable faute d'onglet
+      // (filtrage strict par dossier ci-dessous).
+      const names: string[] = [DEFAULT_FOLDER_NAME];
+      const seen = new Set([DEFAULT_FOLDER_NAME.toLowerCase()]);
+      for (const n of [...folders.map((f) => f.name), ...allAnalyses.map((a) => a.folderName)]) {
+        const trimmed = (n ?? "").trim();
+        if (trimmed && !seen.has(trimmed.toLowerCase())) {
+          seen.add(trimmed.toLowerCase());
+          names.push(trimmed);
+        }
       }
       setFolderNames(names);
+      // Dossier actif par défaut : on évite un onglet vide si des analyses
+      // existent ailleurs (sans réintroduire le « tout afficher »). On respecte
+      // la sélection courante si elle contient des analyses.
+      setActiveFolder(
+        (prev) => resolveDocumentsDefaultFolder(allAnalyses, prev) ?? DEFAULT_FOLDER_NAME
+      );
       // Connexions actives (Pennylane / MyUnisoft / Odoo) — pour décider
       // de l'état "connectée vs déconnectée" de chaque tuile. Bridge est
       // tracké séparément par useBridgeStatus.
@@ -245,9 +275,12 @@ export function DocumentsView() {
   }, [folderNames, analyses]);
 
   const filteredAnalyses = useMemo(() => {
-    return analyses
-      .filter((a) => a.folderName.toLowerCase() === activeFolder.toLowerCase())
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    // Fix C : filtrage STRICT par dossier — chaque onglet n'affiche QUE ses
+    // propres analyses (le scope companyId est déjà appliqué par
+    // listUserAnalyses). Plus de « Dossier principal qui montre tout ».
+    return filterAnalysesByFolder(analyses, activeFolder).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    );
   }, [analyses, activeFolder]);
 
   const lastUpdated = filteredAnalyses[0]?.createdAt
@@ -257,6 +290,13 @@ export function DocumentsView() {
         year: "numeric"
       })
     : null;
+
+  // Libellé discret quand une source NON-fec est active : on liste quand même
+  // les analyses du dossier, mais on signale qu'elles viennent du connecteur.
+  const nonFecSourceLabel =
+    activeAccountingSource && activeAccountingSource !== "fec"
+      ? ACCOUNTING_SOURCE_LABELS[activeAccountingSource]
+      : null;
 
   function toggleSidebar() {
     setIsSidebarCollapsed((prev) => {
@@ -268,7 +308,7 @@ export function DocumentsView() {
 
   async function handleCreateFolder(name: string) {
     if (!user) return;
-    await createUserFolder(user.uid, name);
+    await createUserFolder(user.uid, name, activeCompanyId);
     setDialog({ isOpen: false, mode: "create", targetName: "" });
     setActiveFolder(name);
     void loadData();
@@ -278,7 +318,7 @@ export function DocumentsView() {
     if (!user) return;
     const oldName = dialog.targetName;
     await renameUserFolder(user.uid, oldName, newName);
-    await renameUserFoldersByName(user.uid, oldName, newName);
+    await renameUserFoldersByName(user.uid, oldName, newName, activeCompanyId);
     setDialog({ isOpen: false, mode: "create", targetName: "" });
     if (activeFolder.toLowerCase() === oldName.toLowerCase()) {
       setActiveFolder(newName);
@@ -306,7 +346,7 @@ export function DocumentsView() {
     const name = deleteConfirm.folderName;
     setDeleteConfirm({ isOpen: false, folderName: "", analysisCount: 0 });
     await deleteUserFolderAnalyses(user.uid, name);
-    await deleteUserFoldersByName(user.uid, name);
+    await deleteUserFoldersByName(user.uid, name, activeCompanyId);
     if (activeFolder.toLowerCase() === name.toLowerCase()) {
       setActiveFolder(DEFAULT_FOLDER_NAME);
     }
@@ -327,6 +367,17 @@ export function DocumentsView() {
     if (!user) return;
     await moveAnalysisToFolder(user.uid, id, targetFolder);
     void loadData();
+  }
+
+  // Sélection d'un dossier dans la liste Documents → filtrage strict sur CE
+  // dossier. On NE réaligne la sous-sélection FEC que si la source active est
+  // déjà FEC : cliquer un dossier dans un contexte Pennylane/autre ne doit pas
+  // forcer un switch de source (cela changerait la synthèse).
+  function handleSelectFolder(name: string) {
+    setActiveFolder(name);
+    if (activeAccountingSource === "fec") {
+      void setActiveAccountingSource("fec", name);
+    }
   }
 
   // ─── Mapping provider → state de tuile ────────────────────────────────
@@ -548,7 +599,7 @@ export function DocumentsView() {
         actionSlot={
           <button
             type="button"
-            onClick={() => router.push("/upload")}
+            onClick={() => router.push(buildUploadHref(activeFolder))}
             className="btn-gold-premium inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -694,51 +745,74 @@ export function DocumentsView() {
             </SourceBlock>
           ) : null}
 
-          {/* ─── BLOC 3 conditionnel — Dossiers & fichiers (FEC) ────── */}
-          {activeAccountingSource === "fec" ? (
-            <SourceBlock title="Dossiers & fichiers">
-              <div className="precision-card rounded-2xl">
-                <FolderTabs
-                  folders={folderItems}
-                  activeFolder={activeFolder}
-                  onSelect={(name) => {
-                    setActiveFolder(name);
-                    void setActiveAccountingSource("fec", name);
-                  }}
-                  onRename={(name) => setDialog({ isOpen: true, mode: "rename", targetName: name })}
-                  onDelete={(name) => requestDeleteFolder(name)}
-                  onCreate={() => setDialog({ isOpen: true, mode: "create", targetName: "" })}
-                />
-              </div>
+          {/* ─── BLOC 3 — Dossiers & fichiers ─────────────────────────
+              Fix A : ce bloc s'affiche TOUJOURS (plus de gate sur
+              activeAccountingSource === "fec"). Documents liste les analyses du
+              périmètre (companyId) quelle que soit la source active. Quand la
+              source active n'est pas « Documents » (ex. Pennylane), un bandeau
+              discret le signale, mais les analyses du dossier restent visibles. */}
+          <SourceBlock
+            title="Dossiers & fichiers"
+            subtitle={
+              nonFecSourceLabel
+                ? `Source active : ${nonFecSourceLabel}. Les analyses ci-dessous sont celles du dossier (gérées via la source comptable).`
+                : undefined
+            }
+          >
+            <div className="precision-card rounded-2xl">
+              <FolderTabs
+                folders={folderItems}
+                activeFolder={activeFolder}
+                onSelect={handleSelectFolder}
+                onRename={(name) => setDialog({ isOpen: true, mode: "rename", targetName: name })}
+                onDelete={(name) => requestDeleteFolder(name)}
+                onCreate={() => setDialog({ isOpen: true, mode: "create", targetName: "" })}
+              />
+            </div>
 
-              <div className="flex flex-wrap items-center gap-3 px-1">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+              <div className="flex flex-wrap items-center gap-3">
                 <Folder className="h-4 w-4 text-quantis-gold/70" />
                 <p className="text-xs text-white/45">
                   {filteredAnalyses.length} analyse{filteredAnalyses.length !== 1 ? "s" : ""}
+                  {` · dossier « ${activeFolder} »`}
                   {lastUpdated ? ` · Dernière mise à jour le ${lastUpdated}` : ""}
                 </p>
               </div>
+              {/* Fix 2 — bouton d'ajout adossé à la liste : la destination
+                  est le dossier actuellement ouvert (activeFolder). Le scope
+                  companyId reste celui de l'entité active (cf. UploadPageView). */}
+              <button
+                type="button"
+                onClick={() => router.push(buildUploadHref(activeFolder))}
+                aria-label={`Ajouter un document dans le dossier ${activeFolder}`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-quantis-gold/40 bg-quantis-gold/10 px-3 py-2 text-xs font-semibold text-quantis-gold transition-colors hover:bg-quantis-gold/20"
+                style={{ minHeight: 44 }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Ajouter un document
+              </button>
+            </div>
 
-              {loading && showSlowLoader ? (
-                <div className="py-20 text-center">
-                  <p className="text-sm text-white/50">Chargement des analyses...</p>
-                </div>
-              ) : filteredAnalyses.length === 0 && !loading ? (
-                <EmptyFolderState
-                  folderName={activeFolder}
-                  onUpload={() => router.push("/upload")}
-                />
-              ) : (
-                <AnalysisCardGrid
-                  analyses={filteredAnalyses}
-                  folders={folderNames}
-                  onDelete={(id) => void handleDeleteAnalysis(id)}
-                  onMove={(id, target) => void handleMoveAnalysis(id, target)}
-                  activeFolderName={activeFolderName}
-                />
-              )}
-            </SourceBlock>
-          ) : null}
+            {loading && showSlowLoader ? (
+              <div className="py-20 text-center">
+                <p className="text-sm text-white/50">Chargement des analyses...</p>
+              </div>
+            ) : filteredAnalyses.length === 0 && !loading ? (
+              <EmptyFolderState
+                folderName={activeFolder}
+                onUpload={() => router.push(buildUploadHref(activeFolder))}
+              />
+            ) : (
+              <AnalysisCardGrid
+                analyses={filteredAnalyses}
+                folders={folderNames}
+                onDelete={(id) => void handleDeleteAnalysis(id)}
+                onMove={(id, target) => void handleMoveAnalysis(id, target)}
+                activeFolderName={activeFolderName}
+              />
+            )}
+          </SourceBlock>
         </div>
       </div>
 
@@ -807,6 +881,15 @@ export function DocumentsView() {
       />
     </section>
   );
+}
+
+// Construit l'URL d'upload en pré-sélectionnant le dossier courant. Sans
+// folder explicite, le « Dossier principal » resterait écrasé par le
+// dossier auto au nom de l'entreprise (cf. UploadPageView).
+function buildUploadHref(folderName: string): string {
+  const name = (folderName ?? "").trim();
+  if (!name) return "/upload";
+  return `/upload?folder=${encodeURIComponent(name)}`;
 }
 
 // ─── Sous-composants utilitaires ────────────────────────────────────────

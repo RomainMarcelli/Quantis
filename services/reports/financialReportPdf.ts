@@ -1,13 +1,14 @@
 // File: services/reports/financialReportPdf.ts
-// Role: orchestre la génération d'un rapport (PDF ou Word) financier
-// modulaire. Le payload (synthèse 8 pages OU dashboard dynamique) est
-// sérialisé en JSON et envoyé sur stdin à un script Python — le binaire
-// (PDF ou DOCX) arrive sur stdout.
+// Role: orchestre la génération des 3 modes de rapports financiers (synthèse,
+// statement, dashboard) au format PDF ou DOCX.
 //
-// Format = "pdf" → financial_report.py (reportlab)
-// Format = "docx" → financial_report_docx.py (python-docx)
+// 100 % JS/TS — PDF via @react-pdf/renderer, Word via la lib `docx`. AUCUNE
+// dépendance Python ni binaire système, indispensable pour Vercel serverless
+// (anciennement : `spawn python3` → ENOENT → 500 en prod).
+//
+// Les renderers sont importés DYNAMIQUEMENT (bundle splitting + chargés
+// uniquement à l'export).
 
-import { spawn } from "node:child_process";
 import path from "node:path";
 import type { AnalysisRecord } from "@/types/analysis";
 import {
@@ -15,15 +16,17 @@ import {
   type CompanyInfo,
   type SyntheseReportPayload,
 } from "@/services/reports/buildSyntheseReportPayload";
+import type { StatementReportPayload } from "@/services/reports/buildStatementReportPayload";
+import type { DashboardReportPayload } from "@/services/reports/buildDashboardReportPayload";
 import type { DashboardLayout } from "@/types/dashboard";
 
 export type ReportFormat = "pdf" | "docx";
 
-const PYTHON_BIN = process.env.PYTHON_BIN || "python3";
-const SCRIPT_PDF = path.join(process.cwd(), "services", "reports", "python", "financial_report.py");
-const SCRIPT_DOCX = path.join(process.cwd(), "services", "reports", "python", "financial_report_docx.py");
+// `logoPath` est conservé pour la signature historique du builder synthèse,
+// mais N'EST PAS dessiné par les renderers JS (la marque est le wordmark
+// texte « VYZOR » or — comme dans les anciens scripts Python). Inoffensif sur
+// Vercel : le chemin n'est jamais lu côté rendu.
 const LOGO_PATH = path.join(process.cwd(), "public", "images", "Logo", "vyzor_ribbon_v3.png");
-const SUBPROCESS_TIMEOUT_MS = 30_000;
 
 export const REPORT_MIME: Record<ReportFormat, string> = {
   pdf: "application/pdf",
@@ -35,57 +38,7 @@ export const REPORT_EXTENSION: Record<ReportFormat, string> = {
   docx: "docx",
 };
 
-// ─── Spawn Python ───────────────────────────────────────────────────────────
-
-function runPython(payload: object, format: ReportFormat): Promise<Buffer> {
-  const scriptPath = format === "docx" ? SCRIPT_DOCX : SCRIPT_PDF;
-  // Magic bytes pour valider la sortie : %PDF- pour PDF, PK\x03\x04 (zip) pour DOCX.
-  const expectedMagic = format === "docx" ? "PK\x03\x04" : "%PDF-";
-
-  return new Promise((resolve, reject) => {
-    const proc = spawn(PYTHON_BIN, [scriptPath], { stdio: ["pipe", "pipe", "pipe"] });
-
-    const stdoutChunks: Buffer[] = [];
-    const stderrChunks: Buffer[] = [];
-
-    proc.stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
-    proc.stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
-
-    const timer = setTimeout(() => {
-      proc.kill("SIGKILL");
-      reject(new Error(`Python report generation timed out after ${SUBPROCESS_TIMEOUT_MS}ms`));
-    }, SUBPROCESS_TIMEOUT_MS);
-
-    proc.on("error", (err) => {
-      clearTimeout(timer);
-      reject(new Error(`Failed to spawn ${PYTHON_BIN}: ${err.message}`));
-    });
-
-    proc.on("close", (code) => {
-      clearTimeout(timer);
-      const stderr = Buffer.concat(stderrChunks).toString("utf8");
-      if (code !== 0) {
-        reject(new Error(`Python report process exited with code ${code}. Stderr: ${stderr.slice(0, 800)}`));
-        return;
-      }
-      const buf = Buffer.concat(stdoutChunks);
-      if (buf.length === 0) {
-        reject(new Error("Python produced no output"));
-        return;
-      }
-      if (buf.slice(0, expectedMagic.length).toString("binary") !== expectedMagic) {
-        reject(new Error(`Python output does not match expected ${format} magic. Stderr: ${stderr.slice(0, 500)}`));
-        return;
-      }
-      resolve(buf);
-    });
-
-    proc.stdin.write(JSON.stringify(payload), "utf8");
-    proc.stdin.end();
-  });
-}
-
-// ─── API publique ───────────────────────────────────────────────────────────
+// ─── Mode SYNTHÈSE ──────────────────────────────────────────────────────────
 
 export type GenerateOptions = {
   companyName: string;
@@ -93,12 +46,8 @@ export type GenerateOptions = {
   /** Layout synthèse de l'utilisateur — pour reproduire ses widgets KPI dans
    *  la grille "Indicateurs clés" du rapport. Null = layout par défaut. */
   syntheseLayout?: DashboardLayout | null;
-  /**
-   * Layouts des 4 onglets dashboard catégorisés. Servent à reproduire dans
-   * le PDF EXACTEMENT les KPIs que l'utilisateur a placés sur ses dashboards
-   * (Création de valeur / Investissement / Financement / Rentabilité). Si
-   * un layout est null, fallback sur un set par défaut côté builder.
-   */
+  /** Layouts des 4 onglets dashboard catégorisés (création de valeur,
+   *  investissement, financement, rentabilité). Null → set par défaut. */
   valueCreationLayout?: DashboardLayout | null;
   investmentLayout?: DashboardLayout | null;
   financingLayout?: DashboardLayout | null;
@@ -109,10 +58,12 @@ export type GenerateOptions = {
 
 /**
  * Génère le rapport mode "synthèse" (8 pages fixes), au format PDF ou DOCX.
+ * Le payload (mêmes données qu'avant) reste construit par
+ * `buildSyntheseReportPayload`.
  */
 export async function generateFinancialReportPdf(
   analysis: AnalysisRecord,
-  options: GenerateOptions
+  options: GenerateOptions,
 ): Promise<{ buffer: Buffer; format: ReportFormat }> {
   const format: ReportFormat = options.format ?? "pdf";
   const payload: SyntheseReportPayload = buildSyntheseReportPayload(analysis, {
@@ -125,35 +76,54 @@ export async function generateFinancialReportPdf(
     financingLayout: options.financingLayout ?? null,
     rentabilityLayout: options.rentabilityLayout ?? null,
   });
-  const buffer = await runPython(payload, format);
-  return { buffer, format };
+
+  if (format === "docx") {
+    const { renderSyntheseDocx } = await import("@/services/reports/render/syntheseReportDocx");
+    return { buffer: await renderSyntheseDocx(payload), format };
+  }
+  const { renderSynthesePdf } = await import("@/services/reports/render/syntheseReportPdf");
+  return { buffer: await renderSynthesePdf(payload), format };
 }
 
+// ─── Mode DASHBOARD ─────────────────────────────────────────────────────────
+
 /**
- * Génère le rapport mode "dashboard" — cover + sommaire + une section
- * par tableau de bord sélectionné. Le payload est construit à part par
- * l'appelant (le service ne connaît pas le format des widgets).
+ * Génère le rapport mode "dashboard" — cover + sommaire + une section par
+ * tableau de bord sélectionné. Le payload est construit en amont par le
+ * caller (la route) via `buildDashboardReportPayload`. 100 % JS/TS.
  */
 export async function generateDashboardReportPdf(
-  payload: object,
+  payload: DashboardReportPayload,
   format: ReportFormat = "pdf",
 ): Promise<{ buffer: Buffer; format: ReportFormat }> {
-  const buffer = await runPython(payload, format);
-  return { buffer, format };
+  if (format === "docx") {
+    const { renderDashboardDocx } = await import("@/services/reports/render/dashboardReportDocx");
+    return { buffer: await renderDashboardDocx(payload), format };
+  }
+  const { renderDashboardPdf } = await import("@/services/reports/render/dashboardReportPdf");
+  return { buffer: await renderDashboardPdf(payload), format };
 }
+
+// ─── Mode STATEMENT ─────────────────────────────────────────────────────────
 
 /**
  * Génère le rapport mode "statement" — cover + sommaire + bilan (actif +
  * passif) OU compte de résultat. Variante allégée pour la page États
- * financiers : pas de synthèse Vyzor, pas de pages d'analyse.
+ * financiers. 100 % JS/TS.
  */
 export async function generateStatementReportPdf(
-  payload: object,
+  payload: StatementReportPayload,
   format: ReportFormat = "pdf",
 ): Promise<{ buffer: Buffer; format: ReportFormat }> {
-  const buffer = await runPython(payload, format);
-  return { buffer, format };
+  if (format === "docx") {
+    const { renderStatementDocx } = await import("@/services/reports/render/statementReportDocx");
+    return { buffer: await renderStatementDocx(payload), format };
+  }
+  const { renderStatementPdf } = await import("@/services/reports/render/statementReportPdf");
+  return { buffer: await renderStatementPdf(payload), format };
 }
+
+// ─── Helpers ────────────────────────────────────────────────────────────────
 
 /** Nom de fichier suggéré : rapport-financier-YYYY-MM.{pdf|docx}. */
 export function suggestReportFilename(analysis: AnalysisRecord, format: ReportFormat = "pdf"): string {
