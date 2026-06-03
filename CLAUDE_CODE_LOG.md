@@ -1,5 +1,84 @@
 # Claude Code Log — Vyzor
-Derniere mise a jour : 2026-05-29 11:30
+Derniere mise a jour : 2026-05-31 15:00
+
+## Fix exports statement + dashboard en JS/TS (fin TOTALE Python) (2026-05-31)
+
+Rapport : `claude-code-reports/FIX_EXPORT_STATEMENT_DASHBOARD_JS.md`.
+
+- Suite directe du fix financial : 2 routes restantes (/api/reports/statement,
+  /api/reports/dashboard) plantaient encore en prod Vercel (`spawn python3 ENOENT`).
+- Statement = Cas A (partage structure financial : bilan/cdr tables). Dashboard
+  = Cas B (structure différente : sections de widgets).
+- Factorisation : 2 modules partagés `_shared.tsx` (PDF) et `_shared.docx.ts`
+  (Word) avec palette + CoverPage + TocPage + PageChrome + FinancialTable +
+  ConstatList + helpers (heading/sectionCaps/body/muted/cell/financialTable).
+  Refactor synthese pour les utiliser (4 tests OK, pas de régression).
+- 4 nouveaux renderers : `statementReportPdf.tsx`/`.docx.ts`,
+  `dashboardReportPdf.tsx`/`.docx.ts`. Widgets dashboard discriminés sur vizType
+  (kpiCard, quantisScore, aiInsight/alertList/actionList, chart placeholder).
+- `financialReportPdf.ts` purgé de tout Python : suppression de spawn/spawnSync/
+  runPython/resolvePythonBin/SCRIPT_PDF/SCRIPT_DOCX/SUBPROCESS_TIMEOUT_MS.
+  generateStatementReportPdf + generateDashboardReportPdf passent par les
+  renderers JS (import dynamique). Routes + client inchanges.
+- Grep final : 1 seul match `spawn python3` dans tout le code = commentaire
+  historique. AUCUN appel actif.
+- Scripts .py listes comme inutilises (non supprimes, a confirmer en PR
+  dediee + retrait reportlab/python-docx).
+- Tests : services/reports/render → 12/12 (4 synthese + 4 statement + 4
+  dashboard). app/api/reports → 14/14. Build exit 0. Suite : 1494 passed,
+  18 failed pre-existants (aucun lie aux reports).
+
+
+
+## Fix export rapport financier en JS/TS (fin dependance Python) (2026-05-29)
+
+Rapport : `claude-code-reports/FIX_EXPORT_REPORTS_JS.md`.
+
+- Probleme prod : `/api/reports/financial` 500 `spawn python3 ENOENT` sur Vercel
+  serverless (pas de python3). L'export spawnait un script Python (reportlab /
+  python-docx).
+- Fix : generation 100 % JS/TS pour le flux financial (mode synthese).
+  - PDF : `@react-pdf/renderer` (deja installe, pur JS, yoga wasm) →
+    `services/reports/render/syntheseReportPdf.tsx`.
+  - Word : `docx` (ajoute, pur JS) → `services/reports/render/syntheseReportDocx.ts`.
+  - Les deux consomment le MEME payload `buildSyntheseReportPayload` (le Python
+    ne faisait que rendre, aucun calcul). DA reproduite (wordmark texte VYZOR or,
+    palette theme.py, tables comptables, score+piliers, constats colores). Le logo
+    PNG n'etait jamais dessine cote Python → aucun fichier image requis (Vercel OK).
+  - `generateFinancialReportPdf` (financialReportPdf.ts) appelle les renderers JS
+    (import dynamique), plus de runPython. Route + client inchanges (contrat
+    identique).
+- Reste Python (HORS scope, AUSSI casse en prod, a traiter ensuite) :
+  `generateStatementReportPdf` (/api/reports/statement) et
+  `generateDashboardReportPdf` (/api/reports/dashboard) appellent encore runPython.
+  Scripts .py laisses en place.
+- Tests : generation reelle PDF (%PDF-) + DOCX (PK zip) + sections vides →
+  `services/reports/render/syntheseReport.test.ts` (4 passed). app/api/reports
+  (2 passed). Build exit 0. Suite : 1488 passed, 16 failed pre-existants/flaky.
+
+
+
+## Fix dossier auto entreprise + cloisonnement + import scope (2026-05-29)
+
+Rapport : `claude-code-reports/sources-synthese/FIX_DOSSIER_AUTO_ENTREPRISE.md`.
+
+- Fix 1 : helper serveur centralise `services/folders/companyFolderAdmin.ts`
+  (`ensureCompanyFolder`, Admin SDK, idempotent par companyId) appele dans
+  `app/api/cabinet/companies/create/route.ts` ET `services/companies/companyMatching.ts`
+  (isNew, OAuth Pennylane Firm). Cree le dossier au nom de l'entreprise meme sans
+  fichier. Retrait de la creation client redondante dans AddCompanyManualView.
+- Fix 2 : cloisonnement par entite active deja OK (useEffectiveCompanyId +
+  listUserFolders(uid, activeCompanyId) + loadData dep [user, activeCompanyId]).
+  Confirme par tests structurels. Effet de bord legacy (dossiers sans companyId
+  visibles partout) inchange/documente.
+- Fix 3 : import scope sur le dossier de l'entite active — UploadPageView +
+  ManualKpiEntryView utilisent useEntityName("companies", activeCompanyId) comme
+  folderName cible (fallback DEFAULT_FOLDER_NAME).
+- Tests : companyFolderAdmin.test.ts (5), documentsScope.test.tsx (27),
+  cabinet (13), companyMatching (5). Build exit 0. Suite : 1485 passed, 15 failed
+  pre-existants. Pas de touche aux Firestore rules.
+
+
 
 ## Fix Firestore rules `folders` + export synthese 500 (2026-05-29)
 

@@ -599,7 +599,7 @@ export function DocumentsView() {
         actionSlot={
           <button
             type="button"
-            onClick={() => router.push("/upload")}
+            onClick={() => router.push(buildUploadHref(activeFolder))}
             className="btn-gold-premium inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -770,13 +770,28 @@ export function DocumentsView() {
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 px-1">
-              <Folder className="h-4 w-4 text-quantis-gold/70" />
-              <p className="text-xs text-white/45">
-                {filteredAnalyses.length} analyse{filteredAnalyses.length !== 1 ? "s" : ""}
-                {` · dossier « ${activeFolder} »`}
-                {lastUpdated ? ` · Dernière mise à jour le ${lastUpdated}` : ""}
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+              <div className="flex flex-wrap items-center gap-3">
+                <Folder className="h-4 w-4 text-quantis-gold/70" />
+                <p className="text-xs text-white/45">
+                  {filteredAnalyses.length} analyse{filteredAnalyses.length !== 1 ? "s" : ""}
+                  {` · dossier « ${activeFolder} »`}
+                  {lastUpdated ? ` · Dernière mise à jour le ${lastUpdated}` : ""}
+                </p>
+              </div>
+              {/* Fix 2 — bouton d'ajout adossé à la liste : la destination
+                  est le dossier actuellement ouvert (activeFolder). Le scope
+                  companyId reste celui de l'entité active (cf. UploadPageView). */}
+              <button
+                type="button"
+                onClick={() => router.push(buildUploadHref(activeFolder))}
+                aria-label={`Ajouter un document dans le dossier ${activeFolder}`}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-quantis-gold/40 bg-quantis-gold/10 px-3 py-2 text-xs font-semibold text-quantis-gold transition-colors hover:bg-quantis-gold/20"
+                style={{ minHeight: 44 }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Ajouter un document
+              </button>
             </div>
 
             {loading && showSlowLoader ? (
@@ -786,7 +801,7 @@ export function DocumentsView() {
             ) : filteredAnalyses.length === 0 && !loading ? (
               <EmptyFolderState
                 folderName={activeFolder}
-                onUpload={() => router.push("/upload")}
+                onUpload={() => router.push(buildUploadHref(activeFolder))}
               />
             ) : (
               <AnalysisCardGrid
@@ -866,6 +881,15 @@ export function DocumentsView() {
       />
     </section>
   );
+}
+
+// Construit l'URL d'upload en pré-sélectionnant le dossier courant. Sans
+// folder explicite, le « Dossier principal » resterait écrasé par le
+// dossier auto au nom de l'entreprise (cf. UploadPageView).
+function buildUploadHref(folderName: string): string {
+  const name = (folderName ?? "").trim();
+  if (!name) return "/upload";
+  return `/upload?folder=${encodeURIComponent(name)}`;
 }
 
 // ─── Sous-composants utilitaires ────────────────────────────────────────

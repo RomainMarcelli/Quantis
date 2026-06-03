@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   Building2,
@@ -72,6 +72,13 @@ class DuplicateDocumentClientError extends Error {
 
 export function UploadPageView() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  // Fix 1 — dossier de destination explicite via ?folder=<name>. La page
+  // Documents passe le dossier actuellement ouvert, pour que le fichier
+  // atterrisse là où l'utilisateur l'a déclenché (pas forcément le dossier
+  // au nom de l'entreprise). Sans ce paramètre, on retombe sur l'ancien
+  // comportement (dossier auto au nom de l'entreprise active).
+  const requestedFolder = (searchParams?.get("folder") ?? "").trim();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const selectedFilesRef = useRef<File[]>([]);
   const hasDispatchedContextStepRef = useRef(false);
@@ -85,7 +92,11 @@ export function UploadPageView() {
   // « Dossier principal » générique. On résout le nom de l'entreprise active ;
   // fallback DEFAULT_FOLDER_NAME (invité, ou nom non encore résolu).
   const activeCompanyName = useEntityName("companies", activeCompanyId);
-  const targetFolderName = (activeCompanyName ?? "").trim() || DEFAULT_FOLDER_NAME;
+  // Fix 1 — priorité : dossier explicite (?folder=) > dossier au nom de
+  // l'entreprise active > « Dossier principal ». Le scope companyId reste
+  // imposé par l'entité active (isolation préservée).
+  const targetFolderName =
+    requestedFolder || (activeCompanyName ?? "").trim() || DEFAULT_FOLDER_NAME;
   // Fix B3 — un cabinet (firm_member) doit avoir une entreprise active avant
   // d'importer : sinon l'analyse serait créée SANS companyId (orpheline,
   // invisible dans le dossier). Un company_owner a toujours sa propre companyId.

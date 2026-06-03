@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Building2, ChevronDown, Info, Save } from "lucide-react";
 import { VyzorLogo } from "@/components/ui/VyzorLogo";
 import { useAccountType } from "@/hooks/useAccountType";
@@ -71,12 +71,14 @@ const REQUIRED_FIELDS: Array<keyof ManualFormState> = ["ca", "ebe", "resultatNet
 
 export function ManualKpiEntryView() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const requestedFolder = (searchParams?.get("folder") ?? "").trim();
   const activeCompanyId = useEffectiveCompanyId();
-  // Fix 3 — la saisie atterrit dans le dossier de l'entité active (au nom de
-  // l'entreprise), pas dans le « Dossier principal » générique. Fallback si
-  // non résolu.
+  // Priorité : dossier explicite (?folder=) > dossier au nom de l'entreprise
+  // active > « Dossier principal ». La sélection UI prime sur le dossier auto.
   const activeCompanyName = useEntityName("companies", activeCompanyId);
-  const targetFolderName = (activeCompanyName ?? "").trim() || DEFAULT_FOLDER_NAME;
+  const targetFolderName =
+    requestedFolder || (activeCompanyName ?? "").trim() || DEFAULT_FOLDER_NAME;
   // Fix B3 — garde-fou cabinet : un firm_member doit avoir une entreprise active
   // avant de saisir, sinon l'analyse serait créée sans companyId (orpheline).
   const { accountType, loading: accountLoading } = useAccountType();

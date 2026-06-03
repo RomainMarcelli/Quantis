@@ -5,12 +5,15 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  FileText,
+  Inbox,
   LayoutDashboard,
   Lock,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
+  Plug,
   Receipt,
   Settings,
   Sparkles,
@@ -508,29 +511,12 @@ export function SyntheseView() {
               onYearChange={setSelectedYearValue}
             />
           ) : (
-            <section className="precision-card rounded-2xl p-5">
-              <p className="text-sm text-white/70">
-                {allAnalyses.length === 0
-                  ? "Déposez un fichier dans l'espace dashboard pour débloquer la synthèse."
-                  : "Aucune synthèse disponible pour l'année sélectionnée."}
-              </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => router.push("/upload")}
-                  className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-white/80 hover:bg-white/10"
-                >
-                  Ré-uploader un fichier
-                </button>
-                <button
-                  type="button"
-                  onClick={() => router.push("/upload/manual")}
-                  className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-white/80 hover:bg-white/10"
-                >
-                  Saisie manuelle
-                </button>
-              </div>
-            </section>
+            <SyntheseEmptyState
+              hasAnyAnalysis={allAnalyses.length > 0}
+              onImport={() => router.push("/upload")}
+              onConnect={() => router.push("/documents")}
+              onManualEntry={() => router.push("/upload/manual")}
+            />
           )}
         </div>
       </div>
@@ -557,3 +543,103 @@ function resolveFirstName(user: AuthenticatedUser, profileFirstName?: string): s
 
 // (NavRow déplacé dans `components/layout/AppSidebar.tsx` — source unique
 // pour la navigation latérale.)
+
+// ─── État vide synthèse ───────────────────────────────────────────────
+// Affiché quand l'utilisateur n'a aucune analyse (jamais importé) ou
+// quand l'année sélectionnée n'a pas de données. DA cohérente (tokens
+// --app-*), centré, responsive, touch ≥ 44 px.
+function SyntheseEmptyState({
+  hasAnyAnalysis,
+  onImport,
+  onConnect,
+  onManualEntry,
+}: {
+  hasAnyAnalysis: boolean;
+  onImport: () => void;
+  onConnect: () => void;
+  onManualEntry: () => void;
+}) {
+  const title = hasAnyAnalysis
+    ? "Aucune donnée pour cet exercice"
+    : "Aucune donnée à afficher";
+  const description = hasAnyAnalysis
+    ? "Aucune analyse n'est disponible pour l'année sélectionnée. Importez un fichier de cet exercice, connectez une source comptable, ou changez d'année dans le filtre."
+    : "Importez vos états financiers ou connectez une source pour démarrer votre analyse Vyzor.";
+
+  return (
+    <section
+      className="precision-card mx-auto flex w-full flex-col items-center rounded-2xl p-8 text-center md:p-12"
+      style={{ maxWidth: 640 }}
+    >
+      <span
+        className="mb-5 flex h-16 w-16 items-center justify-center rounded-full"
+        style={{
+          backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 10%)",
+          border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 28%)",
+        }}
+      >
+        <Inbox
+          className="h-7 w-7"
+          style={{ color: "var(--app-brand-gold-deep)" }}
+          aria-hidden
+        />
+      </span>
+
+      <h2
+        className="text-lg font-semibold md:text-xl"
+        style={{ color: "var(--app-text-primary)" }}
+      >
+        {title}
+      </h2>
+      <p
+        className="mt-2 max-w-md text-sm leading-relaxed"
+        style={{ color: "var(--app-text-secondary)" }}
+      >
+        {description}
+      </p>
+
+      <div className="mt-6 flex flex-col items-stretch gap-2 sm:flex-row sm:flex-wrap sm:justify-center">
+        <button
+          type="button"
+          onClick={onImport}
+          className="inline-flex items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors"
+          style={{
+            minHeight: 44,
+            background: "linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%)",
+            color: "#1a1505",
+            boxShadow: "0 0 22px rgba(197,160,89,0.22)",
+          }}
+        >
+          <FileText className="h-4 w-4" aria-hidden />
+          Importer un fichier
+        </button>
+        <button
+          type="button"
+          onClick={onConnect}
+          className="inline-flex items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors"
+          style={{
+            minHeight: 44,
+            border: "1px solid var(--app-border-strong)",
+            backgroundColor: "var(--app-card-bg)",
+            color: "var(--app-text-primary)",
+          }}
+        >
+          <Plug className="h-4 w-4" aria-hidden />
+          Connecter une source
+        </button>
+        <button
+          type="button"
+          onClick={onManualEntry}
+          className="inline-flex items-center justify-center gap-2 rounded-xl px-4 text-sm transition-colors"
+          style={{
+            minHeight: 44,
+            color: "var(--app-text-secondary)",
+          }}
+        >
+          <Pencil className="h-3.5 w-3.5" aria-hidden />
+          Saisie manuelle
+        </button>
+      </div>
+    </section>
+  );
+}

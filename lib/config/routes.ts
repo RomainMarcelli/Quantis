@@ -51,6 +51,9 @@ export const ROUTES = {
   API_CABINET_FIRM_CREATE: "/api/cabinet/firm/create",
   API_CABINET_PORTEFEUILLE: "/api/cabinet/portefeuille",
   API_CABINET_COMPANY: (companyId: string) => `/api/cabinet/companies/${companyId}`,
+  // Suppression définitive des DONNÉES (analyses + dossiers) d'une Company —
+  // étape 2 (optionnelle) du retrait du portefeuille. Irréversible.
+  API_CABINET_COMPANY_DATA: (companyId: string) => `/api/cabinet/companies/${companyId}/data`,
   API_CABINET_INVITE: "/api/cabinet/invite",
   API_INVITE_ACCEPT: "/api/invite/accept",
 } as const;
