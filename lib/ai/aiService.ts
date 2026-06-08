@@ -22,10 +22,62 @@
 // les tests, et lit l'env en mode runtime sinon.
 
 import Anthropic from "@anthropic-ai/sdk";
-import { buildSystemPrompt } from "@/lib/ai/promptBuilder";
+import { buildSystemPromptBlocks } from "@/lib/ai/promptBuilder";
 import { getMockResponse, MOCK_LATENCY_MS } from "@/lib/ai/mockResponses";
 import { buildStructuredFromContext } from "@/lib/ai/structuredResponse";
 import type { AiAskParams, AiResponse } from "@/lib/ai/types";
+
+/**
+ * Phase A coûts API — Construit le tableau `system` à envoyer à l'API
+ * Anthropic en 2 blocs : un préfixe stable marqué `cache_control` (cache
+ * éphémère 5 min, gratuit en read après le 1er hit) et un suffixe
+ * volatile (données spécifiques à la question, jamais caché).
+ *
+ * Cf. AUDIT_COUTS_API.md §5 Phase A. Gain attendu : ~-50 % sur l'input
+ * du bot dès le 2e appel d'une fenêtre 5 min, zéro impact qualité (le
+ * texte total servi au modèle est inchangé — seule la structure du
+ * transport change).
+ */
+function buildSystemBlocks(
+  params: AiAskParams
+): Array<Anthropic.Messages.TextBlockParam> {
+  const { stable, volatile } = buildSystemPromptBlocks({
+    analysis: params.analysis,
+    analyses: params.analyses,
+    kpiId: params.kpiId,
+    kpiValue: params.kpiValue ?? null,
+    userLevel: params.userLevel,
+  });
+  const blocks: Array<Anthropic.Messages.TextBlockParam> = [
+    { type: "text", text: stable, cache_control: { type: "ephemeral" } },
+  ];
+  if (volatile) {
+    blocks.push({ type: "text", text: volatile });
+  }
+  return blocks;
+}
+
+/**
+ * Log de visibilité du prompt caching (dev). Aide à valider que le cache
+ * fonctionne (la 2e question dans une conversation de < 5 min doit
+ * afficher `cache_read > 0`).
+ */
+function logCacheUsage(usage: Anthropic.Messages.Usage | undefined, mode: "ask" | "stream"): void {
+  if (!usage) return;
+  const created =
+    "cache_creation_input_tokens" in usage
+      ? ((usage as { cache_creation_input_tokens?: number }).cache_creation_input_tokens ?? 0)
+      : 0;
+  const read =
+    "cache_read_input_tokens" in usage
+      ? ((usage as { cache_read_input_tokens?: number }).cache_read_input_tokens ?? 0)
+      : 0;
+  if (created || read) {
+    console.log(
+      `[ai/${mode}] cache: read=${read} tok, created=${created} tok, input=${usage.input_tokens} tok`
+    );
+  }
+}
 
 /**
  * Modèle Claude utilisé en production. Voir docs/AI_ARCHITECTURE.md §"Modèle cible".
@@ -145,12 +197,7 @@ export class ClaudeAiService implements AiService {
   async ask(params: AiAskParams): Promise<AiResponse> {
     try {
       const client = new Anthropic({ apiKey: this.apiKey });
-      const systemPrompt = buildSystemPrompt({
-        analysis: params.analysis,
-        kpiId: params.kpiId,
-        kpiValue: params.kpiValue ?? null,
-        userLevel: params.userLevel,
-      });
+      const systemBlocks = buildSystemBlocks(params);
 
       const messages = [
         ...(params.history ?? []).map((m) => ({
@@ -167,9 +214,10 @@ export class ClaudeAiService implements AiService {
         // financier. Légèrement moins créatif mais c'est l'effet voulu :
         // mêmes chiffres / mêmes recommandations à question identique.
         temperature: 0,
-        system: systemPrompt,
+        system: systemBlocks,
         messages,
       });
+      logCacheUsage(response.usage, "ask");
 
       const textBlock = response.content.find(
         (block): block is Anthropic.TextBlock => block.type === "text"
@@ -201,12 +249,7 @@ export class ClaudeAiService implements AiService {
     let stream: Awaited<ReturnType<Anthropic["messages"]["stream"]>>;
     try {
       const client = new Anthropic({ apiKey: this.apiKey });
-      const systemPrompt = buildSystemPrompt({
-        analysis: params.analysis,
-        kpiId: params.kpiId,
-        kpiValue: params.kpiValue ?? null,
-        userLevel: params.userLevel,
-      });
+      const systemBlocks = buildSystemBlocks(params);
 
       const messages = [
         ...(params.history ?? []).map((m) => ({
@@ -220,7 +263,7 @@ export class ClaudeAiService implements AiService {
         model: CLAUDE_MODEL_ID,
         max_tokens: CLAUDE_MAX_TOKENS,
         temperature: 0,
-        system: systemPrompt,
+        system: systemBlocks,
         messages,
       });
     } catch (error) {
@@ -236,6 +279,15 @@ export class ClaudeAiService implements AiService {
       ) {
         yield event.delta.text;
       }
+    }
+    // Phase A — log du cache une fois le stream terminé. `finalMessage()`
+    // résout avec le message complet incluant usage (best-effort : si
+    // l'API ne le renvoie pas, on no-op silencieusement).
+    try {
+      const final = await stream.finalMessage();
+      logCacheUsage(final.usage, "stream");
+    } catch {
+      /* pas critique : le stream a déjà été consommé */
     }
   }
 }

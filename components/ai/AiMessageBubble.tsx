@@ -78,24 +78,26 @@ export function AiMessageBubble({
   }
 
   // ── Mode streaming ──────────────────────────────────────────────────
-  // Tant que le stream n'est pas terminé, on affiche le content brut + un
-  // curseur clignotant. Pas de blocs A-F ni d'actions (Copier/Régénérer/
-  // Voir détail) : ces affordances n'ont du sens que sur une réponse
-  // finalisée.
+  // Phase 2 UX — on N'affiche PLUS le markdown brut en cours de stream
+  // (il serait remplacé brutalement par les blocs A-F à la fin, donnant
+  // l'impression que l'utilisateur lit une version éphémère pendant
+  // 10-30 s). À la place : un état "Rédaction en cours…" minimaliste,
+  // qui passera sans accroc aux blocs structurés à la finalisation.
+  // Le `content` reste accumulé en mémoire côté parent et apparaît dans
+  // la version finale via `buildStructuredFromMarkdown`.
   if (message.isStreaming) {
-    // Tant qu'aucun chunk n'est arrivé (content vide), on ne rend rien — le
-    // parent affiche un AiSpinner classique. Évite un curseur clignotant
-    // seul dans le vide.
     if (!message.content) return null;
     return (
       <div className="vyzor-msg-enter" data-ai-msg="assistant" data-ai-streaming="true">
         <p
-          className="whitespace-pre-wrap text-[13px] leading-relaxed"
-          style={{ color: "var(--app-text-primary)" }}
+          className="inline-flex items-center gap-2 text-[13px]"
+          style={{ color: "var(--app-text-secondary)" }}
         >
-          {message.content}
           <span className="vyzor-stream-cursor" aria-hidden>
             ▍
+          </span>
+          <span style={{ fontStyle: "italic" }}>
+            Rédaction en cours…
           </span>
         </p>
       </div>

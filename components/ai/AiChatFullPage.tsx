@@ -64,6 +64,21 @@ export type AiChatFullPageProps = {
   conversationId?: string | null;
   /** Messages d'entrée (cas reprise de conversation). */
   initialMessages?: ChatMessage[];
+  /** Phase 0 IA — entité active (`useEffectiveCompanyId`). Permet à la
+   *  route serveur de résoudre `resolveCompanyContext` en mode `explicit`
+   *  au lieu du fallback "plus ancienne company". */
+  companyId?: string | null;
+  /** Phase 0 IA — source comptable active (Documents/Pennylane/…). Permet
+   *  à la route serveur de filtrer les analyses via
+   *  `filterAnalysesBySource` — le bot voit alors les MÊMES analyses que
+   *  la Synthèse pour cette source. */
+  activeAccountingSource?: string | null;
+  /** Phase 0 IA — sous-sélection FEC (dossier courant). Ignoré si la
+   *  source active n'est pas Documents/fec. */
+  activeFecFolderName?: string | null;
+  /** Phase 0 IA — année sélectionnée par l'utilisateur dans la Synthèse
+   *  (informatif côté serveur — réservé pour usage futur). */
+  selectedYear?: string | null;
 };
 
 export function AiChatFullPage(props: AiChatFullPageProps) {
@@ -206,6 +221,15 @@ export function AiChatFullPage(props: AiChatFullPageProps) {
             analysisId: props.analysisId ?? null,
             conversationId,
             userLevel: level,
+            // Phase 0 IA — alignement bot ↔ synthèse : entité, source et
+            // sous-sélection FEC. Permet à la route de filtrer les
+            // analyses via `filterAnalysesBySource`. Sans ces champs, le
+            // bot voyait une seule analyse arbitraire (cf.
+            // AUDIT_IA_COMPLET.md P1+P2+P3).
+            companyId: props.companyId ?? null,
+            activeAccountingSource: props.activeAccountingSource ?? null,
+            activeFecFolderName: props.activeFecFolderName ?? null,
+            selectedYear: props.selectedYear ?? null,
           }),
           signal: abort.signal,
         });
@@ -217,6 +241,7 @@ export function AiChatFullPage(props: AiChatFullPageProps) {
             .catch(() => ({}))) as {
             error?: string;
             message?: string;
+            code?: string;
             remainingQuota?: number;
           };
           if (res.status === 429 || json.error === "QUOTA_EXCEEDED") {
@@ -228,6 +253,20 @@ export function AiChatFullPage(props: AiChatFullPageProps) {
             });
             if (typeof json.remainingQuota === "number") setRemainingQuota(json.remainingQuota);
             return;
+          }
+          // Phase 3 robustesse — mapping de codes serveur vers des messages
+          // UX clairs (au lieu d'un message brut techno).
+          if (json.code === "no_active_company") {
+            removePlaceholder();
+            throw new Error(
+              "Aucune entreprise active. Sélectionnez un dossier dans votre portefeuille avant de poser une question."
+            );
+          }
+          if (json.code === "company_access_denied") {
+            removePlaceholder();
+            throw new Error(
+              "Vous n'avez pas accès à ce dossier."
+            );
           }
           throw new Error(json.error ?? "Erreur serveur.");
         }
@@ -329,7 +368,21 @@ export function AiChatFullPage(props: AiChatFullPageProps) {
         }
       }
     },
-    [conversationId, loading, props.analysisId, props.kpiId, props.kpiValue, router]
+    [
+      conversationId,
+      loading,
+      props.analysisId,
+      props.kpiId,
+      props.kpiValue,
+      // Phase 0 IA — inclure les nouveaux props dans les deps pour que la
+      // closure soit refraîchie si l'utilisateur change d'entité / source
+      // pendant qu'il rédige une question.
+      props.companyId,
+      props.activeAccountingSource,
+      props.activeFecFolderName,
+      props.selectedYear,
+      router,
+    ]
   );
 
   /**

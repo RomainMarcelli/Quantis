@@ -22,6 +22,12 @@ import type { UserLevel } from "@/lib/ai/types";
 export type BuildSystemPromptParams = {
   /** Analyse complète (peut être null si l'utilisateur n'en a pas — chat libre). */
   analysis: AnalysisRecord | null;
+  /**
+   * Phase 0 IA — toutes les analyses de l'entité + source active (alignées
+   * sur la Synthèse). Si fourni et non vide, prime sur `analysis` et permet
+   * la comparaison multi-exercices (N / N-1 / N-2).
+   */
+  analyses?: AnalysisRecord[];
   /** KPI sur lequel on focalise la conversation, ou null si question libre. */
   kpiId: string | null;
   /**
@@ -51,29 +57,194 @@ const ROLE_BY_LEVEL: Record<UserLevel, string> = {
  * champ `systemPromptHash`).
  */
 export function buildSystemPrompt(params: BuildSystemPromptParams): string {
+  // Rétro-compat : on reconstitue le prompt concaténé exactement comme
+  // avant (stable + volatile, séparés par "\n\n"). Les tests existants et
+  // tout appelant legacy reçoivent une string identique au format
+  // historique. Le découpage stable/volatile est exposé par
+  // `buildSystemPromptBlocks` pour activer le prompt caching côté API.
+  const { stable, volatile } = buildSystemPromptBlocks(params);
+  return volatile ? `${stable}\n\n${volatile}` : stable;
+}
+
+/**
+ * Phase A coûts API — Découpage du system prompt en 2 blocs pour activer
+ * le prompt caching Anthropic (cf. AUDIT_COUTS_API.md §5).
+ *
+ *   - `stable`   : <role>, <garde_fous>, <exhaustivite_chiffres>,
+ *                  <multi_questions>, <format_reponse>. Ces sections sont
+ *                  IDENTIQUES d'un appel à l'autre pour un même
+ *                  `userLevel` → éligibles au cache.
+ *   - `volatile` : <entreprise>, <donnees_kpi>, et éventuellement
+ *                  <contexte_focus>. Change à chaque question (entité,
+ *                  analyses, KPI focus).
+ *
+ * IMPORTANT : `stable` doit rester en TÊTE du prompt côté API (le cache
+ * Anthropic fonctionne sur un préfixe). Le bloc `volatile` arrive après.
+ * Le texte total servi au modèle est exactement le même qu'avant — seule
+ * la structure de transport change (string → 2 blocs).
+ */
+export function buildSystemPromptBlocks(
+  params: BuildSystemPromptParams
+): { stable: string; volatile: string } {
   const { analysis, kpiId, userLevel } = params;
   const kpiValue =
     typeof params.kpiValue === "number" && Number.isFinite(params.kpiValue)
       ? params.kpiValue
       : null;
 
-  const sections = [
+  const list: AnalysisRecord[] =
+    params.analyses && params.analyses.length > 0
+      ? params.analyses
+      : analysis
+        ? [analysis]
+        : [];
+  const reference: AnalysisRecord | null = list[0] ?? null;
+
+  // ─── Bloc STABLE ─────────────────────────────────────────────────────
+  // Ordre : role (varie par userLevel mais constant pour un user) →
+  // garde_fous → exhaustivite → multi_questions → format_reponse.
+  // Tous indépendants des analyses + de la question → cacheables.
+  const stableParts = [
     section("role", ROLE_BY_LEVEL[userLevel]),
-    section("entreprise", buildCompanySection(analysis, kpiId, kpiValue)),
-    section("donnees_kpi", buildKpiSection(analysis, kpiId, kpiValue)),
+    section("garde_fous", buildGuardrailsSection()),
+    section("exhaustivite_chiffres", buildExhaustiviteSection()),
+    section("multi_questions", buildMultiQuestionsSection()),
+    section("format_reponse", buildOutputFormatSection(userLevel)),
+  ];
+  const stable = stableParts.join("\n\n");
+
+  // ─── Bloc VOLATILE ───────────────────────────────────────────────────
+  // Données spécifiques à la question : entité, analyses, focus KPI.
+  // Change à chaque requête → non cacheable.
+  const volatileParts: string[] = [
+    section("entreprise", buildCompanySection(reference, list, kpiId, kpiValue)),
+    section("donnees_kpi", buildKpiSection(list, kpiId, kpiValue)),
   ];
 
-  const focusSection = buildFocusSection(analysis, kpiId, kpiValue);
-  if (focusSection) {
-    sections.push(section("contexte_focus", focusSection));
+  // Score Vyzor + piliers — quand disponible sur l'analyse de référence.
+  // Permet au bot de répondre à "quel pilier me coûte le plus ?" sans
+  // demander à l'utilisateur de calculer.
+  const scoreSection = buildScoreSection(reference);
+  if (scoreSection) {
+    volatileParts.push(section("score_quantis", scoreSection));
   }
 
-  sections.push(section("garde_fous", buildGuardrailsSection()));
-  sections.push(section("exhaustivite_chiffres", buildExhaustiviteSection()));
-  sections.push(section("multi_questions", buildMultiQuestionsSection()));
-  sections.push(section("format_reponse", buildOutputFormatSection(userLevel)));
+  // Variations N/N-1 PRÉ-CALCULÉES côté serveur (jamais demandé à Claude
+  // de faire l'arithmétique). Évite les erreurs de calcul et économise
+  // des tokens de sortie. Affiché uniquement si ≥ 2 exercices.
+  if (list.length >= 2) {
+    const variations = buildVariationsSection(list);
+    if (variations) {
+      volatileParts.push(section("variations", variations));
+    }
+  }
 
-  return sections.join("\n\n");
+  const focusSection = buildFocusSection(reference, kpiId, kpiValue);
+  if (focusSection) {
+    volatileParts.push(section("contexte_focus", focusSection));
+  }
+  const volatile = volatileParts.join("\n\n");
+
+  return { stable, volatile };
+}
+
+/**
+ * Score Vyzor + 4 piliers (rentabilité / solvabilité / liquidité /
+ * efficacité) de l'analyse de référence. Permet au bot de justifier ses
+ * recommandations en désignant le pilier le plus faible et de répondre
+ * à "où dois-je prioriser ?".
+ */
+function buildScoreSection(analysis: AnalysisRecord | null): string | null {
+  if (!analysis?.quantisScore) return null;
+  const q = analysis.quantisScore;
+  const lines = [
+    `Score Vyzor global : ${Math.round(q.vyzor_score)}/100`,
+    `- Rentabilité : ${Math.round(q.piliers.rentabilite)}/100`,
+    `- Solvabilité : ${Math.round(q.piliers.solvabilite)}/100`,
+    `- Liquidité   : ${Math.round(q.piliers.liquidite)}/100`,
+    `- Efficacité  : ${Math.round(q.piliers.efficacite)}/100`,
+  ];
+  if (q.alerte_investissement) {
+    lines.push("⚠ Alerte investissement déclenchée (un ou plusieurs ratios critiques sous le seuil).");
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Comparaison N vs N-1 (et N-2 si dispo) — pré-calculée côté serveur.
+ * Pour chaque KPI numérique présent dans les 2 exercices les plus récents :
+ *   - delta absolu (€ / % selon unité)
+ *   - delta relatif en %
+ *
+ * Évite que Claude se trompe d'arithmétique. Affiché uniquement pour les
+ * KPIs présents sur les 2 exercices (sinon on n'a pas la comparaison).
+ *
+ * `list` est attendu trié `fiscalYear desc` (cf. loadAnalysesForSource).
+ */
+function buildVariationsSection(list: AnalysisRecord[]): string | null {
+  const current = list[0];
+  const previous = list[1];
+  if (!current || !previous) return null;
+  const ya = typeof current.fiscalYear === "number" ? current.fiscalYear : null;
+  const yb = typeof previous.fiscalYear === "number" ? previous.fiscalYear : null;
+  if (!ya || !yb) return null;
+
+  const kpisA = current.kpis as Record<string, number | null | undefined>;
+  const kpisB = previous.kpis as Record<string, number | null | undefined>;
+
+  const lines: string[] = [
+    `Variations pré-calculées ${ya} vs ${yb} (cite ces valeurs telles quelles, ne refais pas le calcul) :`,
+  ];
+
+  let count = 0;
+  for (const [id, valA] of Object.entries(kpisA)) {
+    if (typeof valA !== "number" || !Number.isFinite(valA)) continue;
+    const valB = kpisB[id];
+    if (typeof valB !== "number" || !Number.isFinite(valB)) continue;
+    const def = getKpiDefinition(id);
+    if (!def) continue;
+    const deltaAbs = valA - valB;
+    const deltaPct = Math.abs(valB) > 1e-9 ? (deltaAbs / Math.abs(valB)) * 100 : null;
+    const sign = deltaAbs >= 0 ? "+" : "";
+    const absStr = formatKpiValue(def.unit, deltaAbs);
+    const pctStr =
+      deltaPct === null
+        ? "n/d"
+        : `${deltaPct >= 0 ? "+" : ""}${deltaPct.toFixed(1)} %`;
+    lines.push(
+      `- ${id} (${def.label}) : ${formatKpiValue(def.unit, valA)} vs ${formatKpiValue(def.unit, valB)} → ${sign}${absStr} (${pctStr})`
+    );
+    count++;
+  }
+
+  if (count === 0) return null;
+
+  // Tendance 3 exercices (si disponible) — juste les valeurs, le bot
+  // calcule CAGR sur demande s'il a la formule.
+  if (list.length >= 3 && typeof list[2]!.fiscalYear === "number") {
+    const yc = list[2]!.fiscalYear;
+    const kpisC = list[2]!.kpis as Record<string, number | null | undefined>;
+    const trendIds = ["ca", "ebitda", "resultat_net", "bfr", "tn"];
+    const trendLines: string[] = [];
+    for (const id of trendIds) {
+      const a = kpisA[id];
+      const b = kpisB[id];
+      const c = kpisC[id];
+      if (typeof a !== "number" || typeof b !== "number" || typeof c !== "number") continue;
+      const def = getKpiDefinition(id);
+      if (!def) continue;
+      trendLines.push(
+        `- ${id} (${def.label}) : ${ya}=${formatKpiValue(def.unit, a)} | ${yb}=${formatKpiValue(def.unit, b)} | ${yc}=${formatKpiValue(def.unit, c)}`
+      );
+    }
+    if (trendLines.length > 0) {
+      lines.push("");
+      lines.push(`Tendance 3 ans (${ya} / ${yb} / ${yc}) :`);
+      lines.push(...trendLines);
+    }
+  }
+
+  return lines.join("\n");
 }
 
 // ─── Helpers de section ──────────────────────────────────────────────────
@@ -84,6 +255,7 @@ function section(tag: string, body: string): string {
 
 function buildCompanySection(
   analysis: AnalysisRecord | null,
+  list: AnalysisRecord[],
   kpiId: string | null,
   kpiValue: number | null,
 ): string {
@@ -98,26 +270,39 @@ function buildCompanySection(
   }
   const sector = analysis.uploadContext?.sector ?? "non renseigné";
   const size = analysis.uploadContext?.companySize ?? "non renseigné";
-  const fiscalYear =
-    analysis.fiscalYear !== null && analysis.fiscalYear !== undefined
-      ? String(analysis.fiscalYear)
-      : "non renseigné";
   const folder = analysis.folderName || "Dossier principal";
+
+  // Liste des exercices disponibles (Phase 0 — multi-analyses). On expose
+  // toutes les années de la source active triées desc pour que le bot
+  // sache qu'il peut comparer. Si une seule analyse, on retombe sur
+  // l'ancien libellé pour rester lisible.
+  const years = list
+    .map((a) => a.fiscalYear)
+    .filter((y): y is number => typeof y === "number")
+    .sort((a, b) => b - a);
+  const exercicesLine =
+    years.length > 1
+      ? `Exercices analysés (du plus récent au plus ancien) : ${years.join(", ")}`
+      : years.length === 1
+        ? `Exercice analysé : ${years[0]}`
+        : analysis.fiscalYear !== null && analysis.fiscalYear !== undefined
+          ? `Exercice analysé : ${analysis.fiscalYear}`
+          : "Exercice analysé : non renseigné";
 
   return [
     `Dossier d'analyse : ${folder}`,
     `Secteur : ${sector}`,
     `Taille : ${size}`,
-    `Exercice analysé : ${fiscalYear}`,
+    exercicesLine,
   ].join("\n");
 }
 
 function buildKpiSection(
-  analysis: AnalysisRecord | null,
+  list: AnalysisRecord[],
   kpiId: string | null,
   kpiValue: number | null,
 ): string {
-  if (!analysis) {
+  if (list.length === 0) {
     // Pas d'analyse, mais le front a fourni kpiId + kpiValue (carte KPI
     // cliquée hors page d'analyse) → on les expose pour que Claude puisse
     // citer la vraie valeur au lieu de répondre "aucune donnée".
@@ -136,6 +321,28 @@ function buildKpiSection(
     return "Aucune donnée chiffrée disponible.";
   }
 
+  // Multi-exercices : on génère une section par analyse, avec un header
+  // explicite "## Exercice <année>". Sur 1 analyse, on omet le header pour
+  // rester rétro-compatible avec les attentes des tests existants.
+  if (list.length === 1) {
+    return buildSingleAnalysisKpiBlock(list[0]!);
+  }
+
+  const blocks: string[] = ["KPIs calculés (les seules valeurs que tu peux citer) — un bloc par exercice :"];
+  for (const a of list) {
+    const yearLabel =
+      typeof a.fiscalYear === "number" ? String(a.fiscalYear) : "non renseigné";
+    blocks.push("");
+    blocks.push(`## Exercice ${yearLabel}`);
+    blocks.push(buildSingleAnalysisKpiBlock(a, /* heading: */ false));
+  }
+  return blocks.join("\n");
+}
+
+function buildSingleAnalysisKpiBlock(
+  analysis: AnalysisRecord,
+  heading: boolean = true
+): string {
   const kpiLines: string[] = [];
   const kpis = analysis.kpis as Record<string, number | null | undefined>;
   for (const [id, value] of Object.entries(kpis)) {
@@ -150,13 +357,17 @@ function buildKpiSection(
 
   const mappedLines = buildMappedDataExtract(analysis);
 
-  return [
-    "KPIs calculés (les seules valeurs que tu peux citer) :",
-    kpiLines.length > 0 ? kpiLines.join("\n") : "Aucun KPI calculé.",
-    "",
-    "Postes du compte de résultat / bilan (extrait) :",
-    mappedLines,
-  ].join("\n");
+  const parts: string[] = [];
+  if (heading) {
+    parts.push("KPIs calculés (les seules valeurs que tu peux citer) :");
+  } else {
+    parts.push("KPIs :");
+  }
+  parts.push(kpiLines.length > 0 ? kpiLines.join("\n") : "Aucun KPI calculé.");
+  parts.push("");
+  parts.push("Postes du compte de résultat / bilan (extrait) :");
+  parts.push(mappedLines);
+  return parts.join("\n");
 }
 
 function buildMappedDataExtract(analysis: AnalysisRecord): string {
@@ -225,10 +436,12 @@ function buildFocusSection(
 function buildGuardrailsSection(): string {
   return [
     "- Périmètre exclusivement financier : analyse comptable, trésorerie, marges, ratios. Pas de conseil juridique, fiscal ou patrimonial — redirige vers un expert-comptable ou un avocat.",
-    "- Ne cite JAMAIS de chiffres absents de <donnees_kpi>. Si une valeur manque, dis-le explicitement plutôt que de l'inventer.",
+    "- Ne cite JAMAIS de chiffres absents de <donnees_kpi> ou <variations>. Si une valeur manque, dis-le explicitement plutôt que de l'inventer.",
+    "- Quand <variations> fournit un Δ pré-calculé, utilise CES valeurs telles quelles. Ne refais pas le calcul (risque d'erreur d'arithmétique).",
     "- Si la question sort du périmètre financier (RH, marketing, légal pur), réponds que ce n'est pas ton domaine et redirige.",
     "- Vouvoiement systématique. Pas de tutoiement.",
     "- Pas de conseil d'investissement personnel ni de recommandation d'achat/vente d'actions.",
+    "- Ne suggère JAMAIS un connecteur spécifique (Pennylane, MyUnisoft, Odoo, Tiime, Bridge, FEC, etc.). L'utilisateur choisit ses sources lui-même dans /documents. Si une donnée manque, redirige vers cette page sans nommer de fournisseur.",
     "",
     "## Sujets sensibles — règles strictes",
     "",

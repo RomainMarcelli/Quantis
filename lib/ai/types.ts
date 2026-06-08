@@ -91,8 +91,19 @@ export type AiAskParams = {
   /**
    * Snapshot de l'analyse au moment de la question. Sert à injecter les
    * données réelles dans le system prompt (KPIs non-null, mappedData).
+   *
+   * @deprecated Préférer `analyses` pour transmettre plusieurs exercices
+   * (permet au bot de comparer N / N-1 / N-2). Conservé pour rétro-compat
+   * et pour les tests unitaires (page focus 1 analyse). Si `analyses` est
+   * non-vide, `analysis` est ignoré.
    */
   analysis: AnalysisRecord | null;
+  /**
+   * Phase 0 IA — toutes les analyses de l'entité + source active (alignées
+   * sur ce que voit la Synthèse). Si fourni et non vide, prime sur
+   * `analysis`. Tableau trié `fiscalYear desc` par l'appelant.
+   */
+  analyses?: AnalysisRecord[];
   /** Niveau utilisateur — ajuste le ton de la réponse. */
   userLevel: UserLevel;
   /**

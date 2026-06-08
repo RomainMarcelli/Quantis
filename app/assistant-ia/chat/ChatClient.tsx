@@ -17,11 +17,14 @@
 // sur le query param.
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { AiChatFullPage } from "@/components/ai/AiChatFullPage";
+import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
+import { useActiveDataSource } from "@/hooks/useActiveDataSource";
+import { readStoredYear } from "@/lib/synthese/selectedYearStore";
 import { firebaseAuthGateway } from "@/services/auth";
 import type { ChatMessage, Conversation } from "@/lib/ai/types";
 
@@ -45,6 +48,23 @@ export default function ChatClient({ forcedConversationId }: ChatClientProps = {
     });
     return unsubscribe;
   }, []);
+
+  // Phase 0 IA — alignement bot ↔ synthèse : on lit l'entité active et la
+  // source comptable active EXACTEMENT comme /synthese (mêmes hooks). On
+  // les passe en props à `AiChatFullPage` qui les inclura dans le payload
+  // POST /api/ai/ask. Conséquence : le bot voit les mêmes analyses que la
+  // Synthèse (même companyId, même source, même sous-sélection FEC).
+  const activeCompanyId = useEffectiveCompanyId();
+  const { activeAccountingSource, activeFecFolderName } = useActiveDataSource({
+    companyId: activeCompanyId,
+  });
+  // Année mémorisée par source (même clé localStorage que /synthese).
+  // Lue uniquement quand la source est connue ; valeur informative côté
+  // serveur (le bot voit toutes les années pour permettre la comparaison).
+  const selectedYear = useMemo<string | null>(() => {
+    if (!activeAccountingSource) return null;
+    return readStoredYear(activeAccountingSource);
+  }, [activeAccountingSource]);
 
   const kpiId = searchParams.get("kpiId");
   const initialQuestion = searchParams.get("q");
@@ -114,6 +134,10 @@ export default function ChatClient({ forcedConversationId }: ChatClientProps = {
                 analysisId={analysisId}
                 conversationId={effectiveConversationId}
                 initialMessages={initialMessages ?? undefined}
+                companyId={activeCompanyId}
+                activeAccountingSource={activeAccountingSource}
+                activeFecFolderName={activeFecFolderName}
+                selectedYear={selectedYear}
               />
             )}
           </div>
