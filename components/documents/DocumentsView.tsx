@@ -13,6 +13,7 @@ import {
   Sparkles,
   Bot
 } from "lucide-react";
+import { FeedbackToast } from "@/components/ui/FeedbackToast";
 import { FolderTabs } from "@/components/documents/FolderTabs";
 import { AnalysisCardGrid } from "@/components/documents/AnalysisCardGrid";
 import { EmptyFolderState } from "@/components/documents/EmptyFolderState";
@@ -124,6 +125,11 @@ export function DocumentsView() {
   const [actionBusy, setActionBusy] = useState<{ syncing: boolean; disconnecting: boolean }>(
     { syncing: false, disconnecting: false }
   );
+  // Feedback éphémère pour le bouton "Synchroniser" — sans ça la sync
+  // échouait silencieusement (cf. BATCH_SYNC_LOADER_QUALITY.md §1).
+  const [syncToast, setSyncToast] = useState<
+    { type: "success" | "error" | "info"; message: string } | null
+  >(null);
   const [bridgeBusy, setBridgeBusy] = useState<{ syncing: boolean; disconnecting: boolean }>(
     { syncing: false, disconnecting: false }
   );
@@ -545,18 +551,61 @@ export function DocumentsView() {
   async function handleAccountingSync() {
     const conn = activeAccountingConnection();
     if (!conn) return;
-    const idToken = await firebaseAuthGateway.getIdToken();
-    if (!idToken) return;
+    if (actionBusy.syncing) return;
+    setSyncToast(null);
     setActionBusy((s) => ({ ...s, syncing: true }));
     try {
-      await fetch(`/api/integrations/${conn.provider}/sync`, {
+      // Brief 09/06/2026 BATCH_SYNC_LOADER_QUALITY §1 :
+      //   - on appelle /api/sync/trigger (route unifiée, idem SyncTriggerButton)
+      //     au lieu de /api/integrations/{provider}/sync qui est l'ancienne
+      //     route et n'est plus celle qui pilote les KPIs ;
+      //   - on inspecte response.ok pour distinguer succès / 429 / erreur et
+      //     remonter un toast — sinon la sync échouait silencieusement.
+      const idToken = await firebaseAuthGateway.getIdToken();
+      if (!idToken) {
+        setSyncToast({
+          type: "error",
+          message: "Session expirée — reconnectez-vous pour synchroniser.",
+        });
+        return;
+      }
+      const response = await fetch("/api/sync/trigger", {
         method: "POST",
         headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ connectionId: conn.id }),
+        body: JSON.stringify(
+          activeCompanyId
+            ? { connectionId: conn.id, companyId: activeCompanyId }
+            : { connectionId: conn.id },
+        ),
+      });
+      if (response.status === 429) {
+        setSyncToast({
+          type: "info",
+          message: "Synchronisation déjà effectuée récemment, réessayez dans quelques minutes.",
+        });
+        return;
+      }
+      if (!response.ok) {
+        setSyncToast({
+          type: "error",
+          message: "La synchronisation a échoué — contactez le support si le problème persiste.",
+        });
+        return;
+      }
+      setSyncToast({
+        type: "success",
+        message: "Synchronisation lancée — les données vont apparaître dans quelques instants.",
       });
       await loadData();
+    } catch {
+      setSyncToast({
+        type: "error",
+        message: "La synchronisation a échoué — contactez le support si le problème persiste.",
+      });
     } finally {
       setActionBusy((s) => ({ ...s, syncing: false }));
+      // Auto-dismiss du toast après 4 s (même pattern que SyncTriggerButton).
+      window.setTimeout(() => setSyncToast(null), 4000);
     }
   }
 
@@ -591,6 +640,7 @@ export function DocumentsView() {
 
   return (
     <section className="w-full space-y-4">
+      {syncToast ? <FeedbackToast type={syncToast.type} message={syncToast.message} /> : null}
       {/* Header global unifié — variante simple (pas de filtre temporel) */}
       <AppHeader
         variant="simple"
