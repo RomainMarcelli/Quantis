@@ -26,6 +26,8 @@ import { SigCascadeTable } from "@/components/financials/SigCascadeTable";
 import { BalanceSheetTable } from "@/components/financials/BalanceSheetTable";
 import { ComparisonModeToggle } from "@/components/kpi/ComparisonModeToggle";
 import { VyzorLoader } from "@/components/ui/VyzorLoader";
+import { DataQualityPanel } from "@/components/dataQuality/DataQualityPanel";
+import { runQualityChecks } from "@/services/dataQuality/runQualityChecks";
 import { TemporalityBar } from "@/components/temporality/TemporalityBar";
 import { StaticYearBar } from "@/components/temporality/StaticYearBar";
 import { computeAvailableRange, shouldShowTemporalityBar } from "@/lib/temporality/availableRange";
@@ -233,6 +235,22 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
     [activeAnalysis]
   );
 
+  // BATCH_SYNC_LOADER_QUALITY §3 — contrôle qualité déterministe à l'import,
+  // affiché AU-DESSUS du reporting. Non bloquant : l'utilisateur voit le
+  // bilan / CDR même si la fiabilité est dégradée.
+  const qualityReport = useMemo(
+    () =>
+      activeAnalysis
+        ? runQualityChecks({
+            mappedData: activeAnalysis.mappedData,
+            fiscalYear: activeAnalysis.fiscalYear,
+            hasJournalEntries: Array.isArray(activeAnalysis.dailyAccounting) && activeAnalysis.dailyAccounting.length > 0,
+            source: activeAccountingSource ?? null,
+          })
+        : null,
+    [activeAnalysis, activeAccountingSource]
+  );
+
   // ── Analyse N-1 du même dossier/source pour comparaison + bilan d'ouverture
   // L'utilisateur a besoin :
   //   - colonne d'évolution sur la cascade SIG → on recompute la cascade
@@ -391,6 +409,10 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
             </p>
           </div>
         )}
+
+        {fetchState === "ready" && activeAnalysis && qualityReport ? (
+          <DataQualityPanel report={qualityReport} />
+        ) : null}
 
         {fetchState === "ready" && activeAnalysis && incomeStatement && balanceSheet && sigCascade && (
           <>
