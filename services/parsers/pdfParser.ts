@@ -1,5 +1,6 @@
 import { PDFParse } from "pdf-parse";
 import { extractFinancialFactsFromText } from "@/services/parsers/financialFactsExtractor";
+import { extractFiscalYearFromText } from "@/services/parsers/fiscalYearExtractor";
 import { buildRawDataFromMetrics } from "@/services/parsers/rawDataExtractor";
 import type { ParsedFileData } from "@/types/analysis";
 
@@ -17,7 +18,7 @@ export async function parsePdfBuffer(buffer: Buffer, fileName: string): Promise<
       fileName,
       fileType: "pdf",
       extractedAt: new Date().toISOString(),
-      fiscalYear: inferFiscalYear(extractedText),
+      fiscalYear: extractFiscalYearFromText(extractedText),
       metrics,
       previewRows: [
         {
@@ -35,10 +36,3 @@ export async function parsePdfBuffer(buffer: Buffer, fileName: string): Promise<
   }
 }
 
-function inferFiscalYear(text: string): number | null {
-  const yearMatch = text.match(/(20\d{2})/);
-  if (!yearMatch?.[1]) {
-    return null;
-  }
-  return Number(yearMatch[1]);
-}

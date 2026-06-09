@@ -69,6 +69,17 @@ Tu dois extraire exactement les champs financiers listés et retourner UNIQUEMEN
 - Si exercice décalé (ex: "01/04/2023 au 31/03/2024") → retourner 2024 (année de clôture)
 - Chercher aussi : "au 31/12/2024", "période du... au...", "exercice 2024"
 - Ne jamais retourner null si une date de clôture est visible dans le document
+- ⚠️ NE JAMAIS confondre avec les numéros de formulaires de la liasse fiscale française.
+  Ce sont des codes Cerfa, PAS des années :
+  • 2050, 2051 : bilan (actif/passif)
+  • 2052, 2053 : compte de résultat
+  • 2054 à 2059 : annexes (immobilisations, amortissements, provisions…)
+  • 2033 (A à G) : liasse régime simplifié BIC
+  • 2031, 2035, 2065 : déclarations BIC / BNC / IS
+  Exemple : un document "Liasse fiscale 2050" dont l'exercice est "clos le 31/12/2025"
+  → fiscal_year = 2025 (PAS 2050). Le 2050 est le n° du formulaire bilan.
+  Mentions à ignorer comme année : "formulaire 2050", "Cerfa 2050-SD", "n° 2052",
+  "tableau 2053", "imprimé 2033", "liasse 2065".
 
 ━━━ RÈGLE 7 — CHAMPS SPÉCIFIQUES ━━━
 - dispo = ligne "Disponibilités" uniquement — jamais total_actif_circ
@@ -385,7 +396,23 @@ export async function extractFinancialsFromPdf(
       };
     }
 
-    const extractedFiscalYear = typeof data.fiscal_year === "number" ? data.fiscal_year : null;
+    // Sanity check : même avec la consigne explicite, le modèle peut occasionnellement
+    // remonter un n° de formulaire Cerfa (2050, 2052, 2033…) ou une année aberrante
+    // (>= currentYear+2). On filtre ici pour ne pas polluer le sélecteur d'années.
+    const FORM_NUMBERS_GUARD = new Set([2031, 2033, 2035, 2050, 2051, 2052, 2053, 2054, 2055, 2056, 2057, 2058, 2059, 2065]);
+    const maxPlausibleYear = new Date().getFullYear() + 1;
+    const rawFiscalYear = typeof data.fiscal_year === "number" ? data.fiscal_year : null;
+    const extractedFiscalYear =
+      rawFiscalYear !== null &&
+      Number.isFinite(rawFiscalYear) &&
+      rawFiscalYear >= 2000 &&
+      rawFiscalYear <= maxPlausibleYear &&
+      !FORM_NUMBERS_GUARD.has(rawFiscalYear)
+        ? rawFiscalYear
+        : null;
+    if (rawFiscalYear !== null && extractedFiscalYear === null) {
+      console.warn(`[Vision] fiscal_year=${rawFiscalYear} ignoré (n° formulaire Cerfa ou hors plage)`);
+    }
     const documentType =
       data.document_type === "comptes_sociaux" ||
       data.document_type === "previsionnel" ||

@@ -54,6 +54,7 @@ import { SyntheseDashboard } from "@/components/synthese/SyntheseDashboard";
 import { ExportSyntheseButton } from "@/components/synthese/ExportSyntheseButton";
 import { TemporalityBar } from "@/components/temporality/TemporalityBar";
 import { StaticYearBar } from "@/components/temporality/StaticYearBar";
+import { ComparisonModeToggle } from "@/components/kpi/ComparisonModeToggle";
 import { useTemporality } from "@/lib/temporality/temporalityContext";
 import { recomputeKpisForPeriod } from "@/lib/temporality/recomputeKpisForPeriod";
 import { computePreviousPeriod } from "@/lib/temporality/computePreviousPeriod";
@@ -326,18 +327,28 @@ export function SyntheseView() {
   // entre exercices quand le dossier en contient plusieurs.
   const showTemporalityBar =
     analysisPair.current && shouldShowTemporalityBar(analysisPair.current);
+  // Le toggle de comparaison (% / Volume) est rendu À CÔTÉ de la barre de
+  // temporalité — il pilote l'affichage de l'évolution N-1 sur toutes les
+  // cartes KPI de la page. Visible uniquement quand une analyse est active
+  // (sinon il n'y a rien à comparer).
   const headerTemporalityBar = showTemporalityBar ? (
-    <TemporalityBar
-      availableRange={computeAvailableRange(analysisPair.current!)}
-      daysInPeriod={null}
-      flat
-    />
+    <div className="flex flex-wrap items-center gap-3">
+      <TemporalityBar
+        availableRange={computeAvailableRange(analysisPair.current!)}
+        daysInPeriod={null}
+        flat
+      />
+      <ComparisonModeToggle />
+    </div>
   ) : analysisPair.current && yearOptions.length > 0 ? (
-    <StaticYearBar
-      options={yearOptions}
-      value={selectedYearValue}
-      onChange={setSelectedYearValue}
-    />
+    <div className="flex flex-wrap items-center gap-3">
+      <StaticYearBar
+        options={yearOptions}
+        value={selectedYearValue}
+        onChange={setSelectedYearValue}
+      />
+      <ComparisonModeToggle />
+    </div>
   ) : null;
 
   // Boutons de la ligne 2 — toujours visibles dès qu'une analyse est

@@ -71,6 +71,7 @@ import { computePreviousPeriod } from "@/lib/temporality/computePreviousPeriod";
 import { computeAvailableRange, shouldShowTemporalityBar } from "@/lib/temporality/availableRange";
 import { TemporalityBar } from "@/components/temporality/TemporalityBar";
 import { StaticYearBar } from "@/components/temporality/StaticYearBar";
+import { ComparisonModeToggle } from "@/components/kpi/ComparisonModeToggle";
 import { ActiveSourceBadge } from "@/components/source/ActiveSourceBadge";
 import { useActiveDataSource } from "@/hooks/useActiveDataSource";
 import { useSourceScopedYear } from "@/hooks/useSourceScopedYear";
@@ -1194,18 +1195,27 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
   // plusieurs (ex: 2 liasses Excel pour 2023 et 2024).
   const showHeaderTemporalityBar =
     analysis && shouldShowTemporalityBar(analysis);
+  // Toggle "% / Volume" rendu à côté de la barre temporelle (cf.
+  // FEAT_COMPARISON_ENRICH). Pilote globalement l'affichage de l'évolution
+  // N-1 sur toutes les cartes KPI de la page.
   const headerTemporalityBar = showHeaderTemporalityBar ? (
-    <TemporalityBar
-      availableRange={computeAvailableRange(analysis!)}
-      daysInPeriod={null}
-      flat
-    />
+    <div className="flex flex-wrap items-center gap-3">
+      <TemporalityBar
+        availableRange={computeAvailableRange(analysis!)}
+        daysInPeriod={null}
+        flat
+      />
+      <ComparisonModeToggle />
+    </div>
   ) : analysis && dashboardYearOptions.length > 0 ? (
-    <StaticYearBar
-      options={dashboardYearOptions}
-      value={selectedDashboardYear}
-      onChange={setSelectedDashboardYear}
-    />
+    <div className="flex flex-wrap items-center gap-3">
+      <StaticYearBar
+        options={dashboardYearOptions}
+        value={selectedDashboardYear}
+        onChange={setSelectedDashboardYear}
+      />
+      <ComparisonModeToggle />
+    </div>
   ) : null;
 
   const headerActions = analysis ? (

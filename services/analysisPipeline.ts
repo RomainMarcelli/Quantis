@@ -16,6 +16,7 @@ import { mapParsedFinancialDataToMappedFinancialData } from "@/services/mapping/
 import { mapLlmDataToMappedFinancialData } from "@/services/pdf-analysis/llmDataMapper";
 import { extractFinancialsFromPdf } from "@/services/pdf-analysis/claudeVisionExtractor";
 import { parseFec } from "@/services/parsers/fecParser";
+import { extractFiscalYearFromText } from "@/services/parsers/fiscalYearExtractor";
 import { sanitizeMappedData } from "@/services/kpiSanitizer";
 import { validateDocumentConformity, type ConformityVerdict } from "@/services/documentConformity";
 import { aggregateEntriesToParsedFinancialData } from "@/services/integrations/aggregations/pcgAggregator";
@@ -440,13 +441,10 @@ function mapParsedDataToFacts(item: ParsedFileData): FinancialFacts {
 }
 
 function inferFiscalYearFromText(rawText: string): number | null {
-  if (!rawText) return null;
-  const matches = rawText.match(/20\d{2}/g);
-  if (!matches) return null;
-  const currentYear = new Date().getFullYear();
-  const candidates = [...new Set(matches.map(Number))]
-    .filter((y) => y >= 2015 && y <= currentYear + 1);
-  return candidates.length > 0 ? Math.max(...candidates) : null;
+  // Délégation au helper central : il priorise les dates de clôture explicites
+  // et exclut les numéros de formulaires Cerfa (2050, 2051, 2052, 2053, 2033,
+  // 2065…) qu'une regex naïve /20\d{2}/ prenait pour des années.
+  return extractFiscalYearFromText(rawText);
 }
 
 function inferFiscalYearFromMappedData(mapped: MappedFinancialData | null): number | null {

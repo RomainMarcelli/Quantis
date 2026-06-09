@@ -1,5 +1,9 @@
 import * as XLSX from "xlsx";
 import { extractFinancialFactsFromRows } from "@/services/parsers/financialFactsExtractor";
+import {
+  extractFiscalYearFromText,
+  extractFiscalYearFromValue,
+} from "@/services/parsers/fiscalYearExtractor";
 import { extractRawDataFromSheetRows, mergeRawDataForSheets } from "@/services/parsers/rawDataExtractor";
 import type { ParsedFileData } from "@/types/analysis";
 
@@ -87,62 +91,34 @@ function buildExcelRawText(sheetNames: string[], sheetRowsBySheet: unknown[][][]
 }
 
 function inferFiscalYear(rows: Record<string, unknown>[], fileName: string): number | null {
+  // Priorité 1 : exploiter le texte sérialisé de la feuille pour détecter les
+  // dates de clôture explicites ("exercice clos le 31/12/AAAA"). C'est de loin
+  // la source la plus fiable et elle prime sur la collecte cellule par cellule.
+  const inlineText = rows
+    .slice(0, 200)
+    .flatMap((row) => [...Object.keys(row), ...Object.values(row)])
+    .filter((v) => typeof v === "string")
+    .join("\n");
+  const fromText = extractFiscalYearFromText(`${inlineText}\n${fileName}`);
+  if (fromText !== null) return fromText;
+
+  // Priorité 2 : balayage cellule par cellule (nombres bruts, dates, libellés).
+  // extractFiscalYearFromValue rejette les n° de formulaires Cerfa (2050,
+  // 2052, 2033…) pour éviter qu'un nombre nu issu d'un tableau soit pris pour
+  // une année d'exercice.
   const detectedYears = new Set<number>();
-
   for (const row of rows.slice(0, 200)) {
-    const candidates: unknown[] = [...Object.keys(row), ...Object.values(row)];
-
-    for (const candidate of candidates) {
-      const year = extractYear(candidate);
-      if (year !== null) {
-        detectedYears.add(year);
-      }
+    for (const candidate of [...Object.keys(row), ...Object.values(row)]) {
+      const year = extractFiscalYearFromValue(candidate);
+      if (year !== null) detectedYears.add(year);
     }
   }
 
-  const fileNameYear = extractYear(fileName);
-  if (fileNameYear !== null) {
-    detectedYears.add(fileNameYear);
-  }
+  const fileNameYear = extractFiscalYearFromValue(fileName);
+  if (fileNameYear !== null) detectedYears.add(fileNameYear);
 
-  if (!detectedYears.size) {
-    return null;
-  }
-
+  if (!detectedYears.size) return null;
   return Math.max(...detectedYears);
-}
-
-function extractYear(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) {
-    const rounded = Math.round(value);
-    if (rounded >= 2000 && rounded <= 2099) {
-      return rounded;
-    }
-    return null;
-  }
-
-  if (value instanceof Date) {
-    const year = value.getUTCFullYear();
-    return Number.isFinite(year) ? year : null;
-  }
-
-  if (typeof value !== "string") {
-    return null;
-  }
-
-  const yearMatches = value.match(/20\d{2}/g);
-  if (!yearMatches?.length) {
-    return null;
-  }
-
-  const parsedYears = yearMatches
-    .map((item) => Number(item))
-    .filter((year) => Number.isFinite(year) && year >= 2000 && year <= 2099);
-  if (!parsedYears.length) {
-    return null;
-  }
-
-  return Math.max(...parsedYears);
 }
 
 function sanitizeRow(row: Record<string, unknown>): Record<string, string | number | null> {

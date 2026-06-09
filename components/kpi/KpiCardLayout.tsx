@@ -26,9 +26,17 @@
 
 import type { ReactNode } from "react";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
-import { getKpiDefinition } from "@/lib/kpi/kpiRegistry";
+import { getKpiDefinition, type KpiUnit } from "@/lib/kpi/kpiRegistry";
+import { isHigherBetter } from "@/lib/kpi/kpiDiagnostic";
+import { computePeriodComparison } from "@/lib/kpi/periodComparison";
+import { useComparisonMode } from "@/lib/kpi/comparisonModeStore";
 import { KpiTooltip } from "@/components/kpi/KpiTooltip";
 import { KpiBenchmarkAutoIndicator } from "@/components/synthese/KpiBenchmarkAutoIndicator";
+import {
+  formatCurrency,
+  formatPercent,
+  formatNumber,
+} from "@/components/dashboard/formatting";
 
 export type KpiCardLayoutProps = {
   /** Identifiant du KPI dans le registre — pilote tooltip + diagnostic. */
@@ -159,15 +167,27 @@ export function KpiCardLayout({
     resolvedFullName.toLowerCase() !== acronym.toLowerCase();
 
   // ─── Variation période-vs-période ────────────────────────────────────
-  // Convention : on ne calcule la variation que si previousValue est
-  // exploitable (non-null, non-zéro, fini).
-  const variation =
-    typeof value === "number" &&
-    Number.isFinite(value) &&
-    typeof previousValue === "number" &&
-    Number.isFinite(previousValue) &&
-    previousValue !== 0
-      ? computeVariation(value, previousValue)
+  // Calcul centralisé via `computePeriodComparison` (lib/kpi/periodComparison)
+  // — réutilisable pour budget vs réalisé plus tard. La direction "favorable"
+  // vient de `isHigherBetter(thresholds)` du registre, mais sert UNIQUEMENT
+  // à la version "qualitative" (non exposée ici) — la couleur de la flèche
+  // reste sur la convention produit "vue intuitive" (hausse=vert,
+  // baisse=rouge) documentée plus haut.
+  const comparison = computePeriodComparison(
+    value ?? null,
+    previousValue ?? null,
+    isHigherBetter(definition?.thresholds)
+  );
+  // Mode d'affichage global (% par défaut, volume si toggle activé).
+  // Fallback noop hors `ComparisonModeProvider` → comportement legacy.
+  const { mode: comparisonMode } = useComparisonMode();
+  const unit: KpiUnit = definition?.unit ?? "currency";
+  const variation = comparison ? formatVariation(comparison, comparisonMode, unit) : null;
+  // Valeur de référence (N-1) à afficher en gris discret quand elle est
+  // exploitable. Masquée si pas de référence (cf. comparison === null).
+  const referenceFormatted =
+    comparison && typeof previousValue === "number" && Number.isFinite(previousValue)
+      ? formatByUnit(previousValue, unit)
       : null;
 
   // Selectability : si onSelect est fourni, l'article devient cliquable +
@@ -240,22 +260,41 @@ export function KpiCardLayout({
           largeur. Ligne entière masquée si pas de previousValue exploitable. */}
       {variation ? (
         <div
-          className="inline-flex items-center gap-1 self-start rounded-full border px-2 py-0.5 font-medium"
-          style={{
-            ...VARIATION_STYLE,
-            fontSize: "12px",
-            marginTop: "4px",
-            color: variation.color,
-            borderColor: `color-mix(in srgb, ${variation.color} 32%, transparent)`,
-            backgroundColor: `color-mix(in srgb, ${variation.color} 9%, transparent)`,
-          }}
+          className="flex flex-wrap items-center gap-x-2 gap-y-0.5"
+          style={{ marginTop: "4px" }}
         >
-          {variation.direction === "up" ? (
-            <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.25} />
-          ) : variation.direction === "down" ? (
-            <ArrowDownRight className="h-3.5 w-3.5" strokeWidth={2.25} />
+          <span
+            className="inline-flex items-center gap-1 self-start rounded-full border px-2 py-0.5 font-medium tabular-nums"
+            style={{
+              ...VARIATION_STYLE,
+              fontSize: "12px",
+              color: variation.color,
+              borderColor: `color-mix(in srgb, ${variation.color} 32%, transparent)`,
+              backgroundColor: `color-mix(in srgb, ${variation.color} 9%, transparent)`,
+            }}
+          >
+            {variation.direction === "up" ? (
+              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={2.25} />
+            ) : variation.direction === "down" ? (
+              <ArrowDownRight className="h-3.5 w-3.5" strokeWidth={2.25} />
+            ) : null}
+            <span>{variation.label}</span>
+          </span>
+          {/* Valeur de référence (N-1) — en gris discret à côté de la
+              variation. Permet à l'utilisateur de voir la VALEUR comparée,
+              pas seulement le delta. Masquée si pas de référence. */}
+          {referenceFormatted ? (
+            <span
+              className="tabular-nums"
+              style={{
+                fontSize: "11px",
+                color: "var(--app-text-tertiary)",
+              }}
+              aria-label={`Valeur de la période précédente : ${referenceFormatted}`}
+            >
+              vs <span className="tnum">{referenceFormatted}</span>
+            </span>
           ) : null}
-          <span>{variation.label}</span>
         </div>
       ) : null}
 
@@ -296,34 +335,89 @@ export function KpiCardLayout({
 type Variation = { label: string; color: string; direction: "up" | "down" | "flat" };
 
 /**
- * Calcule la variation en % entre la valeur courante et la précédente.
+ * Formate la variation pour l'affichage (pill colorée + flèche).
+ *
+ * `mode` :
+ *   - "percent" → "+5,2 %" (legacy / défaut)
+ *   - "volume"  → "+2 500 €" (ou "+5 j", "+0,12", "+5 pts" selon `unit`)
+ *
+ * Cas spéciaux :
+ *   - reference = 0 → pourcentage indisponible → on retombe sur "volume"
+ *     même en mode "percent" (impossible d'afficher un % avec base 0).
+ *   - delta nul (|deltaPct| < 0,05 ou |deltaAbs| < seuil) → label "="
+ *     en gris pour rester aligné avec le comportement historique.
  *
  * Convention de couleur (choix produit "vue intuitive") :
- *   - hausse → vert  (up)
- *   - baisse → rouge (down)
- *   - stable → gris  (flat, label "=")
- *
- * On NE prend PAS en compte le sens "higher is better / lower is better"
- * du KPI : la couleur suit la flèche, point. Le tooltip ✨ donne la
- * lecture qualitative si besoin (un DSO en baisse rouge = bonne nouvelle
- * malgré la couleur, le tooltip l'explique).
+ *   - hausse → vert  ; baisse → rouge ; stable → gris.
+ *   Indépendant du sens "higherIsBetter" du KPI (le tooltip ✨ donne la
+ *   lecture qualitative — un DSO en baisse rouge = bonne nouvelle).
  */
-function computeVariation(current: number, previous: number): Variation {
-  const pct = ((current - previous) / Math.abs(previous)) * 100;
-  // Arrondi à 0 si la variation est inférieure à 0,05 % (rounding visible
-  // sur 1 décimale). Évite de montrer "+0,0%" qui n'a aucune valeur info.
-  const rounded = Math.abs(pct) < 0.05 ? 0 : pct;
+function formatVariation(
+  comparison: { deltaAbs: number; deltaPct: number | null },
+  mode: "percent" | "volume",
+  unit: KpiUnit
+): Variation | null {
+  const { deltaAbs, deltaPct } = comparison;
 
-  if (rounded === 0) {
-    // Stable : juste le sigle "=" en couleur de base, pas de %.
+  // Mode percent demandé mais % indisponible (référence = 0) → on bascule
+  // automatiquement sur volume pour rester informatif (au lieu d'afficher
+  // "N/D" ou de masquer la pill entièrement).
+  const effectiveMode: "percent" | "volume" =
+    mode === "percent" && deltaPct === null ? "volume" : mode;
+
+  // Détection "stable" : seuil dépend du mode.
+  //   - percent : arrondi à 0 si |pct| < 0,05 % (visible sur 1 décimale)
+  //   - volume  : seuil proportionnel à l'unité — on prend 0,5 pour les
+  //     entiers (€, jours, score), 0,005 pour les ratios.
+  let isFlat: boolean;
+  if (effectiveMode === "percent") {
+    isFlat = deltaPct !== null && Math.abs(deltaPct) < 0.05;
+  } else {
+    const epsilon = unit === "ratio" ? 0.005 : 0.5;
+    isFlat = Math.abs(deltaAbs) < epsilon;
+  }
+
+  if (isFlat) {
     return { label: "=", color: COLOR_GREY, direction: "flat" };
   }
 
-  const formatted = `${rounded > 0 ? "+" : ""}${rounded.toFixed(1).replace(".", ",")}%`;
+  let label: string;
+  if (effectiveMode === "percent" && deltaPct !== null) {
+    const sign = deltaPct > 0 ? "+" : "-";
+    label = `${sign}${Math.abs(deltaPct).toFixed(1).replace(".", ",")} %`;
+  } else {
+    const sign = deltaAbs > 0 ? "+" : "-";
+    label = `${sign}${formatByUnit(Math.abs(deltaAbs), unit)}`;
+  }
+
+  const positive = (effectiveMode === "percent" ? deltaPct! : deltaAbs) > 0;
   return {
-    label: formatted,
-    color: rounded > 0 ? COLOR_GREEN : COLOR_RED,
-    direction: rounded > 0 ? "up" : "down",
+    label,
+    color: positive ? COLOR_GREEN : COLOR_RED,
+    direction: positive ? "up" : "down",
   };
+}
+
+/**
+ * Formate une valeur (référence N-1 OU delta absolu) selon l'unité du KPI.
+ * Aligné sur les helpers `components/dashboard/formatting` réutilisés
+ * partout dans le dashboard pour rester cohérent (séparateur FR, devise
+ * EUR sans décimale, etc.).
+ */
+function formatByUnit(value: number, unit: KpiUnit): string {
+  switch (unit) {
+    case "currency":
+      return formatCurrency(value);
+    case "percent":
+      return formatPercent(value);
+    case "days":
+      return `${formatNumber(value, 1)} j`;
+    case "ratio":
+      return formatNumber(value, 2);
+    case "score":
+      return `${formatNumber(value, 0)} / 100`;
+    default:
+      return formatNumber(value);
+  }
 }
 

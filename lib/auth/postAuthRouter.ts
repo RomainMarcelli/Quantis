@@ -24,6 +24,13 @@ export type RoutingState = {
    * Le caller calcule ce booléen (présence firmId / companyId).
    */
   onboardingComplete: boolean;
+  /**
+   * Pour un firm_member uniquement — companyId à amorcer comme `activeCompanyId`
+   * si le cabinet possède déjà au moins une Company avec des analyses. Permet
+   * de sauter le portefeuille au login et d'arriver directement sur /synthese.
+   * `null` (défaut) → comportement historique (portefeuille).
+   */
+  firmRecentCompanyId?: string | null;
 };
 
 /**
@@ -38,10 +45,15 @@ export function resolvePostAuthDestination(state: RoutingState): string {
     return ROUTES.HOME;
   }
 
-  // Cabinet : toujours le portefeuille. La connexion Pennylane Firm n'est plus
-  // un gate post-login — elle se fait depuis « Ajouter une entreprise ».
+  // Cabinet : si le cabinet a déjà une Company avec des analyses, on saute le
+  // portefeuille et on arrive directement sur /synthese (le caller aura amorcé
+  // `activeCompanyId` côté client avec firmRecentCompanyId). C'est conforme à
+  // l'UX demandée : un cabinet qui a déjà bossé sur un dossier ne revoit pas
+  // l'écran portefeuille à chaque connexion. Sinon → portefeuille (cas vide ou
+  // cabinet juste créé). La connexion Pennylane Firm n'est plus un gate
+  // post-login — elle se fait depuis « Ajouter une entreprise ».
   if (state.accountType === ACCOUNT_TYPES.FIRM_MEMBER) {
-    return ROUTES.CABINET_PORTFOLIO;
+    return state.firmRecentCompanyId ? ROUTES.SYNTHESE : ROUTES.CABINET_PORTFOLIO;
   }
 
   // Entreprise (invitée) : son cockpit. Elle a toujours sa Company rattachée
