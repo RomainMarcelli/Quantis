@@ -25,6 +25,7 @@ import { findPriorYearAnalysis, shiftPeriodByOneYear } from "@/lib/financials/fi
 import { SigCascadeTable } from "@/components/financials/SigCascadeTable";
 import { BalanceSheetTable } from "@/components/financials/BalanceSheetTable";
 import { ComparisonModeToggle } from "@/components/kpi/ComparisonModeToggle";
+import { VyzorLoader } from "@/components/ui/VyzorLoader";
 import { TemporalityBar } from "@/components/temporality/TemporalityBar";
 import { StaticYearBar } from "@/components/temporality/StaticYearBar";
 import { computeAvailableRange, shouldShowTemporalityBar } from "@/lib/temporality/availableRange";
@@ -360,9 +361,12 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
         <section className="space-y-5">
 
         {fetchState === "loading" && showSlowLoader && (
-          <p className="precision-card rounded-2xl px-5 py-4 text-sm text-white/55">
-            Chargement de votre analyse…
-          </p>
+          /* BATCH_SYNC_LOADER_QUALITY §2 — VyzorLoader plutôt qu'un texte
+             brut "Chargement de votre analyse…" qui ne donne aucun signal
+             visuel d'attente. */
+          <div className="precision-card rounded-2xl px-5 py-6 flex justify-center">
+            <VyzorLoader variant="inline" message="Chargement de votre analyse…" />
+          </div>
         )}
 
         {fetchState === "error" && errorMessage && (

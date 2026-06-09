@@ -11,6 +11,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Building2, Eye, EyeOff, Loader2, Lock } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
+import { VyzorLoader } from "@/components/ui/VyzorLoader";
 import { ROUTES } from "@/lib/config/routes";
 import type { CompanySizeCategory, FinanceLevel } from "@/services/companies/types";
 import { SECTOR_OPTIONS } from "@/lib/onboarding/options";
@@ -203,7 +204,12 @@ export function ActivateView({ token }: { token: string }) {
         <AuthBrand marginBottom={28} />
 
         {lookup.status === "loading" ? (
-          <div className="vy-loading"><Loader2 className="vy-spin" size={22} aria-hidden /></div>
+          /* BATCH_SYNC_LOADER_QUALITY §2 — anciens `vy-loading` + `Loader2`
+             bruts remplacés par VyzorLoader (DA cohérente, prefers-reduced-
+             motion respecté, accessibilité role="status"). Règle le "loader
+             d'activation figé" qui apparaissait quand le lookup d'invitation
+             tardait. */
+          <VyzorLoader variant="inline" message="Activation en cours…" />
         ) : lookup.status === "valid" ? (
           <>
             <p className="vy-eyebrow">ACTIVATION</p>
