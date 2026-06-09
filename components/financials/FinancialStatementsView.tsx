@@ -20,14 +20,24 @@ import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useDelayedFlag } from "@/lib/ui/useDelayedFlag";
 import { buildIncomeStatement } from "@/lib/financials/buildIncomeStatement";
 import { buildBalanceSheet } from "@/lib/financials/buildBalanceSheet";
-import { IncomeStatement } from "@/components/financials/IncomeStatement";
-import { BalanceSheet } from "@/components/financials/BalanceSheet";
+import { buildSigCascade } from "@/lib/financials/buildSigCascade";
+import { findPriorYearAnalysis, shiftPeriodByOneYear } from "@/lib/financials/findReferenceAnalysis";
+import { SigCascadeTable } from "@/components/financials/SigCascadeTable";
+import { BalanceSheetTable } from "@/components/financials/BalanceSheetTable";
+import { ComparisonModeToggle } from "@/components/kpi/ComparisonModeToggle";
 import { TemporalityBar } from "@/components/temporality/TemporalityBar";
 import { StaticYearBar } from "@/components/temporality/StaticYearBar";
 import { computeAvailableRange, shouldShowTemporalityBar } from "@/lib/temporality/availableRange";
 import { useTemporality } from "@/lib/temporality/temporalityContext";
 import { recomputeKpisForPeriod } from "@/lib/temporality/recomputeKpisForPeriod";
-import { buildSyntheseYearOptions, filterAnalysesByYear } from "@/lib/synthese/synthesePeriod";
+import { buildSyntheseYearOptions, filterAnalysesByYear, resolveAnalysisYear } from "@/lib/synthese/synthesePeriod";
+
+// buildIncomeStatement / buildBalanceSheet sont CONSERVÉS — utilisés par
+// l'export PDF (downloadStatementReport) et par les vues legacy
+// IncomeStatement / BalanceSheet qui restent disponibles via les autres
+// pages (Synthèse, rapports). Sur /etats-financiers, le rendu écran passe
+// désormais par SigCascadeTable + BalanceSheetTable (présentation tableau
+// + drill-down + colonne comparaison N-1).
 import { ExportSyntheseButton } from "@/components/synthese/ExportSyntheseButton";
 import { downloadStatementReport } from "@/lib/reports/downloadStatementReport";
 import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
@@ -210,6 +220,64 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
     [activeAnalysis]
   );
 
+  // ── Cascade SIG (compte de résultat en flux, sommé sur la période) ──
+  // `activeAnalysis.mappedData` est déjà sommé sur la période par
+  // recomputeKpisForPeriod plus haut → on construit la cascade directement
+  // depuis. Le bilan reste un STOCK (snapshot fermeture).
+  const sigCascade = useMemo(
+    () =>
+      activeAnalysis
+        ? buildSigCascade(activeAnalysis.mappedData, activeAnalysis.fiscalYear)
+        : null,
+    [activeAnalysis]
+  );
+
+  // ── Analyse N-1 du même dossier/source pour comparaison + bilan d'ouverture
+  // L'utilisateur a besoin :
+  //   - colonne d'évolution sur la cascade SIG → on recompute la cascade
+  //     N-1 sur une fenêtre décalée d'un an si dispo ;
+  //   - photo d'ouverture du bilan → on prend le `mappedData` (donc le snapshot)
+  //     de l'analyse N-1.
+  // Si pas d'analyse N-1 dans le dossier, on dégrade proprement (pas de
+  // colonne, pas de panneau).
+  const priorAnalysis = useMemo<AnalysisRecord | null>(() => {
+    const currentYear = activeAnalysis?.fiscalYear ?? null;
+    return findPriorYearAnalysis(sourceScopedAnalyses, currentYear);
+  }, [sourceScopedAnalyses, activeAnalysis]);
+
+  const priorEffective = useMemo(() => {
+    if (!priorAnalysis) return null;
+    // Mode dynamique = la source courante porte du dailyAccounting. Recompute
+    // la cascade N-1 sur la même fenêtre décalée d'un an pour comparer des
+    // intervalles homogènes (ex: "mai 2026" vs "mai 2025"). En mode statique,
+    // on prend le snapshot annuel du N-1 tel quel.
+    if (activeAnalysis && shouldShowTemporalityBar(activeAnalysis)) {
+      const shifted = shiftPeriodByOneYear(temporality.periodStart, temporality.periodEnd);
+      return recomputeKpisForPeriod(priorAnalysis, shifted.periodStart, shifted.periodEnd);
+    }
+    return recomputeKpisForPeriod(
+      priorAnalysis,
+      `${resolveAnalysisYear(priorAnalysis)}-01-01`,
+      `${resolveAnalysisYear(priorAnalysis)}-12-31`,
+    );
+  }, [priorAnalysis, activeAnalysis, temporality.periodStart, temporality.periodEnd]);
+
+  const priorSigCascade = useMemo(
+    () =>
+      priorEffective
+        ? buildSigCascade(priorEffective.mappedData, priorAnalysis?.fiscalYear ?? null)
+        : null,
+    [priorEffective, priorAnalysis]
+  );
+
+  const priorBalanceSheet = useMemo(
+    () =>
+      priorAnalysis && priorEffective
+        ? buildBalanceSheet(priorEffective.mappedData, priorAnalysis.fiscalYear)
+        : null,
+    [priorAnalysis, priorEffective]
+  );
+
   const documentLabel = mode === "bilan" ? "Bilan" : "Compte de résultat";
   const subtitle = activeAnalysis
     ? `${documentLabel} · Exercice ${activeAnalysis.fiscalYear ?? "—"}`
@@ -221,21 +289,32 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
   // la StaticYearBar (mode statique) bascule entre les analyses du dossier
   // multi-exercices via `yearScopedAnalysis`.
   const showDynamicBar = activeAnalysis && shouldShowTemporalityBar(activeAnalysis);
+  // Brief 09/06/2026 ÉTATS FINANCIERS : on ajoute le toggle volume/% à droite
+  // de la TemporalityBar / StaticYearBar pour piloter l'évolution affichée
+  // dans la colonne comparaison du CDR SIG et du bilan ouverture/fermeture.
+  // Le toggle est partagé avec la Synthèse (ComparisonModeProvider est monté
+  // à la racine dans app/layout.tsx) — un seul choix global.
   const headerTemporalityBar = showDynamicBar
     ? (
-      <TemporalityBar
-        availableRange={computeAvailableRange(activeAnalysis!)}
-        daysInPeriod={null}
-        flat
-      />
+      <div className="flex flex-wrap items-center gap-3">
+        <TemporalityBar
+          availableRange={computeAvailableRange(activeAnalysis!)}
+          daysInPeriod={null}
+          flat
+        />
+        <ComparisonModeToggle />
+      </div>
     )
     : activeAnalysis && yearOptions.length > 0
       ? (
-        <StaticYearBar
-          options={yearOptions}
-          value={selectedYearValue}
-          onChange={setSelectedYearValue}
-        />
+        <div className="flex flex-wrap items-center gap-3">
+          <StaticYearBar
+            options={yearOptions}
+            value={selectedYearValue}
+            onChange={setSelectedYearValue}
+          />
+          <ComparisonModeToggle />
+        </div>
       )
       : null;
 
@@ -309,35 +388,49 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
           </div>
         )}
 
-        {fetchState === "ready" && activeAnalysis && incomeStatement && balanceSheet && (
+        {fetchState === "ready" && activeAnalysis && incomeStatement && balanceSheet && sigCascade && (
           <>
-            {/* Brief 09/06/2026 : un seul document affiché par page —
-                Bilan (comptes 1 à 5) ou Compte de résultat (6 à 7).
-                Section cohérence retirée (demande user). */}
+            {/* Brief 09/06/2026 ÉTATS FINANCIERS : présentation tableau +
+                cascade SIG pour le CDR (flux) + bilan ouverture/fermeture
+                côte à côte (stock). Drill-down ligne par ligne via expansion.
+                Colonne d'évolution alimentée par computePeriodComparison. */}
             {mode === "bilan" ? (
-              <BalanceSheet
-                sheet={balanceSheet}
-                referenceDate={
-                  // Mode dynamique : on utilise periodEnd de la TemporalityBar
-                  // pour afficher "Au {date}" cohérent avec l'année/période
-                  // sélectionnée. Mode statique : referenceDate=undefined →
-                  // le composant retombe sur "Au 31/12/{fiscalYear}" du
-                  // yearScopedAnalysis.
-                  showDynamicBar ? temporality.periodEnd : null
+              <BalanceSheetTable
+                closing={balanceSheet}
+                opening={priorBalanceSheet}
+                closingDate={
+                  showDynamicBar
+                    ? temporality.periodEnd
+                    : `${activeAnalysis.fiscalYear ?? new Date().getFullYear()}-12-31`
+                }
+                openingDate={
+                  priorAnalysis
+                    ? showDynamicBar
+                      ? shiftPeriodByOneYear(temporality.periodStart, temporality.periodEnd).periodEnd
+                      : `${priorAnalysis.fiscalYear ?? (activeAnalysis.fiscalYear ? activeAnalysis.fiscalYear - 1 : new Date().getFullYear() - 1)}-12-31`
+                    : null
                 }
               />
             ) : (
-              <IncomeStatement
-                statement={incomeStatement}
+              <SigCascadeTable
+                cascade={sigCascade}
+                referenceCascade={priorSigCascade}
                 periodLabel={
                   showDynamicBar
                     ? formatPeriodLabel(temporality.periodStart, temporality.periodEnd)
+                    : `Exercice ${activeAnalysis.fiscalYear ?? "—"}`
+                }
+                referenceLabel={
+                  priorAnalysis
+                    ? showDynamicBar
+                      ? "Période N-1"
+                      : `Exercice ${priorAnalysis.fiscalYear ?? "—"}`
                     : null
                 }
               />
             )}
-            <p className="text-center text-[10px] italic text-white/35">
-              Survolez une ligne pour sa définition · postes à zéro masqués pour la lisibilité.
+            <p className="text-center text-[10px] italic" style={{ color: "var(--app-text-tertiary)" }}>
+              Cliquez sur une ligne pour voir son détail · postes à zéro masqués pour la lisibilité.
             </p>
           </>
         )}

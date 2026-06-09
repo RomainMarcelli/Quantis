@@ -122,3 +122,112 @@ describe("buildBalanceSheet", () => {
     expect(sheet.passif.total).toBeNull();
   });
 });
+
+describe("[REGRESSION FIX_BILAN_MAPPING] fichier lumped — autorité des agrégats 2033-SD", () => {
+  // TECHNOFROID 2026 — scénario réel du bug : agrégats renseignés (total_actif,
+  // total_passif, total_cp, res_net) mais sous-postes natifs vides. Avant le
+  // fix : Capitaux propres affichait 268 000 (= res_net, la seule ligne
+  // non-null) et Total actif = "—".
+  function fixtureTechnofroid2026(): MappedFinancialData {
+    return makeMapped({
+      total_actif: 1_580_000,
+      total_passif: 1_580_000,
+      total_cp: 940_000,
+      res_net: 268_000,
+      resultat_exercice: 268_000,
+    });
+  }
+
+  it("Total actif = 1 580 000 (PAS '—' / null comme avant le fix)", () => {
+    const sheet = buildBalanceSheet(fixtureTechnofroid2026(), 2026);
+    expect(sheet.actif.total).toBe(1_580_000);
+  });
+
+  it("Total passif = 1 580 000 (PAS 268 000 comme avant le fix)", () => {
+    const sheet = buildBalanceSheet(fixtureTechnofroid2026(), 2026);
+    expect(sheet.passif.total).toBe(1_580_000);
+  });
+
+  it("Capitaux propres = 940 000 (PAS 268 000 — pas de confusion avec res_net)", () => {
+    const sheet = buildBalanceSheet(fixtureTechnofroid2026(), 2026);
+    expect(sheet.passif.capitauxPropres.subtotal).toBe(940_000);
+  });
+
+  it("Résultat de l'exercice = 268 000 reste une ligne DISTINCTE des capitaux propres", () => {
+    const sheet = buildBalanceSheet(fixtureTechnofroid2026(), 2026);
+    const resLine = sheet.passif.capitauxPropres.lines.find((l) =>
+      l.label.includes("Résultat de l'exercice"),
+    );
+    expect(resLine?.value).toBe(268_000);
+  });
+
+  it("Capitaux propres ≠ Résultat net (anti-confusion)", () => {
+    const sheet = buildBalanceSheet(fixtureTechnofroid2026(), 2026);
+    expect(sheet.passif.capitauxPropres.subtotal).not.toBe(268_000);
+  });
+
+  it("Bilan équilibré : Total actif = Total passif (= 1 580 000)", () => {
+    const sheet = buildBalanceSheet(fixtureTechnofroid2026(), 2026);
+    expect(sheet.actif.total).toBe(sheet.passif.total);
+  });
+
+  it("Une ligne résiduelle 'Capital + réserves + RAN (agrégé)' apparaît pour cohérence sum(lignes) = total_cp", () => {
+    const sheet = buildBalanceSheet(fixtureTechnofroid2026(), 2026);
+    const residual = sheet.passif.capitauxPropres.lines.find((l) =>
+      l.label.includes("agrégé"),
+    );
+    // total_cp 940 000 − res_net 268 000 = 672 000 résiduel
+    expect(residual?.value).toBe(672_000);
+  });
+});
+
+describe("[REGRESSION FIX_BILAN_MAPPING] autorité 2033-SD prioritaire sur fallback somme", () => {
+  it("total_actif explicite prime sur la somme des sous-totaux", () => {
+    // immo=500k + circ=800k = 1 300k, MAIS total_actif=1 580k (le 2033-SD le dit)
+    const sheet = buildBalanceSheet(
+      makeMapped({
+        immob_corp: 500_000,
+        total_stocks: 800_000,
+        total_actif: 1_580_000, // autorité
+      }),
+      2026,
+    );
+    expect(sheet.actif.total).toBe(1_580_000);
+  });
+
+  it("total_actif_immo explicite prime sur immob_incorp/corp/fin", () => {
+    const sheet = buildBalanceSheet(
+      makeMapped({
+        immob_corp: 200_000,
+        total_actif_immo: 600_000, // autorité
+      }),
+      2026,
+    );
+    expect(sheet.actif.immobilise.subtotal).toBe(600_000);
+  });
+
+  it("total_dettes explicite prime sur emprunts/fournisseurs/...", () => {
+    const sheet = buildBalanceSheet(
+      makeMapped({
+        emprunts: 100_000,
+        total_dettes: 350_000, // autorité
+      }),
+      2026,
+    );
+    expect(sheet.passif.dettes.subtotal).toBe(350_000);
+  });
+
+  it("Sans autorité, on retombe sur la somme des lignes (comportement historique)", () => {
+    const sheet = buildBalanceSheet(
+      makeMapped({
+        capital: 100_000,
+        reserve_legale: 50_000,
+        ran: 30_000,
+        res_net: 145_000,
+        // pas de total_cp
+      }),
+      2026,
+    );
+    expect(sheet.passif.capitauxPropres.subtotal).toBe(325_000);
+  });
+});
