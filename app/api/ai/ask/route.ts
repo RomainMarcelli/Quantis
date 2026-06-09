@@ -28,8 +28,10 @@ import {
   getConversation,
 } from "@/lib/ai/chatStore";
 import { consumeDailyQuota, getNextResetISO } from "@/lib/ai/rateLimit";
+import { filterAnalysesBySource } from "@/lib/source/resolveSourceAnalyses";
 import type { AnalysisRecord } from "@/types/analysis";
 import type { UserLevel } from "@/lib/ai/types";
+import type { AccountingSource } from "@/types/dataSources";
 
 export const runtime = "nodejs";
 
@@ -47,10 +49,26 @@ type AskBody = {
    *  via requireCompanyAccess. Sinon, fallback rétrocompat sur la 1re
    *  Company du user. Le mode est loggé pour mesurer la migration. */
   companyId?: unknown;
+  /** Phase 0 IA — source comptable active (alignée sur la Synthèse). Si
+   *  fournie, on filtre les analyses via `filterAnalysesBySource` pour ne
+   *  passer au prompt QUE les analyses de cette source (et pour FEC, du
+   *  dossier `activeFecFolderName`). Sans ça, le bot voyait n'importe
+   *  quelle analyse (cf. AUDIT_IA_COMPLET.md P2). */
+  activeAccountingSource?: unknown;
+  activeFecFolderName?: unknown;
+  /** Phase 0 IA — année sélectionnée par l'utilisateur (sélecteur Synthèse).
+   *  Si fournie, on N'EXCLUT PAS les autres années (comparaison N/N-1
+   *  reste possible) mais on garantit qu'elle est incluse. Réservé pour
+   *  usage futur — actuellement informatif. */
+  selectedYear?: unknown;
 };
 
 function isUserLevel(v: unknown): v is UserLevel {
   return v === "beginner" || v === "intermediate" || v === "expert";
+}
+
+function isAccountingSource(v: unknown): v is AccountingSource {
+  return v === "pennylane" || v === "myunisoft" || v === "odoo" || v === "fec";
 }
 
 export async function POST(request: NextRequest) {
@@ -93,7 +111,20 @@ export async function POST(request: NextRequest) {
     resolvedCompanyId = ctx.company?.id ?? null;
   } catch (err) {
     if (err instanceof CompanyAccessError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
+      // Phase 3 robustesse — message UI plus actionnable que le brut
+      // « Aucune Company active for user … ». On garde le statut mais on
+      // pose un `code` que le front peut mapper sur un message clair
+      // (« Sélectionnez une entreprise dans le portefeuille »).
+      const code =
+        err.status === 404
+          ? "no_active_company"
+          : err.status === 403
+            ? "company_access_denied"
+            : "company_resolution_failed";
+      return NextResponse.json(
+        { error: err.message, code },
+        { status: err.status }
+      );
     }
     throw err;
   }
@@ -127,7 +158,10 @@ export async function POST(request: NextRequest) {
     ? body.userLevel
     : "intermediate";
 
-  // ── Quota quotidien ──────────────────────────────────────────────────
+  // ── Quota quotidien (Phase 3 robustesse) ─────────────────────────────
+  // Consommé APRÈS toutes les validations (auth, body, company, question)
+  // pour ne JAMAIS brûler un ticket sur une requête mal formée. La
+  // consommation reste atomique côté Firestore.
   const quota = await consumeDailyQuota(userId);
   if (!quota.allowed) {
     return NextResponse.json(
@@ -142,29 +176,63 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // ── Récupération de l'analyse (ownership vérifié au passage) ────────
+  // Phase 0 IA — source active fournie par le front (alignement Synthèse).
+  const activeAccountingSource: AccountingSource | null = isAccountingSource(
+    body.activeAccountingSource
+  )
+    ? body.activeAccountingSource
+    : null;
+  const activeFecFolderName: string | null =
+    typeof body.activeFecFolderName === "string" && body.activeFecFolderName.trim()
+      ? body.activeFecFolderName.trim()
+      : null;
+
+  // ── Récupération des analyses (Phase 0 : alignement Synthèse) ─────────
   //
   // 1) Si `analysisId` est fourni explicitement (question posée depuis une
   //    page d'analyse), on charge cette analyse-là après check d'ownership.
-  // 2) Sinon (chat libre, carte KPI cliquée hors page d'analyse, etc.) on
-  //    charge automatiquement la DERNIÈRE analyse du user comme contexte
-  //    par défaut. Évite que Claude réponde "je n'ai pas vos données" alors
-  //    que l'utilisateur a déjà importé un fichier — l'assistant doit savoir
-  //    raisonner sur les chiffres réels par défaut. Si aucune analyse en BDD,
-  //    on tombe en mode dégradé (kpiValue seul, déjà géré par promptBuilder).
-  let analysis: AnalysisRecord | null = null;
+  //    Cas mono-analyse (focus KPI précis).
+  // 2) Sinon, on charge TOUTES les analyses de l'entité active, puis on
+  //    applique `filterAnalysesBySource` (le même filtre que la Synthèse)
+  //    pour ne garder que celles de la source active → multi-exercices.
+  //    Si aucune source fournie, on retombe sur l'ancien comportement
+  //    "dernière analyse par createdAt" (legacy / rétro-compat).
+  let analyses: AnalysisRecord[] = [];
   if (analysisId) {
     try {
-      analysis = await fetchAnalysisOwnedBy(userId, analysisId);
+      const a = await fetchAnalysisOwnedBy(userId, analysisId);
+      analyses = [a];
     } catch (err) {
       const message = err instanceof Error ? err.message : "Analyse inaccessible.";
       return NextResponse.json({ error: message }, { status: 403 });
     }
+  } else if (resolvedCompanyId) {
+    analyses = await loadAnalysesForSource(
+      userId,
+      resolvedCompanyId,
+      activeAccountingSource,
+      activeFecFolderName
+    );
   } else {
-    analysis = await fetchLatestAnalysisForUser(userId, resolvedCompanyId);
+    const latest = await fetchLatestAnalysisForUser(userId, resolvedCompanyId);
+    analyses = latest ? [latest] : [];
   }
+  // Compat : on conserve aussi `analysis` (premier élément) pour les
+  // appelants legacy de buildSystemPrompt (tests). Le prompt préfère
+  // toujours `analyses` quand il est non vide.
+  const analysis: AnalysisRecord | null = analyses[0] ?? null;
 
-  // ── Historique éventuel ─────────────────────────────────────────────
+  // ── Historique éventuel — fenêtre glissante (Phase A coûts API) ──────
+  // Cf. AUDIT_COUTS_API.md §5 Phase A. Avant : on renvoyait TOUS les
+  // messages précédents (jusqu'à 100, MAX_MESSAGES_PER_CONVERSATION),
+  // multipliant les tokens d'entrée à chaque tour. Désormais on ne garde
+  // que les 20 derniers messages (10 paires Q/R) : suffisant pour la
+  // continuité conversationnelle, sans payer un multiplicateur de tokens
+  // sur les threads longs. Le contexte de données (analyses, KPI) est
+  // injecté dans `system` à chaque tour via promptBuilder, donc tronquer
+  // les très vieux messages ne fait PAS perdre les chiffres — juste les
+  // anciens échanges. Gain attendu : -40 à -80 % sur les threads longs.
+  const HISTORY_WINDOW = 20;
   let history: { role: "user" | "assistant"; content: string; timestamp: number }[] = [];
   if (conversationId) {
     const existing = await getConversation(userId, conversationId);
@@ -174,7 +242,7 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       );
     }
-    history = existing.messages;
+    history = existing.messages.slice(-HISTORY_WINDOW);
   }
 
   // ── Appel IA en streaming SSE ───────────────────────────────────────
@@ -211,6 +279,7 @@ export async function POST(request: NextRequest) {
           kpiId,
           kpiValue,
           analysis,
+          analyses,
           userLevel,
           history,
         })) {
@@ -335,5 +404,61 @@ async function fetchLatestAnalysisForUser(
   } catch (err) {
     console.error("[ai/ask] fetchLatestAnalysisForUser FAILED", err);
     return null;
+  }
+}
+
+/**
+ * Phase 0 IA — charge TOUTES les analyses d'une Company puis applique
+ * `filterAnalysesBySource` (le même filtre que la Synthèse via
+ * `lib/source/resolveSourceAnalyses.ts`).
+ *
+ * Garantit que le bot voit EXACTEMENT le même jeu d'analyses que la
+ * Synthèse pour la même entité + même source active. Trié `fiscalYear desc`
+ * pour que `analyses[0]` soit l'exercice le plus récent (référence pour
+ * `<entreprise>` dans le prompt).
+ *
+ * Si aucune source n'est fournie, on retombe sur un mode dégradé
+ * "toutes analyses de la company" (rétro-compat). En pratique, le front
+ * envoie toujours la source côté ChatClient depuis ce fix.
+ *
+ * Sécurité : la company est déjà validée par `resolveCompanyContext`
+ * (mode explicit avec `requireCompanyAccess`). On filtre côté Firestore
+ * par `companyId` (jamais par userId seul), donc aucun risque de fuite.
+ */
+async function loadAnalysesForSource(
+  userId: string,
+  companyId: string,
+  source: AccountingSource | null,
+  fecFolderName: string | null
+): Promise<AnalysisRecord[]> {
+  try {
+    const snap = await getFirebaseAdminFirestore()
+      .collection("analyses")
+      .where("companyId", "==", companyId)
+      .get();
+    if (snap.empty) {
+      console.log("[ai/ask] no analysis found for company", { userId, companyId });
+      return [];
+    }
+    const all: AnalysisRecord[] = snap.docs.map((d) => ({
+      ...(d.data() as AnalysisRecord),
+      id: d.id,
+    }));
+    const filtered = source ? filterAnalysesBySource(all, source, fecFolderName) : all;
+    // Tri fiscalYear desc (puis createdAt desc en tie-break) → analyses[0]
+    // = exercice le plus récent.
+    filtered.sort((a, b) => {
+      const ya = typeof a.fiscalYear === "number" ? a.fiscalYear : -Infinity;
+      const yb = typeof b.fiscalYear === "number" ? b.fiscalYear : -Infinity;
+      if (ya !== yb) return yb - ya;
+      return String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? ""));
+    });
+    console.log(
+      `[ai/ask] loaded ${filtered.length}/${all.length} analyses for company=${companyId} source=${source ?? "<none>"} folder=${fecFolderName ?? "<none>"}`
+    );
+    return filtered;
+  } catch (err) {
+    console.error("[ai/ask] loadAnalysesForSource FAILED", err);
+    return [];
   }
 }
