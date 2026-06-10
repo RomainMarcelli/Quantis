@@ -75,9 +75,18 @@ export function AddCompanyView() {
   async function handleOAuth(source: DataSource): Promise<void> {
     setBusy(true);
     setError(null);
+    // Ouvre l'onglet AVANT tout await (popup blocker) — Vyzor reste sur
+    // cet écran, Pennylane s'affiche dans un nouvel onglet qui se fermera
+    // tout seul après le callback.
+    const popup = window.open("about:blank", "_blank");
+    if (!popup) {
+      setError(
+        "Le navigateur a bloqué l'ouverture de l'onglet Pennylane. Autorisez les popups et réessayez.",
+      );
+      setBusy(false);
+      return;
+    }
     try {
-      // À ce stade, seul Pennylane Firm est câblé. Les autres providers
-      // OAuth pointeront vers leur propre authorize-url quand dispo.
       if (source.provider !== "pennylane_firm") {
         throw new Error(`OAuth ${source.name} non encore câblé. Contactez le support.`);
       }
@@ -88,8 +97,14 @@ export function AddCompanyView() {
       });
       if (!res.ok) throw new Error("Échec de l'init OAuth.");
       const { authorizeUrl } = (await res.json()) as { authorizeUrl: string };
-      window.location.href = authorizeUrl;
+      if (!popup.closed) {
+        try { popup.opener = null; } catch { /* cross-origin once redirected */ }
+        popup.location.href = authorizeUrl;
+      }
+      // Vyzor reste sur la page courante — pas de redirection ici.
+      setBusy(false);
     } catch (err) {
+      popup.close();
       setError(err instanceof Error ? err.message : "Erreur OAuth.");
       setBusy(false);
     }

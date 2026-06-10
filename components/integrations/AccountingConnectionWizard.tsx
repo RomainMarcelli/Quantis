@@ -712,10 +712,22 @@ function PennylaneStep({
     );
   }
 
-  // ── Démarre un flow OAuth (firm | company) → redirige vers Pennylane ──
+  // ── Démarre un flow OAuth (firm | company) → ouvre Pennylane dans un
+  //     nouvel onglet. Vyzor reste en place. L'onglet pop-up se ferme
+  //     tout seul au retour du callback (cf. DocumentsView gère le
+  //     ?pennylane_oauth=success et fait window.close() si opener).
   async function startOAuth(kind: "firm" | "company") {
     setError(null);
     setBusy(true);
+    // Pop-up ouvert AVANT le premier await (sinon les bloqueurs frappent).
+    const popup = window.open("about:blank", "_blank");
+    if (!popup) {
+      setError(
+        "Le navigateur a bloqué l'ouverture de l'onglet Pennylane. Autorisez les popups et réessayez.",
+      );
+      setBusy(false);
+      return;
+    }
     try {
       const idToken = await firebaseAuthGateway.getIdToken();
       if (!idToken) throw new Error("Session expirée — reconnectez-vous.");
@@ -735,11 +747,13 @@ function PennylaneStep({
       const data = await res.json();
       if (!res.ok) throw new Error(extractError(data, "Initialisation OAuth échouée"));
       const { authorizeUrl } = data as { authorizeUrl: string };
-      // Redirection navigateur vers Pennylane. Au retour, le callback
-      // (/api/integrations/pennylane/callback) crée la connexion puis
-      // redirige vers /documents?pennylane_oauth=success&kind=...
-      window.location.href = authorizeUrl;
+      if (!popup.closed) {
+        try { popup.opener = null; } catch { /* cross-origin once redirected */ }
+        popup.location.href = authorizeUrl;
+      }
+      setBusy(false);
     } catch (err) {
+      popup.close();
       setError(err instanceof Error ? err.message : "Erreur inconnue");
       setBusy(false);
     }

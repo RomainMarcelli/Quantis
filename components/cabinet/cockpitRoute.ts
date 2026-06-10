@@ -19,6 +19,7 @@ export const COCKPIT_ROUTE_PREFIXES: ReadonlyArray<string> = [
   "/etats-financiers",
   "/assistant-ia",
   "/upload",
+  "/budget",
   "/settings",
   "/account",
 ];

@@ -55,6 +55,10 @@ import { ExportSyntheseButton } from "@/components/synthese/ExportSyntheseButton
 import { TemporalityBar } from "@/components/temporality/TemporalityBar";
 import { StaticYearBar } from "@/components/temporality/StaticYearBar";
 import { ComparisonModeToggle } from "@/components/kpi/ComparisonModeToggle";
+import { ComparisonReferenceToggle } from "@/components/kpi/ComparisonReferenceToggle";
+import { useComparisonReference } from "@/lib/kpi/comparisonReferenceStore";
+import { resolveReferenceKpis } from "@/lib/kpi/resolveReferenceKpis";
+import { useBudget } from "@/hooks/useBudget";
 import { useTemporality } from "@/lib/temporality/temporalityContext";
 import { recomputeKpisForPeriod } from "@/lib/temporality/recomputeKpisForPeriod";
 import { computePreviousPeriod } from "@/lib/temporality/computePreviousPeriod";
@@ -250,10 +254,31 @@ export function SyntheseView() {
     ).kpis;
   }, [analysisPair.current, temporality.periodStart, temporality.periodEnd]);
 
+  // FEAT_BUDGET_VS_ACTUAL — charge le budget de l'exercice courant et
+  // résout la référence affichée (N-1 ou Budget) selon le toggle utilisateur.
+  // Fallback silencieux sur N-1 si le mode = "budget" mais aucun budget
+  // n'est importé pour l'année.
+  const { reference: comparisonReference } = useComparisonReference();
+  const { budgetKpis } = useBudget(
+    effectiveCompanyId,
+    analysisPair.current?.fiscalYear ?? null,
+  );
+  const resolvedReference = useMemo(
+    () =>
+      resolveReferenceKpis({
+        mode: comparisonReference,
+        previousKpis: previousKpis ?? analysisPair.previous?.kpis ?? null,
+        budgetKpis,
+      }),
+    [comparisonReference, previousKpis, analysisPair.previous, budgetKpis],
+  );
+
   const synthese = useMemo(() => {
     if (!analysisPair.current || !effective) return null;
-    return buildSyntheseViewModel(effective.kpis, analysisPair.previous?.kpis ?? null, sector);
-  }, [analysisPair, effective, sector]);
+    // Le ViewModel reçoit la RÉFÉRENCE RÉSOLUE (peut être budget OU N-1) —
+    // c'est la même primitive `computePeriodComparison` qui consomme derrière.
+    return buildSyntheseViewModel(effective.kpis, resolvedReference.kpis, sector);
+  }, [analysisPair, effective, sector, resolvedReference]);
 
   useEffect(() => {
     if (!pendingSearchTarget) {
@@ -331,6 +356,7 @@ export function SyntheseView() {
   // temporalité — il pilote l'affichage de l'évolution N-1 sur toutes les
   // cartes KPI de la page. Visible uniquement quand une analyse est active
   // (sinon il n'y a rien à comparer).
+  const budgetAvailableForYear = budgetKpis !== null;
   const headerTemporalityBar = showTemporalityBar ? (
     <div className="flex flex-wrap items-center gap-3">
       <TemporalityBar
@@ -338,6 +364,7 @@ export function SyntheseView() {
         daysInPeriod={null}
         flat
       />
+      <ComparisonReferenceToggle budgetAvailable={budgetAvailableForYear} />
       <ComparisonModeToggle />
     </div>
   ) : analysisPair.current && yearOptions.length > 0 ? (
@@ -347,6 +374,7 @@ export function SyntheseView() {
         value={selectedYearValue}
         onChange={setSelectedYearValue}
       />
+      <ComparisonReferenceToggle budgetAvailable={budgetAvailableForYear} />
       <ComparisonModeToggle />
     </div>
   ) : null;
@@ -499,7 +527,7 @@ export function SyntheseView() {
               parserVersion={analysisPair.current.parserVersion}
               sourceMetadata={analysisPair.current.sourceMetadata ?? null}
               currentKpis={effective?.kpis ?? null}
-              previousKpis={previousKpis}
+              previousKpis={resolvedReference.kpis}
               analyses={allAnalyses}
               currentAnalysis={analysisPair.current}
               activeBankingSource={activeBankingSource}

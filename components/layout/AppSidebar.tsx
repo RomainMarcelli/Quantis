@@ -29,6 +29,7 @@ import {
   Plus,
   Receipt,
   Sparkles,
+  Target,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -50,6 +51,7 @@ export type SidebarRoute =
   | "etats-financiers"
   | "documents"
   | "assistant-ia"
+  | "budget"
   | "cabinet-portefeuille";
 
 type NavItem = {
@@ -73,6 +75,8 @@ const PRIMARY_NAV: NavItem[] = [
   { id: "assistant-ia", label: "Assistant IA", icon: Bot, href: "/assistant-ia" },
   { id: "etats-financiers", label: "États financiers", icon: Receipt, href: "/etats-financiers" },
   { id: "documents", label: "Documents", icon: FileText, href: "/documents" },
+  // FEAT_BUDGET_VS_ACTUAL — page d'import du budget prévisionnel.
+  { id: "budget", label: "Budget", icon: Target, href: "/budget/import" },
   // ─── Items firm_member uniquement ────────────────────────────────────
   { id: "cabinet-portefeuille", label: "Portefeuille", icon: Briefcase, href: "/cabinet/portefeuille", onlyFor: "firm_member" },
 ];

@@ -9,6 +9,7 @@ import { TemporalityProvider } from "@/lib/temporality/temporalityContext";
 import { ActiveCompanyProvider } from "@/lib/stores/activeCompanyStore";
 import { MobileNavProvider } from "@/lib/stores/mobileNavStore";
 import { ComparisonModeProvider } from "@/lib/kpi/comparisonModeStore";
+import { ComparisonReferenceProvider } from "@/lib/kpi/comparisonReferenceStore";
 import "./globals.css";
 
 const inter = Inter({
@@ -49,10 +50,12 @@ export default function RootLayout({
             <TemporalityProvider>
               <ActiveCompanyProvider>
                 <ComparisonModeProvider>
-                  <MobileNavProvider>
-                    <ScrollRevealInitializer />
-                    {children}
-                  </MobileNavProvider>
+                  <ComparisonReferenceProvider>
+                    <MobileNavProvider>
+                      <ScrollRevealInitializer />
+                      {children}
+                    </MobileNavProvider>
+                  </ComparisonReferenceProvider>
                 </ComparisonModeProvider>
               </ActiveCompanyProvider>
             </TemporalityProvider>

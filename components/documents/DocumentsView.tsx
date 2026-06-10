@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import {
   FileText,
   Folder,
+  Landmark,
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
@@ -16,6 +17,9 @@ import {
 import { FeedbackToast } from "@/components/ui/FeedbackToast";
 import { FolderTabs } from "@/components/documents/FolderTabs";
 import { AnalysisCardGrid } from "@/components/documents/AnalysisCardGrid";
+import { BudgetCardGrid } from "@/components/documents/BudgetCardGrid";
+import { useBudgetsForCompany } from "@/hooks/useBudgetsForCompany";
+import { deleteBudget } from "@/services/budget/budgetStore";
 import { EmptyFolderState } from "@/components/documents/EmptyFolderState";
 import { FolderDialog } from "@/components/documents/FolderDialog";
 import { ConfirmDialog } from "@/components/documents/ConfirmDialog";
@@ -98,6 +102,9 @@ export function DocumentsView() {
   const [activeFolder, setActiveFolder] = useState(DEFAULT_FOLDER_NAME);
   const [dialog, setDialog] = useState<FolderDialogState>({ isOpen: false, mode: "create", targetName: "" });
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteFolderConfirm>({ isOpen: false, folderName: "", analysisCount: 0 });
+  // Confirmation pour la déconnexion Bridge (remplace l'ancien window.confirm
+  // qui n'était pas dans la DA). Utilise ConfirmDialog en mode destructive.
+  const [bridgeDisconnectOpen, setBridgeDisconnectOpen] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => readSidebarCollapsedPreference());
 
   // Connexions actives — utilisées pour calculer l'état de chaque tuile
@@ -149,6 +156,19 @@ export function DocumentsView() {
     setActiveAccountingSource,
     setActiveBankingSource,
   } = useActiveDataSource({ companyId: activeCompanyId });
+
+  // FIX_BUDGET_TOGGLE_DOCS_NAV_CONFIRM (C2) — budgets prévisionnels importés
+  // pour l'entreprise active, listés à part avec un badge distinctif.
+  const { budgets, reload: reloadBudgets } = useBudgetsForCompany(activeCompanyId);
+
+  async function handleDeleteBudget(fiscalYear: number) {
+    if (!activeCompanyId) return;
+    try {
+      await deleteBudget(activeCompanyId, fiscalYear);
+    } finally {
+      void reloadBudgets();
+    }
+  }
 
   // Auto-collapse du switcher dès que la source active change
   // (l'utilisateur a basculé sur une nouvelle source → on cache la grille
@@ -237,6 +257,50 @@ export function DocumentsView() {
     void loadData();
   }, [loadData]);
 
+  // Quand l'utilisateur revient sur cet onglet après être passé par le
+  // widget OAuth (Bridge / Pennylane) ouvert en pop-up, on rafraîchit
+  // immédiatement le statut Bridge + la liste des connexions comptables :
+  // l'onglet pop-up s'est fermé après sync, mais l'onglet d'origine ne
+  // sait pas encore que l'état a changé tant qu'il n'a pas refetch.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      void bridgeStatus.refresh();
+      void loadData();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [bridgeStatus, loadData]);
+
+  // Retour OAuth Pennylane dans un pop-up : on ferme l'onglet dès qu'on
+  // détecte le succès, SANS attendre la résolution de activeCompanyId
+  // (qui ne survient pas pour kind=firm et qui peut racer pour company).
+  // Le sync scopé est lancé par l'effet ci-dessous quand il peut ;
+  // l'essentiel est que l'utilisateur retourne sur son onglet Vyzor.
+  // L'onglet d'origine détecte le focus retour (visibilitychange) et
+  // rafraîchit ses connexions / statut Bridge.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("pennylane_oauth") !== "success") return;
+    let opener: Window | null = null;
+    try {
+      opener = window.opener;
+    } catch {
+      opener = null;
+    }
+    if (!opener || opener.closed) return;
+    // Délai court : laisse à l'effet de sync ci-dessous une chance de
+    // partir (sa fetch est `fire-and-forget`, pas besoin d'attendre la
+    // réponse pour fermer).
+    const timer = setTimeout(() => window.close(), 2000);
+    return () => clearTimeout(timer);
+  }, []);
+
   // Retour OAuth Pennylane Company (?pennylane_oauth=success&connection_id=...) :
   // la connexion a été rattachée à CE dossier par le callback. On active la
   // source + on lance une sync scopée (companyId requis : un cabinet n'OWN pas
@@ -268,6 +332,9 @@ export function DocumentsView() {
       } catch {
         /* best-effort : la connexion est créée, l'user peut sync manuellement */
       }
+      // Note : la fermeture du pop-up est gérée par l'effet dédié au-dessus,
+      // qui se déclenche dès la détection du param ?pennylane_oauth=success
+      // sans dépendre de la résolution de activeCompanyId (cas kind=firm).
     })();
   }, [activeCompanyId, setActiveAccountingSource, loadData]);
 
@@ -491,16 +558,81 @@ export function DocumentsView() {
 
   // ─── Bridge actions (utilise les endpoints existants) ─────────────────
   async function handleBridgeConnect() {
+    setSyncToast(null);
+    // On ouvre l'onglet IMMÉDIATEMENT (avant tout `await`) pour rester dans
+    // le périmètre du "user activation" du navigateur — sinon les popups
+    // bloqueurs nous arrêtent. On y poussera l'URL Bridge dès qu'on l'aura.
+    const popup = window.open("about:blank", "_blank");
+    if (!popup) {
+      setSyncToast({
+        type: "error",
+        message:
+          "Le navigateur a bloqué l'ouverture de l'onglet Bridge. Autorisez les popups pour Vyzor et réessayez.",
+      });
+      return;
+    }
     const idToken = await firebaseAuthGateway.getIdToken();
-    if (!idToken) return;
-    const res = await fetch("/api/integrations/bridge/connect", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    const data = (await res.json().catch(() => ({}))) as { redirectUrl?: string };
-    if (data.redirectUrl) {
-      window.location.href = data.redirectUrl;
+    if (!idToken) {
+      popup.close();
+      setSyncToast({
+        type: "error",
+        message: "Session expirée — reconnectez-vous pour connecter Bridge.",
+      });
+      return;
+    }
+    const userEmail = user?.email ?? "";
+    if (!userEmail) {
+      popup.close();
+      setSyncToast({
+        type: "error",
+        message:
+          "Aucun email associé à votre compte — impossible d'initier la connexion Bridge.",
+      });
+      return;
+    }
+    try {
+      const res = await fetch("/api/integrations/bridge/connect", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ userEmail }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        connectUrl?: string;
+        error?: string;
+        detail?: string;
+      };
+      if (!res.ok || !data.connectUrl) {
+        popup.close();
+        setSyncToast({
+          type: "error",
+          message:
+            data.error ??
+            data.detail ??
+            `Impossible de démarrer la connexion Bridge (HTTP ${res.status}).`,
+        });
+        return;
+      }
+      // Coupe le lien `opener` pour éviter le reverse tabnabbing (sécurité)
+      // puis pousse l'URL Bridge dans le nouvel onglet. La page de callback
+      // (/integrations/bridge/callback) déclenche le sync et se ferme
+      // toute seule à la fin pour ramener l'utilisateur ici.
+      if (!popup.closed) {
+        try {
+          popup.opener = null;
+        } catch {
+          /* certains navigateurs interdisent l'écriture cross-origin — ok */
+        }
+        popup.location.href = data.connectUrl;
+      }
+    } catch (err) {
+      popup.close();
+      setSyncToast({
+        type: "error",
+        message:
+          err instanceof Error
+            ? `Erreur réseau Bridge : ${err.message}`
+            : "Erreur réseau lors de la connexion Bridge.",
+      });
     }
   }
 
@@ -520,8 +652,14 @@ export function DocumentsView() {
     }
   }
 
-  async function handleBridgeDisconnect() {
-    if (!confirm("Déconnecter Bridge ? Les comptes synchronisés seront supprimés.")) return;
+  // Ouvre la modale de confirmation. La déconnexion réelle se passe dans
+  // `confirmBridgeDisconnect` (appelée par ConfirmDialog → onConfirm).
+  function handleBridgeDisconnect() {
+    setBridgeDisconnectOpen(true);
+  }
+
+  async function confirmBridgeDisconnect() {
+    setBridgeDisconnectOpen(false);
     const idToken = await firebaseAuthGateway.getIdToken();
     if (!idToken) return;
     setBridgeBusy((s) => ({ ...s, disconnecting: true }));
@@ -775,7 +913,7 @@ export function DocumentsView() {
                   <SourceTile
                     name="Bridge"
                     subtitle="Open Banking PSD2"
-                    logo={<TileLogo src="/images/integrations/bridge.svg" alt="Bridge" fallback="🏦" />}
+                    logo={<TileLogo src="/images/Logo/bridgeapi_io_logo.jpg" alt="Bridge" fallback={<Landmark className="h-5 w-5" style={{ color: "var(--app-brand-gold-deep)" }} aria-hidden />} />}
                     state="disconnected"
                     onClick={handleBankingTileClick}
                   />
@@ -863,6 +1001,23 @@ export function DocumentsView() {
               />
             )}
           </SourceBlock>
+
+          {/* ─── BLOC 4 — Budgets prévisionnels (FEAT_BUDGET_VS_ACTUAL) ─
+              Visible UNIQUEMENT si l'entreprise active a au moins un budget
+              importé. Distinct des analyses comptables (icône Target +
+              badge "Budget" en or). Actions : voir/modifier (→ /budget/import)
+              et supprimer. */}
+          {budgets.length > 0 ? (
+            <SourceBlock
+              title="Budgets prévisionnels"
+              subtitle="Budgets importés pour cette entreprise — un par exercice. Cliquez pour modifier ou supprimer."
+            >
+              <BudgetCardGrid
+                budgets={budgets}
+                onDelete={(year) => void handleDeleteBudget(year)}
+              />
+            </SourceBlock>
+          ) : null}
         </div>
       </div>
 
@@ -889,6 +1044,17 @@ export function DocumentsView() {
         destructive
         onConfirm={() => void confirmDeleteFolder()}
         onCancel={() => setDeleteConfirm({ isOpen: false, folderName: "", analysisCount: 0 })}
+      />
+
+      <ConfirmDialog
+        isOpen={bridgeDisconnectOpen}
+        title="Déconnecter Bridge ?"
+        message="Vos comptes et transactions synchronisés via Bridge seront supprimés de Vyzor. La connexion à votre banque sera révoquée — vous devrez relancer la connexion Open Banking pour les retrouver."
+        confirmLabel="Déconnecter"
+        cancelLabel="Annuler"
+        destructive
+        onConfirm={() => void confirmBridgeDisconnect()}
+        onCancel={() => setBridgeDisconnectOpen(false)}
       />
 
       {/* Modal wizard de connexion (ouverte au clic sur tuile non connectée).
@@ -1131,11 +1297,11 @@ function TileLogo({
 }: {
   src: string;
   alt: string;
-  fallback?: string;
+  fallback?: React.ReactNode;
 }) {
   const [errored, setErrored] = useState(false);
   if (errored && fallback) {
-    return <span className="text-lg">{fallback}</span>;
+    return <span className="flex h-6 w-6 items-center justify-center">{fallback}</span>;
   }
   return (
     // eslint-disable-next-line @next/next/no-img-element -- logos hostés en static, pas besoin de next/image
