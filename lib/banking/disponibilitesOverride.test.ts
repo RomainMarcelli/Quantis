@@ -96,4 +96,41 @@ describe("computeShowTresorerie", () => {
     });
     expect(visible).toBe(false);
   });
+
+  // ── Volet B FEAT_CASH_FLOW_TFT — feature flag Bridge (BRIDGE_VISIBLE) ─
+  it("masque l'onglet quand bridgeFeatureEnabled=false même si toggle ON et Bridge connecté", () => {
+    // BRIDGE_VISIBLE=false (défaut MVP Phase 1) : la page Trésorerie reste
+    // masquée même pour une session legacy qui aurait gardé Bridge comme
+    // source active. C'est le filet de sécurité côté front.
+    const visible = computeShowTresorerie({
+      activeBankingSource: "bridge",
+      bridgeConnected: true,
+      hasBankingSummary: true,
+      bridgeFeatureEnabled: false,
+    });
+    expect(visible).toBe(false);
+  });
+
+  it("affiche l'onglet quand bridgeFeatureEnabled=true + toggle ON + Bridge connecté", () => {
+    // BRIDGE_VISIBLE=true (preview / accès beta négocié) : la règle d'avant
+    // s'applique normalement.
+    const visible = computeShowTresorerie({
+      activeBankingSource: "bridge",
+      bridgeConnected: true,
+      hasBankingSummary: false,
+      bridgeFeatureEnabled: true,
+    });
+    expect(visible).toBe(true);
+  });
+
+  it("bridgeFeatureEnabled défaut=true → comportement legacy préservé sans param explicite", () => {
+    // Les call-sites qui ne passent pas bridgeFeatureEnabled continuent de
+    // fonctionner comme avant (régression sur les autres tests du fichier).
+    const visible = computeShowTresorerie({
+      activeBankingSource: "bridge",
+      bridgeConnected: true,
+      hasBankingSummary: false,
+    });
+    expect(visible).toBe(true);
+  });
 });

@@ -99,6 +99,7 @@ import {
 } from "@/components/dashboard/DashboardReportModal";
 import { useBridgeStatus } from "@/lib/banking/useBridgeStatus";
 import { computeShowTresorerie } from "@/lib/banking/disponibilitesOverride";
+import { useConnectorVisibility } from "@/lib/hooks/useConnectorVisibility";
 
 type AnalysisDetailViewProps = {
   analysisId?: string;
@@ -338,10 +339,18 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
   // bankingSummary historique attaché à une analyse passée n'est plus
   // exploité quand l'utilisateur a désactivé sa source banque (cf. brief
   // data-sources : "désactiver Bridge masque l'onglet Trésorerie").
+  //
+  // FEAT_CASH_FLOW_TFT (Volet B) — la page Trésorerie Bridge est aussi gatée
+  // par le feature flag `BRIDGE_VISIBLE` côté serveur. Tant que l'accès beta
+  // Bridge n'est pas négocié, le flag reste à false et la page reste masquée
+  // même pour une session legacy. Pour activer : `BRIDGE_VISIBLE=true` dans
+  // l'env serveur (Vercel / .env) — cf. services/integrations/connectorVisibility.ts.
+  const connectorVisibility = useConnectorVisibility();
   const showTresorerie = computeShowTresorerie({
     activeBankingSource,
     bridgeConnected: Boolean(bridgeStatus.status?.connected),
     hasBankingSummary: bankingSummary !== null,
+    bridgeFeatureEnabled: connectorVisibility.isVisible("bridge"),
   });
 
   // Sync currentFolder local avec l'éventuel folder FEC actif.
