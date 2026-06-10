@@ -18,10 +18,12 @@ describe("CashFlowStatementTable — DA et accessibilité", () => {
     expect(SOURCE).toContain("--app-card-bg-rgb");
     expect(SOURCE).toContain("--app-border");
     expect(SOURCE).toContain("--app-text-primary");
-    expect(SOURCE).toContain("--app-brand-gold-deep");
+    // REDESIGN §2 — l'accent or des sous-totaux a été remplacé par un code
+    // couleur sémantique (success/danger/tertiary) qui dit le SENS du flux.
     expect(SOURCE).toContain("--app-success");
     expect(SOURCE).toContain("--app-warning");
     expect(SOURCE).toContain("--app-danger");
+    expect(SOURCE).toContain("--app-text-tertiary");
   });
 
   it("icônes lucide-react uniquement (pas d'emoji)", () => {
@@ -56,5 +58,27 @@ describe("CashFlowStatementTable — DA et accessibilité", () => {
 
   it("signale les lignes partielles via data-tft-unavailable", () => {
     expect(SOURCE).toContain("data-tft-unavailable");
+  });
+
+  // ── REDESIGN_ETATS_FINANCIERS §2 — hiérarchie visuelle + indicateurs ───
+  it("regroupe les postes non disponibles dans un bloc dédié (UnavailableLinesGroup)", () => {
+    expect(SOURCE).toContain("UnavailableLinesGroup");
+    expect(SOURCE).toContain("data-tft-unavailable-group");
+  });
+
+  it("expose un toggle drill-down sur chaque section (aria-expanded)", () => {
+    expect(SOURCE).toContain("aria-expanded={expanded}");
+    expect(SOURCE).toContain('aria-controls={`tft-detail-${section.id}`}');
+  });
+
+  it("utilise des indicateurs de flux (ArrowDownToLine = cash IN, ArrowUpFromLine = cash OUT)", () => {
+    expect(SOURCE).toContain("ArrowDownToLine");
+    expect(SOURCE).toContain("ArrowUpFromLine");
+  });
+
+  it("bloc contrôle final présente sumRubriques + Δtrésorerie + écart en BigNumberBox", () => {
+    expect(SOURCE).toContain("BigNumberBox");
+    expect(SOURCE).toContain("Somme des 3 rubriques");
+    expect(SOURCE).toContain("Écart");
   });
 });

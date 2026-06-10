@@ -90,19 +90,75 @@ describe("runQualityChecks — cohérence du passif et de l'actif", () => {
     expect(report.anomalies.find((a) => a.id === "passif-breakdown-mismatch")).toBeUndefined();
   });
 
-  it("décomposition passif ≠ total_passif → anomalie ERROR", () => {
+  // FIX_QUALITY_PASSIF_FALSE_POSITIVE — discrimination SHORT vs OVER
+  it("breakdown < total_passif (sous-comptage) → info 'décomposition partielle' (pas error)", () => {
+    // Ce scénario imite un fichier dont les sous-postes ne couvrent qu'une
+    // partie de total_passif (cas ATLANTIQUE pré-fix : sumAvailable rate
+    // autres_dettes, PCA, etc.). Anti-faux-positif : on ne crie plus.
     const report = runQualityChecks(
       ctx({
         total_passif: 1_580_000,
         total_cp: 940_000,
-        total_dettes: 100_000, // somme = 1 040 000 ≠ 1 580 000
+        total_dettes: 100_000, // somme = 1 040 000 < 1 580 000
         total_actif: 1_580_000,
+        total_prod_expl: 2_140_000,
+        res_net: 268_000,
+      }),
+    );
+    expect(
+      report.anomalies.find((a) => a.id === "passif-breakdown-mismatch"),
+    ).toBeUndefined();
+    const partial = report.anomalies.find((a) => a.id === "passif-breakdown-partial");
+    expect(partial?.severity).toBe("info");
+  });
+
+  it("breakdown > total_passif (sur-comptage) → error 'décomposition incohérente'", () => {
+    // VRAI cas d'erreur : total_passif sous-estimé ou double-comptage des
+    // dettes. On le signale toujours (le brief : "ne casse pas le vrai cas").
+    const report = runQualityChecks(
+      ctx({
+        total_passif: 1_000_000,
+        total_cp: 940_000,
+        total_dettes: 600_000, // somme = 1 540 000 > 1 000 000 (sur-comptage 54%)
+        total_actif: 1_000_000,
         total_prod_expl: 2_140_000,
         res_net: 268_000,
       }),
     );
     const a = report.anomalies.find((a) => a.id === "passif-breakdown-mismatch");
     expect(a?.severity).toBe("error");
+  });
+
+  // FIX_QUALITY_PASSIF_FALSE_POSITIVE — preuve ATLANTIQUE 2026
+  it("ATLANTIQUE 2026 (cp 1.5M + prov 110k + dettes 1.39M = passif 3M) → fiabilité 100 %", () => {
+    const report = runQualityChecks(
+      ctx({
+        total_actif: 3_000_000,
+        total_passif: 3_000_000,
+        total_cp: 1_500_000,
+        total_prov: 110_000,
+        total_dettes: 1_390_000,
+        // sous-postes individuels présents aussi (cas fichier détaillé)
+        emprunts: 720_000,
+        fournisseurs: 480_000,
+        autres_dettes: 190_000,
+        capital: 500_000,
+        total_prod_expl: 3_500_000,
+        res_net: 280_000,
+      }),
+    );
+    expect(
+      report.anomalies.find((a) => a.id === "passif-breakdown-mismatch"),
+    ).toBeUndefined();
+    expect(
+      report.anomalies.find((a) => a.id === "passif-breakdown-partial"),
+    ).toBeUndefined();
+    expect(
+      report.anomalies.find((a) => a.id === "balance-unbalanced"),
+    ).toBeUndefined();
+    // Score 100 % hors les `skipped` (penalty 0)
+    expect(report.score).toBe(100);
+    expect(report.overall).toBe("ok");
   });
 
   it("lumped intégral (aucun sous-poste) → pas d'anomalie de breakdown (skip)", () => {

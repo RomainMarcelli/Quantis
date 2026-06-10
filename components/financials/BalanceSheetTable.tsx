@@ -236,34 +236,41 @@ function BalanceColumn({
           })}
         </tbody>
         <tfoot>
+          {/* REDESIGN §3 — la ligne TOTAL est le héros visuel : fond doré
+              renforcé, libellé et montant en gras + taille text-sm pour
+              vraiment ressortir. Harmonisé avec les héros du TFT. */}
           <tr
             style={{
-              borderTop: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
-              backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 6%)",
+              borderTop: "2px solid rgb(var(--app-brand-gold-deep-rgb) / 55%)",
+              backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 10%)",
             }}
+            data-balance-total={title.toLowerCase()}
           >
             <th
               scope="row"
-              className="py-2 pr-3 text-left text-xs"
-              style={{ color: "var(--app-brand-gold-deep)", fontWeight: 600 }}
+              className="py-2.5 pr-3 text-left text-sm"
+              style={{ color: "var(--app-brand-gold-deep)", fontWeight: 700 }}
             >
               Total {title.toLowerCase()}
             </th>
             <td
-              className="py-2 px-2 text-right font-mono tabular-nums text-xs"
-              style={{ color: "var(--app-brand-gold-deep)", fontWeight: 600 }}
+              className="py-2.5 px-2 text-right font-mono tabular-nums text-sm"
+              style={{
+                color: total === null ? "var(--app-text-tertiary)" : "var(--app-brand-gold-deep)",
+                fontWeight: 700,
+              }}
             >
               {formatAmount(total)}
             </td>
             {hasOpening ? (
               <>
                 <td
-                  className="py-2 px-2 text-right font-mono tabular-nums text-xs"
-                  style={{ color: "var(--app-text-secondary)" }}
+                  className="py-2.5 px-2 text-right font-mono tabular-nums text-xs"
+                  style={{ color: openingTotal === null ? "var(--app-text-tertiary)" : "var(--app-text-secondary)" }}
                 >
                   {formatAmount(openingTotal)}
                 </td>
-                <td className="py-2 pl-2 text-right">
+                <td className="py-2.5 pl-2 text-right">
                   <DeltaCell current={total} reference={openingTotal} />
                 </td>
               </>

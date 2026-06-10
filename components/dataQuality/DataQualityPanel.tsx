@@ -5,19 +5,33 @@
 // Présentation
 // ------------
 // - Badge global "Fiabilité X %" en évidence + statut (ok/warning/error).
+// - REPLIABLE (REDESIGN_ETATS_FINANCIERS §1) :
+//     * replié par défaut quand aucune anomalie bloquante (que des info /
+//       skipped, ou fiabilité 100 %) — on affiche juste la barre compacte ;
+//     * déplié par défaut si une anomalie error/warning existe — l'utilisateur
+//       voit le problème sans cliquer ;
+//     * choix utilisateur mémorisé en localStorage (clé namespacée), pattern
+//       aligné sur lib/kpi/comparisonModeStore.
 // - Liste des anomalies regroupées par sévérité (errors d'abord, puis
 //   warnings, puis info, puis skipped — informatif des contrôles non
 //   effectués faute de donnée).
 // - Tokens DA `--app-*`, tabular-nums pour les chiffres, touch ≥ 44 px sur
-//   les en-têtes cliquables, accessibilité (role="region" + aria-label).
+//   les en-têtes cliquables, accessibilité (role="region" + aria-label +
+//   aria-expanded sur le bouton de repli).
 // - prefers-reduced-motion respecté (aucune transition critique).
-//
-// Le composant est SANS état interne — il consomme directement un
-// QualityReport. La requête peut donc être lancée côté serveur ou en
-// useMemo côté client selon le besoin.
 "use client";
 
-import { AlertCircle, AlertTriangle, CircleAlert, CircleCheck, Info, MinusCircle } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  CircleAlert,
+  CircleCheck,
+  Info,
+  MinusCircle,
+} from "lucide-react";
 import type {
   QualityAnomaly,
   QualityReport,
@@ -31,12 +45,66 @@ type DataQualityPanelProps = {
   className?: string;
 };
 
+const STORAGE_KEY = "vyzor.dataQualityPanel.collapsed.v1";
+
+/** Repli par défaut : on n'embête pas l'utilisateur si rien de critique. */
+function defaultCollapsed(report: QualityReport): boolean {
+  if (report.counts.error > 0) return false;
+  if (report.counts.warning > 0) return false;
+  return true;
+}
+
+function readPersisted(): boolean | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw === "true") return true;
+    if (raw === "false") return false;
+  } catch {
+    /* best-effort */
+  }
+  return null;
+}
+
+function writePersisted(value: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, value ? "true" : "false");
+  } catch {
+    /* best-effort */
+  }
+}
+
 export function DataQualityPanel({
   report,
   title = "Contrôle qualité des données",
   className = "",
 }: DataQualityPanelProps) {
   const overallColor = OVERALL_COLOR[report.overall];
+
+  // Repli par défaut dépend du contenu ; on relit la pref user au mount
+  // (pattern aligné sur ComparisonModeProvider — évite mismatch SSR/CSR).
+  const [collapsed, setCollapsed] = useState<boolean>(() => defaultCollapsed(report));
+  useEffect(() => {
+    const persisted = readPersisted();
+    if (persisted !== null) setCollapsed(persisted);
+    // Quand le rapport change drastiquement (nouvelle analyse avec erreurs),
+    // on respecte quand même la dernière préférence user — qui choisit a
+    // toujours raison. Pas de reset auto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const toggle = useCallback(() => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      writePersisted(next);
+      return next;
+    });
+  }, []);
+
+  const hasAnomalies = report.anomalies.length > 0;
+  const headerId = "data-quality-panel-header";
+  const bodyId = "data-quality-panel-body";
 
   return (
     <section
@@ -49,25 +117,39 @@ export function DataQualityPanel({
         backdropFilter: "blur(24px)",
       }}
     >
-      <header
-        className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 sm:px-5"
-        style={{ borderColor: "var(--app-border)" }}
+      <button
+        id={headerId}
+        type="button"
+        onClick={toggle}
+        aria-expanded={!collapsed}
+        aria-controls={bodyId}
+        className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left motion-reduce:transition-none sm:px-5"
+        style={{
+          borderBottom: collapsed ? "none" : "1px solid var(--app-border)",
+          minHeight: 44,
+        }}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <OverallIcon overall={report.overall} />
-          <div>
+          <div className="min-w-0">
             <h2
               className="text-sm font-semibold tracking-wide"
               style={{ color: "var(--app-text-primary)" }}
             >
               {title}
             </h2>
-            <p
-              className="mt-0.5 text-[10px] uppercase tracking-wider"
-              style={{ color: "var(--app-text-tertiary)" }}
-            >
-              Contrôles déterministes — aucun ne bloque l'affichage du reporting
-            </p>
+            {/* Quand replié : on affiche un résumé compact des compteurs.
+                Quand déplié : on rappelle la nature des contrôles. */}
+            {collapsed ? (
+              <CollapsedSummary report={report} />
+            ) : (
+              <p
+                className="mt-0.5 text-[10px] uppercase tracking-wider"
+                style={{ color: "var(--app-text-tertiary)" }}
+              >
+                Contrôles déterministes — aucun ne bloque l'affichage du reporting
+              </p>
+            )}
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -84,23 +166,40 @@ export function DataQualityPanel({
           >
             Fiabilité : {report.score} %
           </span>
+          <span
+            className="flex h-9 w-9 items-center justify-center rounded-full"
+            style={{
+              color: "var(--app-text-tertiary)",
+              border: "1px solid var(--app-border)",
+            }}
+            aria-hidden
+          >
+            {collapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
+          </span>
         </div>
-      </header>
+      </button>
 
-      {report.anomalies.length === 0 ? (
-        <p className="px-4 py-4 text-sm sm:px-5" style={{ color: "var(--app-text-secondary)" }}>
-          Aucune anomalie détectée. Les données semblent cohérentes.
-        </p>
-      ) : (
-        <div className="divide-y" style={{ borderColor: "var(--app-border)" }}>
-          <CountsBar counts={report.counts} />
-          <ul role="list" className="divide-y" style={{ borderColor: "var(--app-border)" }}>
-            {report.anomalies.map((a) => (
-              <li key={a.id}>
-                <AnomalyRow anomaly={a} />
-              </li>
-            ))}
-          </ul>
+      {collapsed ? null : (
+        <div id={bodyId} aria-labelledby={headerId}>
+          {!hasAnomalies ? (
+            <p
+              className="px-4 py-4 text-sm sm:px-5"
+              style={{ color: "var(--app-text-secondary)" }}
+            >
+              Aucune anomalie détectée. Les données semblent cohérentes.
+            </p>
+          ) : (
+            <div className="divide-y" style={{ borderColor: "var(--app-border)" }}>
+              <CountsBar counts={report.counts} />
+              <ul role="list" className="divide-y" style={{ borderColor: "var(--app-border)" }}>
+                {report.anomalies.map((a) => (
+                  <li key={a.id}>
+                    <AnomalyRow anomaly={a} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -140,7 +239,7 @@ function OverallIcon({ overall }: { overall: QualityReport["overall"] }) {
   const Icon = overall === "error" ? AlertCircle : overall === "warning" ? AlertTriangle : CircleCheck;
   return (
     <span
-      className="flex h-9 w-9 items-center justify-center rounded-full"
+      className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full"
       style={{
         color,
         backgroundColor: `color-mix(in srgb, ${color} 10%, transparent)`,
@@ -150,6 +249,25 @@ function OverallIcon({ overall }: { overall: QualityReport["overall"] }) {
     >
       <Icon className="h-4 w-4" />
     </span>
+  );
+}
+
+/** Résumé compact affiché en état replié (sous le titre du panneau). */
+function CollapsedSummary({ report }: { report: QualityReport }) {
+  const { counts } = report;
+  const parts: string[] = [];
+  if (counts.error > 0) parts.push(`${counts.error} erreur${counts.error > 1 ? "s" : ""}`);
+  if (counts.warning > 0) parts.push(`${counts.warning} avertissement${counts.warning > 1 ? "s" : ""}`);
+  if (counts.info > 0) parts.push(`${counts.info} information${counts.info > 1 ? "s" : ""}`);
+  if (counts.skipped > 0) parts.push(`${counts.skipped} non vérifié${counts.skipped > 1 ? "s" : ""}`);
+  const summary = parts.length === 0 ? "Aucune anomalie détectée" : parts.join(" · ");
+  return (
+    <p
+      className="mt-0.5 truncate text-[11px]"
+      style={{ color: "var(--app-text-tertiary)" }}
+    >
+      {summary}
+    </p>
   );
 }
 

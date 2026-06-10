@@ -159,7 +159,17 @@ function collectBalanceEquilibrium(ctx: QualityCheckContext, out: QualityAnomaly
  *  (total_cp ET total_dettes présents). Sinon, on a affaire à un fichier
  *  partiellement lumped (ex: TECHNOFROID Excel qui n'expose que total_cp
  *  et total_passif sans détail des dettes) — comparer cp seul à total_passif
- *  produirait un faux positif. */
+ *  produirait un faux positif.
+ *
+ *  FIX_QUALITY_PASSIF_FALSE_POSITIVE — distinction SHORT vs OVER :
+ *   - `breakdown < total_passif` (sous-comptage) : signe quasi systématique
+ *     d'une COUVERTURE PARTIELLE — les agrégats lus sont OK mais certains
+ *     sous-postes (autres dettes, PCA, etc.) n'ont pas été captés par le
+ *     parsing. On NE LÈVE PLUS d'erreur — c'est informatif uniquement
+ *     (sévérité `info`) avec un message clair "décomposition partielle".
+ *   - `breakdown > total_passif` (sur-comptage) : signe d'un VRAI bug
+ *     comptable (double-comptage, signe erroné, total_passif sous-estimé).
+ *     Sévérité error/warning selon le ratio — comportement historique préservé. */
 function collectPassifBreakdown(ctx: QualityCheckContext, out: QualityAnomaly[]): void {
   const { total_passif, total_cp, total_prov, total_dettes, pca } = ctx.mappedData;
   if (total_passif === null) return;
@@ -170,18 +180,34 @@ function collectPassifBreakdown(ctx: QualityCheckContext, out: QualityAnomaly[])
   if (abs <= ABS_TOLERANCE_EUR) return;
   const ref = Math.abs(total_passif);
   const ratio = ref > 0 ? abs / ref : 1;
+
+  // SHORT — breakdown < total_passif : couverture partielle, pas un vrai
+  // déséquilibre. On note informativement, on ne pénalise pas durement.
+  if (delta < 0) {
+    out.push({
+      id: "passif-breakdown-partial",
+      severity: "info",
+      label: "Décomposition partielle du passif",
+      detail: `Capitaux propres + provisions + dettes + PCA = ${fmt(breakdown)} € < total_passif ${fmt(total_passif)} € (manque ${fmt(-delta)} €). Probable couverture incomplète des sous-postes par la source.`,
+    });
+    return;
+  }
+
+  // OVER — breakdown > total_passif : vrai problème comptable.
   out.push({
     id: "passif-breakdown-mismatch",
     severity: ratio > REL_TOLERANCE ? "error" : "warning",
     label: "Décomposition du passif incohérente",
-    detail: `Capitaux propres + provisions + dettes + PCA = ${fmt(breakdown)} € ≠ total_passif ${fmt(total_passif)} € (écart ${fmt(delta)} €).`,
+    detail: `Capitaux propres + provisions + dettes + PCA = ${fmt(breakdown)} € > total_passif ${fmt(total_passif)} € (sur-comptage ${fmt(delta)} €).`,
   });
 }
 
 /** Cohérence de l'actif : total_actif ≈ total_actif_immo + total_actif_circ (+ cca).
  *  Même règle conservatrice : on exige la présence des DEUX sous-totaux
  *  principaux (immo + circ) pour exécuter le check — sinon on a affaire à
- *  un fichier partiellement lumped et la comparaison serait trompeuse. */
+ *  un fichier partiellement lumped et la comparaison serait trompeuse.
+ *  Distinction SHORT (couverture partielle, info) vs OVER (vrai bug,
+ *  error/warning) — symétrique à `collectPassifBreakdown`. */
 function collectActifBreakdown(ctx: QualityCheckContext, out: QualityAnomaly[]): void {
   const { total_actif, total_actif_immo, total_actif_circ, cca } = ctx.mappedData;
   if (total_actif === null) return;
@@ -192,11 +218,22 @@ function collectActifBreakdown(ctx: QualityCheckContext, out: QualityAnomaly[]):
   if (abs <= ABS_TOLERANCE_EUR) return;
   const ref = Math.abs(total_actif);
   const ratio = ref > 0 ? abs / ref : 1;
+
+  if (delta < 0) {
+    out.push({
+      id: "actif-breakdown-partial",
+      severity: "info",
+      label: "Décomposition partielle de l'actif",
+      detail: `Actif immobilisé + circulant + CCA = ${fmt(breakdown)} € < total_actif ${fmt(total_actif)} € (manque ${fmt(-delta)} €). Probable couverture incomplète des sous-postes par la source.`,
+    });
+    return;
+  }
+
   out.push({
     id: "actif-breakdown-mismatch",
     severity: ratio > REL_TOLERANCE ? "error" : "warning",
     label: "Décomposition de l'actif incohérente",
-    detail: `Actif immobilisé + circulant + CCA = ${fmt(breakdown)} € ≠ total_actif ${fmt(total_actif)} € (écart ${fmt(delta)} €).`,
+    detail: `Actif immobilisé + circulant + CCA = ${fmt(breakdown)} € > total_actif ${fmt(total_actif)} € (sur-comptage ${fmt(delta)} €).`,
   });
 }
 

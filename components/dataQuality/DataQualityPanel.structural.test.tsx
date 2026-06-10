@@ -54,4 +54,26 @@ describe("DataQualityPanel — DA et accessibilité", () => {
   it("explicite \"non bloquant\" dans le sous-titre", () => {
     expect(SOURCE).toContain("aucun ne bloque l'affichage");
   });
+
+  // ── REDESIGN_ETATS_FINANCIERS §1 — panneau repliable ───────────────────
+  it("expose un bouton repliable avec aria-expanded", () => {
+    expect(SOURCE).toContain("aria-expanded={!collapsed}");
+    expect(SOURCE).toContain("aria-controls={bodyId}");
+  });
+
+  it("persiste l'état replié/déplié en localStorage", () => {
+    expect(SOURCE).toContain("vyzor.dataQualityPanel.collapsed.v1");
+  });
+
+  it("replié par défaut quand aucune anomalie bloquante (que info/skipped)", () => {
+    // La règle : on n'embête pas l'utilisateur si rien de critique.
+    expect(SOURCE).toContain("function defaultCollapsed");
+    expect(SOURCE).toContain("counts.error > 0");
+    expect(SOURCE).toContain("counts.warning > 0");
+  });
+
+  it("utilise ChevronDown / ChevronUp pour l'indicateur de repli", () => {
+    expect(SOURCE).toContain("ChevronDown");
+    expect(SOURCE).toContain("ChevronUp");
+  });
 });

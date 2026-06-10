@@ -168,14 +168,30 @@ function SigStepRow({
   expanded: boolean;
   onToggle: () => void;
 }) {
-  const labelStyling = step.intensity === "final"
-    ? { color: "var(--app-brand-gold-deep)", fontWeight: 600 }
-    : step.intensity === "step"
-      ? { color: "var(--app-text-primary)", fontWeight: 500 }
+  // REDESIGN §3 — hiérarchie visuelle harmonisée avec le TFT :
+  //   * "final" = héros (résultat net, etc.) : OR, GROS, fond doré
+  //   * "step"  = soldes intermédiaires (CA, VA, EBE) : PRIMARY, semi-bold
+  //   * autres = lignes de calcul intermédiaires : SECONDARY, taille normale
+  // Quand `step.value === null`, on conserve l'intensité pour le LIBELLÉ
+  // (on doit pouvoir lire qu'il s'agit de "Marge commerciale") mais la CELLULE
+  // MONTANT passe en tertiary "—" : l'utilisateur voit que la donnée manque.
+  const isFinal = step.intensity === "final";
+  const isStep = step.intensity === "step";
+  const isNullValue = step.value === null;
+  const labelStyling = isFinal
+    ? { color: "var(--app-brand-gold-deep)", fontWeight: 700, fontSize: "0.8125rem" }
+    : isStep
+      ? { color: "var(--app-text-primary)", fontWeight: 600 }
       : { color: "var(--app-text-secondary)" };
-  const rowBg = step.intensity === "final"
-    ? "rgb(var(--app-brand-gold-deep-rgb) / 8%)"
-    : undefined;
+  const valueStyling = isNullValue
+    ? { color: "var(--app-text-tertiary)", fontWeight: 400 }
+    : isFinal
+      ? { color: "var(--app-brand-gold-deep)", fontWeight: 700, fontSize: "0.875rem" }
+      : isStep
+        ? { color: "var(--app-text-primary)", fontWeight: 600 }
+        : { color: "var(--app-text-secondary)" };
+  const rowBg = isFinal ? "rgb(var(--app-brand-gold-deep-rgb) / 8%)" : undefined;
+  const rowBorderTop = isFinal ? "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)" : undefined;
   const comparison = computePeriodComparison(step.value, referenceValue, null);
 
   return (
@@ -183,9 +199,12 @@ function SigStepRow({
       <tr
         className="motion-reduce:transition-none transition-colors"
         style={{
+          borderTop: rowBorderTop,
           borderBottom: "1px solid var(--app-border)",
           backgroundColor: rowBg,
         }}
+        data-sig-step={step.id}
+        data-sig-intensity={step.intensity}
       >
         <td className="py-2 pr-3">
           <button
@@ -206,7 +225,7 @@ function SigStepRow({
         </td>
         <td
           className="py-2 px-3 text-right font-mono tabular-nums"
-          style={labelStyling}
+          style={valueStyling}
         >
           {formatAmount(step.value)}
         </td>
@@ -262,6 +281,7 @@ function SigStepCardMobile({
 }) {
   const comparison = computePeriodComparison(step.value, referenceValue, null);
   const isFinal = step.intensity === "final";
+  const isNullValue = step.value === null;
   return (
     <div
       className="rounded-xl"
@@ -271,6 +291,8 @@ function SigStepCardMobile({
           ? "rgb(var(--app-brand-gold-deep-rgb) / 6%)"
           : "var(--app-surface-soft)",
       }}
+      data-sig-step={step.id}
+      data-sig-intensity={step.intensity}
     >
       <button
         type="button"
@@ -279,9 +301,10 @@ function SigStepCardMobile({
         aria-expanded={expanded}
         style={{ minHeight: 44 }}
       >
-        <span className="flex items-center gap-2 text-left text-xs" style={{
+        <span className="flex items-center gap-2 text-left" style={{
           color: isFinal ? "var(--app-brand-gold-deep)" : "var(--app-text-primary)",
-          fontWeight: isFinal ? 600 : 500,
+          fontWeight: isFinal ? 700 : 500,
+          fontSize: isFinal ? "0.8125rem" : "0.75rem",
         }}>
           {expanded ? (
             <ChevronDown className="h-3.5 w-3.5" style={{ color: "var(--app-text-tertiary)" }} />
@@ -290,8 +313,14 @@ function SigStepCardMobile({
           )}
           {step.label}
         </span>
-        <span className="font-mono tabular-nums text-xs" style={{
-          color: isFinal ? "var(--app-brand-gold-deep)" : "var(--app-text-primary)",
+        <span className="font-mono tabular-nums" style={{
+          color: isNullValue
+            ? "var(--app-text-tertiary)"
+            : isFinal
+              ? "var(--app-brand-gold-deep)"
+              : "var(--app-text-primary)",
+          fontWeight: isFinal ? 700 : 600,
+          fontSize: isFinal ? "0.875rem" : "0.75rem",
         }}>
           {formatAmount(step.value)}
         </span>

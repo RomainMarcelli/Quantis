@@ -225,27 +225,64 @@ export function buildCashFlowStatement({
   };
 
   // ── INVESTISSEMENT ─────────────────────────────────────────────────────
-  // Acquisitions nettes d'immobilisations = Δimmobilisations.
-  // Une hausse des immobilisations consomme du cash → impact négatif.
-  // Méthode simplifiée : on ne réintègre PAS les dotations dans la base car
-  // l'isolation amortissement vs cession nette n'est pas robuste sur les
-  // sources actuelles (Excel groupe, PDF Vision dégradé). On affiche la
-  // variation brute du poste immobilisations, en commentant la limite.
+  // Acquisitions nettes d'immobilisations.
+  //
+  // FIX_TFT_MAPPING_ET_NAV — recalibrage des amortissements
+  // ------------------------------------------------------
+  // Le bilan expose `total_actif_immo_net` = immob_brut − amortissements
+  // cumulés. La variation NETTE entre deux exercices inclut donc :
+  //   Δimmob_net = (acquisitions − cessions_brut) − dap_periode
+  //   ⇔ Δimmob_brut = Δimmob_net + dap_periode  (acquisitions effectives)
+  //
+  // L'identité cash-flow correcte est donc :
+  //   Cash investissement = −Δimmob_brut = −Δimmob_net − dap_periode
+  //
+  // Avant ce fix, le builder se contentait de −Δimmob_net : le dap réintégré
+  // dans l'activité (charges non décaissables) n'était PAS neutralisé côté
+  // investissement, ce qui creusait un écart de +dap sur le contrôle. Sur
+  // ATLANTIQUE 2026 (dap=210k), l'écart résiduel approchait 250k €.
+  //
+  // On expose désormais DEUX lignes distinctes pour rester lisible :
+  //   1. "Variation des immobilisations nettes" = −Δimmob_net
+  //   2. "Reprise des dotations amortissements"  = −dap_periode (si connu)
+  // → leur somme reconstitue les acquisitions effectives, et le dap
+  // s'annule mathématiquement entre l'activité (+dap) et l'investissement
+  // (−dap). Sur fichier complet et équilibré, l'écart tend vers 0.
   const immobClosing = readImmobilisations(closing);
   const immobOpening = opening ? readImmobilisations(opening) : null;
   const dImmob = opening ? delta(immobClosing, immobOpening) : null;
 
   const ligneAcquisitions: CashFlowLine = {
     id: "inv-immobilisations",
-    label: "− Acquisitions nettes d'immobilisations",
+    label: "− Variation des immobilisations nettes",
     value: dImmob === null ? null : -dImmob,
     tooltip:
       "−(immobilisations_N − immobilisations_N−1). Champ : total_actif_immo_net ?? total_actif_immo. " +
-      "Approximation : ne distingue pas acquisitions des cessions ni des dotations.",
+      "Compte la variation nette d'amortissements cumulés ; la réintégration ci-dessous neutralise les dotations.",
     unavailable: dImmob === null,
   };
 
-  const investingLines: CashFlowLine[] = [ligneAcquisitions];
+  // Réintégration des dotations amortissements : annule l'effet d'amortissement
+  // baked dans immob_net pour reconstituer le vrai flux d'acquisitions/cessions.
+  // Note : seul `dap` (compte 681) entre ici — `dprov` (compte 687) ne touche
+  // pas le poste immobilisations mais le poste provisions au passif.
+  //
+  // Pré-requis : `opening` doit être présent. Sans N-1, on ne peut pas former
+  // une variation d'immobilisations donc la réintégration n'a pas de sens →
+  // ligne unavailable plutôt qu'une valeur orpheline.
+  const dapAvailable =
+    opening !== null && closing.dap !== null && Number.isFinite(closing.dap);
+  const ligneReintegrationAmort: CashFlowLine = {
+    id: "inv-reintegration-amort",
+    label: "− Reprise des dotations amortissements (déjà déduites de l'actif)",
+    value: dapAvailable ? -(closing.dap as number) : null,
+    tooltip:
+      "−closing.dap : neutralise l'amortissement cumulé déjà reflété dans immob_net. " +
+      "Indispensable pour reconstituer Δimmob_brut (acquisitions effectives).",
+    unavailable: !dapAvailable,
+  };
+
+  const investingLines: CashFlowLine[] = [ligneAcquisitions, ligneReintegrationAmort];
   const investingSubtotal = sumPartial(investingLines.map((l) => l.value));
   const investing: CashFlowSection = {
     id: "investing",

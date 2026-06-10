@@ -195,7 +195,33 @@ const LABEL_KEYWORD_MAP: ReadonlyArray<KeywordEntry<keyof MappedFinancialData>> 
     exclude: ["capitaux"],
   },
   { key: "charges_soc", keywords: ["charges sociales", "charges_soc"] },
-  { key: "dap", keywords: ["dotations aux amortissements", "dap"] },
+  // FIX_TFT_MAPPING — dap / dprov : DEUX champs distincts du PCG (compte 681
+  // amortissements vs 687 provisions). Avant le fix, "Dotations aux provisions"
+  // ne matchait RIEN → dprov restait null → le TFT affichait les dotations
+  // sous-estimées (amortissements seuls). On ajoute dprov explicitement et on
+  // renforce les mots-clés négatifs sur dap pour éviter qu'il "vole" un libellé
+  // provision (le matcher prend le mot-clé le plus long, donc "dotations aux
+  // provisions" gagne déterministiquement sur "dotations aux amortissements"
+  // si le libellé est "Dotations aux provisions").
+  {
+    key: "dap",
+    keywords: [
+      "dotations aux amortissements",
+      "dotations amortissements",
+      "dap",
+    ],
+    exclude: ["provisions"],
+  },
+  {
+    key: "dprov",
+    keywords: [
+      "dotations aux provisions",
+      "dotations provisions",
+      "dotations aux depreciations",
+      "dprov",
+    ],
+    exclude: ["amortissements"],
+  },
   {
     key: "ebit",
     keywords: ["resultat d'exploitation", "resultat d exploitation", "ebit"],
@@ -218,7 +244,17 @@ const LABEL_KEYWORD_MAP: ReadonlyArray<KeywordEntry<keyof MappedFinancialData>> 
   { key: "total_actif_immo", keywords: ["actif immobilise", "total i"] },
   { key: "total_actif_circ", keywords: ["actif circulant", "total ii"] },
   { key: "total_stocks", keywords: ["total stocks", "stocks", "total_stocks"] },
-  { key: "clients", keywords: ["clients et comptes rattaches", "clients"] },
+  // FIX_TFT_MAPPING — collision "Créances clients" vs "Autres créances".
+  // Avant le fix, le matcher longest-keyword choisissait `creances` (8 chars)
+  // sur `clients` (7 chars) pour le libellé "Créances clients". On ajoute le
+  // keyword explicite "creances clients" (16 chars) à l'entrée `clients` pour
+  // qu'elle gagne déterministiquement.
+  {
+    key: "clients",
+    keywords: ["clients et comptes rattaches", "creances clients", "clients"],
+  },
+  // `creances` reste pour "Autres créances", "Créances" seul. Pas de collision
+  // possible : "autres creances" (15 chars) vs "creances clients" (16 chars).
   { key: "creances", keywords: ["autres creances", "creances"] },
   {
     key: "dispo",
@@ -227,7 +263,64 @@ const LABEL_KEYWORD_MAP: ReadonlyArray<KeywordEntry<keyof MappedFinancialData>> 
   },
   { key: "fournisseurs", keywords: ["dettes fournisseurs", "fournisseurs"] },
   { key: "dettes_fisc_soc", keywords: ["dettes fiscales et sociales", "dettes_fisc_soc"] },
-  { key: "emprunts", keywords: ["emprunts et dettes assimilees", "emprunts", "dettes assimilees"] },
+  {
+    key: "emprunts",
+    keywords: [
+      "emprunts et dettes assimilees",
+      "emprunts et dettes financieres",
+      "emprunts",
+      "dettes assimilees",
+    ],
+  },
+  // FIX_QUALITY_PASSIF_FALSE_POSITIVE — agrégats 2033-SD du passif non mappés
+  // avant ce fix. Conséquence : le contrôle qualité "passif-breakdown" lisait
+  // total_dettes / total_prov dérivés (sumAvailable des sous-postes), qui
+  // ratait "Autres dettes", "PCA" etc. → faux positif de 300k+ sur fichier
+  // pourtant équilibré. On capte désormais ces totaux directement depuis le
+  // libellé pour qu'ils soient autoritatifs (cf. FIX_BILAN_MAPPING.md §2 —
+  // même principe d'autorité 2033-SD).
+  {
+    key: "total_dettes",
+    keywords: ["total des dettes", "total dettes", "total_dettes"],
+    // Anti-collision : "circulant" et "fournisseurs" pour ne pas confondre
+    // avec des sous-totaux mal libellés.
+    exclude: ["circulant", "fournisseurs"],
+  },
+  {
+    key: "total_prov",
+    keywords: [
+      "total des provisions",
+      "provisions pour risques et charges",
+      "provisions risques charges",
+      "total provisions",
+      "total_prov",
+    ],
+    // exclude `reglementees` pour ne pas voler le poste `prov_reglem`.
+    exclude: ["reglementees"],
+  },
+  {
+    key: "autres_dettes",
+    keywords: ["autres dettes", "autres_dettes"],
+    // exclude `fiscales` / `sociales` pour ne pas voler `dettes_fisc_soc`.
+    exclude: ["fiscales", "sociales", "fournisseurs"],
+  },
+  {
+    key: "pca",
+    keywords: [
+      "produits constates d'avance",
+      "produits constates d avance",
+      "pca",
+    ],
+  },
+  // FIX_TFT_MAPPING — `capital` était absent → "Capital social" / "Capital"
+  // ne matchait rien → Δcapital toujours "—" dans le TFT. On exclut "capitaux"
+  // et "propres" pour ne pas voler le libellé "Capitaux propres" (qui doit
+  // rester sur total_cp).
+  {
+    key: "capital",
+    keywords: ["capital social", "capital"],
+    exclude: ["capitaux", "propres"],
+  },
   { key: "total_cp", keywords: ["total des capitaux propres", "capitaux propres", "total_cp"] },
   {
     key: "total_passif",
