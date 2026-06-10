@@ -103,6 +103,7 @@ const DASHBOARD_FIXED_TABS: ReadonlyArray<{ id: string; label: string }> = [
 const FINANCIAL_DOCS: ReadonlyArray<{ id: string; label: string; href: string }> = [
   { id: "bilan", label: "Bilan", href: "/etats-financiers/bilan" },
   { id: "cdr", label: "Compte de résultat", href: "/etats-financiers/compte-de-resultat" },
+  { id: "tft", label: "Flux de trésorerie", href: "/etats-financiers/tft" },
 ];
 
 type AppSidebarProps = {
@@ -212,9 +213,11 @@ export function AppSidebar({
   // Active sub-id pour États financiers — dérivé du pathname courant.
   const financialActiveId = pathname?.startsWith("/etats-financiers/compte-de-resultat")
     ? "cdr"
-    : pathname?.startsWith("/etats-financiers")
-      ? "bilan"
-      : undefined;
+    : pathname?.startsWith("/etats-financiers/tft")
+      ? "tft"
+      : pathname?.startsWith("/etats-financiers")
+        ? "bilan"
+        : undefined;
 
   useEffect(() => {
     setCollapsed(readSidebarCollapsedPreference());

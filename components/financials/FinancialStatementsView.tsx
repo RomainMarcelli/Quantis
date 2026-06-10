@@ -21,9 +21,11 @@ import { useDelayedFlag } from "@/lib/ui/useDelayedFlag";
 import { buildIncomeStatement } from "@/lib/financials/buildIncomeStatement";
 import { buildBalanceSheet } from "@/lib/financials/buildBalanceSheet";
 import { buildSigCascade } from "@/lib/financials/buildSigCascade";
+import { buildCashFlowStatement } from "@/lib/financials/buildCashFlowStatement";
 import { findPriorYearAnalysis, shiftPeriodByOneYear } from "@/lib/financials/findReferenceAnalysis";
 import { SigCascadeTable } from "@/components/financials/SigCascadeTable";
 import { BalanceSheetTable } from "@/components/financials/BalanceSheetTable";
+import { CashFlowStatementTable } from "@/components/financials/CashFlowStatementTable";
 import { ComparisonModeToggle } from "@/components/kpi/ComparisonModeToggle";
 import { VyzorLoader } from "@/components/ui/VyzorLoader";
 import { DataQualityPanel } from "@/components/dataQuality/DataQualityPanel";
@@ -56,7 +58,7 @@ type FetchState = "idle" | "loading" | "ready" | "error";
  * affichée sur les deux pages — l'utilisateur veut la réconciliation
  * KPI/comptable quel que soit le document consulté.
  */
-export type FinancialStatementsMode = "bilan" | "cdr";
+export type FinancialStatementsMode = "bilan" | "cdr" | "tft";
 
 type FinancialStatementsViewProps = {
   mode: FinancialStatementsMode;
@@ -297,7 +299,29 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
     [priorAnalysis, priorEffective]
   );
 
-  const documentLabel = mode === "bilan" ? "Bilan" : "Compte de résultat";
+  // ── TFT (Tableau de Flux de Trésorerie, méthode indirecte) ──────────────
+  // Source : `lib/financials/buildCashFlowStatement`. Lit le résultat net
+  // dans le MÊME champ que la Synthèse / cascade SIG (autorité res_net) et
+  // les variations de bilan entre ouverture (N-1) et fermeture (N).
+  // Si priorAnalysis est null (premier exercice), le TFT s'affiche quand
+  // même mais avec missingOpening=true → bannière "exercice N-1 absent".
+  const cashFlowStatement = useMemo(
+    () =>
+      activeAnalysis
+        ? buildCashFlowStatement({
+            closing: activeAnalysis.mappedData,
+            opening: priorEffective?.mappedData ?? null,
+            fiscalYear: activeAnalysis.fiscalYear,
+          })
+        : null,
+    [activeAnalysis, priorEffective]
+  );
+
+  const documentLabel = mode === "bilan"
+    ? "Bilan"
+    : mode === "tft"
+      ? "Tableau de flux de trésorerie"
+      : "Compte de résultat";
   const subtitle = activeAnalysis
     ? `${documentLabel} · Exercice ${activeAnalysis.fiscalYear ?? "—"}`
     : documentLabel;
@@ -343,7 +367,10 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
   // les `effectiveMappedData` (post-recompute par la TemporalityBar /
   // sélecteur d'année) pour garantir la parité écran ↔ export.
   const exportLabel = mode === "bilan" ? "Exporter le bilan" : "Exporter le compte de résultat";
-  const headerActions = activeAnalysis ? (
+  // TFT : pas d'export dédié pour l'instant — le pipeline `/api/reports/statement`
+  // ne couvre que bilan + CDR. À étendre quand le besoin sera explicitement
+  // exprimé (le TFT est consultable à l'écran ; l'export PDF reste secondaire).
+  const headerActions = activeAnalysis && mode !== "tft" ? (
     <ExportSyntheseButton
       label={exportLabel}
       onExport={async (format) => {
@@ -437,6 +464,23 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
                     : null
                 }
               />
+            ) : mode === "tft" ? (
+              cashFlowStatement ? (
+                <CashFlowStatementTable
+                  tft={cashFlowStatement}
+                  periodLabel={
+                    showDynamicBar
+                      ? formatPeriodLabel(temporality.periodStart, temporality.periodEnd)
+                      : `Exercice ${activeAnalysis.fiscalYear ?? "—"}`
+                  }
+                  openingLabel={
+                    priorAnalysis
+                      ? `31/12/${priorAnalysis.fiscalYear ?? (activeAnalysis.fiscalYear ? activeAnalysis.fiscalYear - 1 : new Date().getFullYear() - 1)}`
+                      : null
+                  }
+                  closingLabel={`31/12/${activeAnalysis.fiscalYear ?? new Date().getFullYear()}`}
+                />
+              ) : null
             ) : (
               <SigCascadeTable
                 cascade={sigCascade}
