@@ -215,7 +215,17 @@ function scoreHealth({
   return round((score / weights) * 100);
 }
 
-function computeCa(data: MappedFinancialData): number | null {
+/**
+ * Calcul du Chiffre d'Affaires.
+ *
+ * Exporté pour permettre à `buildSigCascade` (lib/financials/buildSigCascade.ts)
+ * de réutiliser EXACTEMENT la même logique de résolution que les KPI Synthèse —
+ * sinon la cascade SIG diverge du KPI "ca" (cf. FIX_CASCADE_SIG_CA.md : le CA
+ * extrait par le parsing Excel arrive dans `total_prod_expl`, pas dans
+ * `ventes_march`/`prod_vendue` qui sont les seules sources de la cascade).
+ * Toute évolution de cette fonction doit rester cohérente avec la cascade.
+ */
+export function computeCa(data: MappedFinancialData): number | null {
   const salesGoods = sanitizeTurnoverComponent(data.ventes_march);
   const soldProduction = sanitizeTurnoverComponent(data.prod_vendue);
   const hasAtLeastOneSource = data.ventes_march !== null || data.prod_vendue !== null;

@@ -24,7 +24,7 @@ describe("resolvePostAuthDestination — routeur unique post-auth", () => {
   });
 
   // ── Cabinet (firm_member) ─────────────────────────────────────────────
-  it("firm_member + onboarding complet → portefeuille", () => {
+  it("firm_member + onboarding complet + AUCUNE analyse → portefeuille", () => {
     expect(
       resolvePostAuthDestination({ authed: true, accountType: FM, onboardingComplete: true }),
     ).toBe(ROUTES.CABINET_PORTFOLIO);
@@ -34,6 +34,60 @@ describe("resolvePostAuthDestination — routeur unique post-auth", () => {
     expect(
       resolvePostAuthDestination({ authed: true, accountType: FM, onboardingComplete: false }),
     ).toBe(ROUTES.CABINET_PORTFOLIO);
+  });
+
+  it("firm_member + firmRecentCompanyId fourni → /synthese (skip portefeuille)", () => {
+    expect(
+      resolvePostAuthDestination({
+        authed: true,
+        accountType: FM,
+        onboardingComplete: true,
+        firmRecentCompanyId: "co-abc",
+      }),
+    ).toBe(ROUTES.SYNTHESE);
+  });
+
+  it("firm_member + firmRecentCompanyId null/undefined → portefeuille", () => {
+    expect(
+      resolvePostAuthDestination({
+        authed: true,
+        accountType: FM,
+        onboardingComplete: true,
+        firmRecentCompanyId: null,
+      }),
+    ).toBe(ROUTES.CABINET_PORTFOLIO);
+    expect(
+      resolvePostAuthDestination({
+        authed: true,
+        accountType: FM,
+        onboardingComplete: true,
+        firmRecentCompanyId: undefined,
+      }),
+    ).toBe(ROUTES.CABINET_PORTFOLIO);
+  });
+
+  it("firm_member + firmRecentCompanyId chaîne vide → portefeuille (sécurité)", () => {
+    expect(
+      resolvePostAuthDestination({
+        authed: true,
+        accountType: FM,
+        onboardingComplete: true,
+        firmRecentCompanyId: "",
+      }),
+    ).toBe(ROUTES.CABINET_PORTFOLIO);
+  });
+
+  it("company_owner : firmRecentCompanyId est ignoré (sécurité multi-tenant)", () => {
+    // Un company_owner ne doit jamais être routé via firmRecentCompanyId,
+    // ce champ ne le concerne pas. /synthese reste la destination par défaut.
+    expect(
+      resolvePostAuthDestination({
+        authed: true,
+        accountType: CO,
+        onboardingComplete: true,
+        firmRecentCompanyId: "co-other",
+      }),
+    ).toBe(ROUTES.SYNTHESE);
   });
 
   // ── Entreprise (company_owner) ────────────────────────────────────────

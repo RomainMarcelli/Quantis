@@ -17,6 +17,7 @@ import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
 import { applyAccountSetup } from "@/lib/auth/applyAccountSetup";
 import { ROUTES } from "@/lib/config/routes";
+import { writeActiveCompanyToStorage } from "@/lib/stores/activeCompanyStore";
 import { VyzorLoginPage } from "@/components/auth/VyzorLoginPage";
 
 type EntryRedirectProps = {
@@ -76,10 +77,46 @@ export function EntryRedirect({ nextRedirect }: EntryRedirectProps) {
         return;
       }
 
+      // Pour un firm_member, on consulte l'API "landing-target" qui décide si
+      // un dossier doit être amorcé (Company avec analyses → /synthese direct,
+      // skip portefeuille). Best-effort : en cas d'échec, on retombe sur le
+      // routage historique (portefeuille).
+      let firmRecentCompanyId: string | null = null;
+      if (accountType === ACCOUNT_TYPES.FIRM_MEMBER && onboardingComplete) {
+        try {
+          const idToken = await user.getIdToken();
+          const res = await fetch("/api/cabinet/landing-target", {
+            headers: { Authorization: `Bearer ${idToken}` },
+            cache: "no-store",
+          });
+          if (res.ok) {
+            const data: { recentCompanyId?: string | null } = await res.json();
+            firmRecentCompanyId =
+              typeof data.recentCompanyId === "string" && data.recentCompanyId.length > 0
+                ? data.recentCompanyId
+                : null;
+          }
+        } catch {
+          /* best-effort : fallback portefeuille */
+        }
+      }
+      if (cancelled) return;
+
+      // Si on a une Company à amorcer, on persiste l'activeCompanyId AVANT le
+      // router.replace pour que /synthese la lise directement à l'hydratation.
+      if (firmRecentCompanyId) {
+        writeActiveCompanyToStorage(firmRecentCompanyId);
+      }
+
       const dest =
         nextRedirect && nextRedirect.startsWith("/")
           ? nextRedirect
-          : resolvePostAuthDestination({ authed: true, accountType, onboardingComplete });
+          : resolvePostAuthDestination({
+              authed: true,
+              accountType,
+              onboardingComplete,
+              firmRecentCompanyId,
+            });
       setPhase("redirecting");
       router.replace(dest);
     });

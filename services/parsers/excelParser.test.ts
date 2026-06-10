@@ -50,14 +50,17 @@ describe("parseExcelBuffer", () => {
     expect(result.fileType).toBe("excel");
     expect(result.fiscalYear).toBeNull();
     expect(result.previewRows).toHaveLength(1);
+    // Refonte 2026-06-09 (couche 2 fix EXCEL) : un fichier sans données
+    // remonte des facts NULL plutôt que des zéros silencieux (qui faisaient
+    // diviser par 0 ou apparaître comme "vraies" valeurs nulles en aval).
     expect(result.previewRows[0]).toEqual({
-      revenue: 0,
-      expenses: 0,
-      payroll: 0,
-      treasury: 0,
-      receivables: 0,
-      payables: 0,
-      inventory: 0
+      revenue: null,
+      expenses: null,
+      payroll: null,
+      treasury: null,
+      receivables: null,
+      payables: null,
+      inventory: null
     });
     expect(result.rawData).toEqual({
       byVariableCode: {},

@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { firebaseAuthGateway } from "@/services/auth";
+import { VyzorLoader } from "@/components/ui/VyzorLoader";
 import type { AuthenticatedUser } from "@/types/auth";
 
 type Status = "loading" | "authenticated" | "unauthenticated";
@@ -52,13 +53,10 @@ export function AuthGate({ children, requireVerified = true, loadingFallback }: 
   }, [router, pathname, requireVerified]);
 
   if (status === "loading") {
-    return (
-      loadingFallback ?? (
-        <section className="precision-card mx-auto mt-8 max-w-md rounded-2xl p-8 text-center">
-          <p className="text-sm text-white/70">Chargement de la session…</p>
-        </section>
-      )
-    );
+    // Brief BATCH_SYNC_LOADER_QUALITY §2 : on remplace le "Chargement de la
+    // session…" brut par le VyzorLoader fullscreen — animation or doux + DA
+    // cohérente + prefers-reduced-motion respecté.
+    return loadingFallback ?? <VyzorLoader variant="fullscreen" message="Chargement de la session…" />;
   }
 
   if (status === "unauthenticated" || !user) {

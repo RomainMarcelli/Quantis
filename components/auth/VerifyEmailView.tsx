@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Loader2, MailCheck } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
+import { VyzorLoader } from "@/components/ui/VyzorLoader";
 import { ROUTES } from "@/lib/config/routes";
 import { AuthBackground } from "@/components/auth/AuthBackground";
 import { AuthBrand, AuthTrustBadges } from "@/components/auth/authChrome";
@@ -80,7 +81,9 @@ export function VerifyEmailView({ token = "" }: { token?: string }) {
         <AuthBrand marginBottom={28} />
 
         {phase === "checking" ? (
-          <div className="vy-loading"><Loader2 className="vy-spin" size={22} aria-hidden /></div>
+          /* BATCH_SYNC_LOADER_QUALITY §2 — VyzorLoader inline pour la
+             vérification d'email (anciennement loader brut). */
+          <VyzorLoader variant="inline" message="Vérification de votre email…" />
         ) : phase === "success" ? (
           <>
             <div className="vy-icon"><MailCheck size={22} aria-hidden /></div>

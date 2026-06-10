@@ -71,6 +71,7 @@ import { computePreviousPeriod } from "@/lib/temporality/computePreviousPeriod";
 import { computeAvailableRange, shouldShowTemporalityBar } from "@/lib/temporality/availableRange";
 import { TemporalityBar } from "@/components/temporality/TemporalityBar";
 import { StaticYearBar } from "@/components/temporality/StaticYearBar";
+import { ComparisonModeToggle } from "@/components/kpi/ComparisonModeToggle";
 import { ActiveSourceBadge } from "@/components/source/ActiveSourceBadge";
 import { useActiveDataSource } from "@/hooks/useActiveDataSource";
 import { useSourceScopedYear } from "@/hooks/useSourceScopedYear";
@@ -98,6 +99,7 @@ import {
 } from "@/components/dashboard/DashboardReportModal";
 import { useBridgeStatus } from "@/lib/banking/useBridgeStatus";
 import { computeShowTresorerie } from "@/lib/banking/disponibilitesOverride";
+import { useConnectorVisibility } from "@/lib/hooks/useConnectorVisibility";
 
 type AnalysisDetailViewProps = {
   analysisId?: string;
@@ -337,10 +339,18 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
   // bankingSummary historique attaché à une analyse passée n'est plus
   // exploité quand l'utilisateur a désactivé sa source banque (cf. brief
   // data-sources : "désactiver Bridge masque l'onglet Trésorerie").
+  //
+  // FEAT_CASH_FLOW_TFT (Volet B) — la page Trésorerie Bridge est aussi gatée
+  // par le feature flag `BRIDGE_VISIBLE` côté serveur. Tant que l'accès beta
+  // Bridge n'est pas négocié, le flag reste à false et la page reste masquée
+  // même pour une session legacy. Pour activer : `BRIDGE_VISIBLE=true` dans
+  // l'env serveur (Vercel / .env) — cf. services/integrations/connectorVisibility.ts.
+  const connectorVisibility = useConnectorVisibility();
   const showTresorerie = computeShowTresorerie({
     activeBankingSource,
     bridgeConnected: Boolean(bridgeStatus.status?.connected),
     hasBankingSummary: bankingSummary !== null,
+    bridgeFeatureEnabled: connectorVisibility.isVisible("bridge"),
   });
 
   // Sync currentFolder local avec l'éventuel folder FEC actif.
@@ -1194,18 +1204,27 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
   // plusieurs (ex: 2 liasses Excel pour 2023 et 2024).
   const showHeaderTemporalityBar =
     analysis && shouldShowTemporalityBar(analysis);
+  // Toggle "% / Volume" rendu à côté de la barre temporelle (cf.
+  // FEAT_COMPARISON_ENRICH). Pilote globalement l'affichage de l'évolution
+  // N-1 sur toutes les cartes KPI de la page.
   const headerTemporalityBar = showHeaderTemporalityBar ? (
-    <TemporalityBar
-      availableRange={computeAvailableRange(analysis!)}
-      daysInPeriod={null}
-      flat
-    />
+    <div className="flex flex-wrap items-center gap-3">
+      <TemporalityBar
+        availableRange={computeAvailableRange(analysis!)}
+        daysInPeriod={null}
+        flat
+      />
+      <ComparisonModeToggle />
+    </div>
   ) : analysis && dashboardYearOptions.length > 0 ? (
-    <StaticYearBar
-      options={dashboardYearOptions}
-      value={selectedDashboardYear}
-      onChange={setSelectedDashboardYear}
-    />
+    <div className="flex flex-wrap items-center gap-3">
+      <StaticYearBar
+        options={dashboardYearOptions}
+        value={selectedDashboardYear}
+        onChange={setSelectedDashboardYear}
+      />
+      <ComparisonModeToggle />
+    </div>
   ) : null;
 
   const headerActions = analysis ? (

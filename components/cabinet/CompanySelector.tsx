@@ -14,6 +14,7 @@ import { doc, getDoc } from "firebase/firestore";
 import { firebaseAuthGateway } from "@/services/auth";
 import { firebaseAuth, firestoreDb } from "@/lib/firebase";
 import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
+import { isCockpitRoute } from "@/components/cabinet/cockpitRoute";
 
 type Dossier = {
   companyId: string;
@@ -171,6 +172,21 @@ export function CompanySelector({ inline = false }: { inline?: boolean } = {}) {
                 onClick={() => {
                   setActiveCompanyId(d.companyId);
                   setOpen(false);
+                  // FIX_TFT_MAPPING_ET_NAV (Correction 2) — quand l'utilisateur
+                  // est déjà sur une page cockpit (Documents, Synthèse, États
+                  // financiers, Analyse, Assistant IA, Upload, Settings), on
+                  // RESTE sur cette page : changer le store activeCompanyId
+                  // suffit, les pages réagissent via useEffect([activeCompanyId])
+                  // et rechargent les données de la nouvelle entreprise.
+                  // Avant le fix, on poussait vers /cabinet/dossier/{id} qui
+                  // redirigeait inconditionnellement vers /synthese — frustrant
+                  // pour un user qui voulait juste consulter ses Documents.
+                  if (pathname && isCockpitRoute(pathname)) {
+                    return;
+                  }
+                  // Depuis le portefeuille / une page hors cockpit → on garde
+                  // le flow d'entrée historique (auto-active la source, puis
+                  // bascule sur /synthese via CabinetDossierEntry).
                   router.push(`/cabinet/dossier/${encodeURIComponent(d.companyId)}`);
                 }}
                 className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition"

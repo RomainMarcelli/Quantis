@@ -42,18 +42,30 @@ export function resolveDisponibilitesOverride(params: {
  * Détermine si l'onglet Trésorerie doit apparaître sur /analysis.
  *
  * Visible UNIQUEMENT si :
- *   - l'utilisateur a activé Bridge via le toggle (activeBankingSource === "bridge")
+ *   - le feature flag Bridge est ON (`bridgeFeatureEnabled !== false`) — par
+ *     défaut considéré ON pour ne pas casser les call-sites qui ne le
+ *     passent pas explicitement (legacy + tests). Le caller doit passer
+ *     `false` en production tant que Bridge n'est pas autorisé pour le
+ *     compte courant. Cf. `useConnectorVisibility().isVisible("bridge")` ;
+ *   - ET l'utilisateur a activé Bridge via le toggle (activeBankingSource === "bridge") ;
  *   - ET (Bridge est connecté côté API OU une analyse antérieure porte un
- *     bankingSummary qui peut alimenter la vue)
+ *     bankingSummary qui peut alimenter la vue).
  *
  * Sans toggle ON, on retourne false même si Bridge est techniquement connecté
- * — c'est l'engagement du brief "désactiver Bridge masque l'onglet".
+ * — c'est l'engagement du brief "désactiver Bridge masque l'onglet". Le flag
+ * `bridgeFeatureEnabled` apporte une couche supplémentaire (belt-and-suspenders) :
+ * même si une session legacy garde `activeBankingSource="bridge"`, l'onglet
+ * reste masqué tant que `BRIDGE_VISIBLE=true` n'a pas été configuré côté serveur.
  */
 export function computeShowTresorerie(params: {
   activeBankingSource: BankingSource | null;
   bridgeConnected: boolean;
   hasBankingSummary: boolean;
+  /** Feature flag Bridge (résolu côté client via useConnectorVisibility).
+   *  Défaut `true` pour la rétro-compatibilité des tests existants. */
+  bridgeFeatureEnabled?: boolean;
 }): boolean {
+  if (params.bridgeFeatureEnabled === false) return false;
   if (params.activeBankingSource !== "bridge") return false;
   return params.bridgeConnected || params.hasBankingSummary;
 }

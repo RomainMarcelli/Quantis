@@ -1,3 +1,7 @@
+import {
+  findBestKeywordMatch,
+  type KeywordEntry,
+} from "@/services/parsers/labelMatcher";
 import type { FinancialFacts, MappedFinancialData, RawAnalysisData } from "@/types/analysis";
 
 const MAPPED_VARIABLE_KEYS: Array<keyof MappedFinancialData> = [
@@ -137,30 +141,193 @@ const LINE_CODE_TO_VARIABLES: Record<string, Array<keyof MappedFinancialData>> =
   "310": ["resultat_exercice"]
 };
 
-const LABEL_KEYWORD_MAP: Array<{ variable: keyof MappedFinancialData; keywords: string[] }> = [
-  { variable: "total_prod_expl", keywords: ["total des produits d'exploitation", "total_prod_expl", "chiffre d'affaires"] },
-  { variable: "achats_march", keywords: ["achat de marchandises", "achats_march"] },
-  { variable: "achats_mp", keywords: ["achats de matieres premieres", "achats mp", "achats_mp"] },
-  { variable: "ace", keywords: ["autres charges externes", "ace"] },
-  { variable: "impots_taxes", keywords: ["impots", "taxes", "impots_taxes"] },
-  { variable: "salaires", keywords: ["remunerations du personnel", "salaires"] },
-  { variable: "charges_soc", keywords: ["charges sociales", "charges_soc"] },
-  { variable: "dap", keywords: ["dotations aux amortissements", "dap"] },
-  { variable: "ebit", keywords: ["resultat d'exploitation", "ebit"] },
-  { variable: "resultat_exercice", keywords: ["benefices ou pertes", "resultat de l'exercice", "resultat_exercice"] },
-  { variable: "res_net", keywords: ["resultat de l'exercice", "res_net", "resultat net"] },
-  { variable: "total_actif", keywords: ["total general", "total_actif"] },
-  { variable: "total_actif_immo", keywords: ["actif immobilise", "total i"] },
-  { variable: "total_actif_circ", keywords: ["total ii", "actif circulant"] },
-  { variable: "total_stocks", keywords: ["stocks", "total_stocks"] },
-  { variable: "clients", keywords: ["clients et comptes rattaches", "clients"] },
-  { variable: "creances", keywords: ["creances", "autres creances"] },
-  { variable: "dispo", keywords: ["disponibilites", "tresorerie", "dispo"] },
-  { variable: "fournisseurs", keywords: ["fournisseurs", "dettes fournisseurs"] },
-  { variable: "dettes_fisc_soc", keywords: ["dettes fiscales et sociales", "dettes_fisc_soc"] },
-  { variable: "emprunts", keywords: ["emprunts", "dettes assimilees"] },
-  { variable: "total_cp", keywords: ["capitaux propres", "total_cp"] },
-  { variable: "total_passif", keywords: ["total general", "total_passif"] }
+// Mapping libellé → champ `MappedFinancialData`. Refonte 2026-06-09 (couche 3
+// du fix EXCEL) :
+//  - `total_general` SUPPRIMÉ comme keyword bare : ambigu actif/passif, source
+//    de collision (cf. AUDIT §2.5). On exige désormais "actif"/"passif"
+//    explicite. Sur une vraie liasse fiscale, "TOTAL GÉNÉRAL" est presque
+//    toujours accompagné d'un libellé d'ancrage ("ACTIF" / "PASSIF") sur la
+//    même ligne ou la ligne au-dessus — le parser amont devrait les fusionner ;
+//    en attendant, l'absence de contexte rend le champ NULL plutôt que faux.
+//  - Postes "Valeur ajoutée", "Excédent brut", "EBE" : pas de champ dédié dans
+//    MappedFinancialData (recalculés dans kpiEngine). Pas mappés ici.
+//  - "Achats consommés" : compté comme `achats_march` (la simplification la
+//    plus courante en présentation de gestion). Évite la perte du poste.
+//  - "Charges d'exploitation" : reconnu pour total_charges_expl.
+//  - Matching STRICT (frontières de mots + longest-keyword-wins) via
+//    findBestKeywordMatch (cf. labelMatcher.ts). "Capitaux propres" ne peut
+//    plus matcher "ca", "Charges de personnel" ne peut plus écraser un poste
+//    plus spécifique.
+const LABEL_KEYWORD_MAP: ReadonlyArray<KeywordEntry<keyof MappedFinancialData>> = [
+  {
+    key: "total_prod_expl",
+    keywords: [
+      "total des produits d'exploitation",
+      "produits d'exploitation",
+      "chiffre d'affaires",
+      "chiffre d affaires",
+      "total_prod_expl",
+    ],
+    exclude: ["capitaux", "passif"],
+  },
+  {
+    key: "achats_march",
+    keywords: [
+      "achat de marchandises",
+      "achats de marchandises",
+      "achats consommes",
+      "achats consommés",
+      "achats_march",
+    ],
+  },
+  { key: "achats_mp", keywords: ["achats de matieres premieres", "achats mp", "achats_mp"] },
+  { key: "ace", keywords: ["autres charges externes", "ace"] },
+  { key: "impots_taxes", keywords: ["impots et taxes", "impots, taxes", "impots_taxes"] },
+  {
+    key: "salaires",
+    keywords: [
+      "charges de personnel",
+      "remunerations du personnel",
+      "remunerations",
+      "salaires et traitements",
+      "salaires",
+    ],
+    exclude: ["capitaux"],
+  },
+  { key: "charges_soc", keywords: ["charges sociales", "charges_soc"] },
+  // FIX_TFT_MAPPING — dap / dprov : DEUX champs distincts du PCG (compte 681
+  // amortissements vs 687 provisions). Avant le fix, "Dotations aux provisions"
+  // ne matchait RIEN → dprov restait null → le TFT affichait les dotations
+  // sous-estimées (amortissements seuls). On ajoute dprov explicitement et on
+  // renforce les mots-clés négatifs sur dap pour éviter qu'il "vole" un libellé
+  // provision (le matcher prend le mot-clé le plus long, donc "dotations aux
+  // provisions" gagne déterministiquement sur "dotations aux amortissements"
+  // si le libellé est "Dotations aux provisions").
+  {
+    key: "dap",
+    keywords: [
+      "dotations aux amortissements",
+      "dotations amortissements",
+      "dap",
+    ],
+    exclude: ["provisions"],
+  },
+  {
+    key: "dprov",
+    keywords: [
+      "dotations aux provisions",
+      "dotations provisions",
+      "dotations aux depreciations",
+      "dprov",
+    ],
+    exclude: ["amortissements"],
+  },
+  {
+    key: "ebit",
+    keywords: ["resultat d'exploitation", "resultat d exploitation", "ebit"],
+    exclude: ["financier", "exceptionnel"],
+  },
+  {
+    key: "resultat_exercice",
+    keywords: ["benefices ou pertes", "resultat de l'exercice", "resultat_exercice"],
+  },
+  {
+    key: "res_net",
+    keywords: ["resultat net", "resultat de l'exercice", "res_net"],
+    exclude: ["exploitation", "financier", "exceptionnel"],
+  },
+  {
+    key: "total_actif",
+    keywords: ["total actif", "total general actif", "total_actif"],
+    exclude: ["circulant", "immobilise"],
+  },
+  { key: "total_actif_immo", keywords: ["actif immobilise", "total i"] },
+  { key: "total_actif_circ", keywords: ["actif circulant", "total ii"] },
+  { key: "total_stocks", keywords: ["total stocks", "stocks", "total_stocks"] },
+  // FIX_TFT_MAPPING — collision "Créances clients" vs "Autres créances".
+  // Avant le fix, le matcher longest-keyword choisissait `creances` (8 chars)
+  // sur `clients` (7 chars) pour le libellé "Créances clients". On ajoute le
+  // keyword explicite "creances clients" (16 chars) à l'entrée `clients` pour
+  // qu'elle gagne déterministiquement.
+  {
+    key: "clients",
+    keywords: ["clients et comptes rattaches", "creances clients", "clients"],
+  },
+  // `creances` reste pour "Autres créances", "Créances" seul. Pas de collision
+  // possible : "autres creances" (15 chars) vs "creances clients" (16 chars).
+  { key: "creances", keywords: ["autres creances", "creances"] },
+  {
+    key: "dispo",
+    keywords: ["disponibilites", "tresorerie", "dispo"],
+    exclude: ["nette"],
+  },
+  { key: "fournisseurs", keywords: ["dettes fournisseurs", "fournisseurs"] },
+  { key: "dettes_fisc_soc", keywords: ["dettes fiscales et sociales", "dettes_fisc_soc"] },
+  {
+    key: "emprunts",
+    keywords: [
+      "emprunts et dettes assimilees",
+      "emprunts et dettes financieres",
+      "emprunts",
+      "dettes assimilees",
+    ],
+  },
+  // FIX_QUALITY_PASSIF_FALSE_POSITIVE — agrégats 2033-SD du passif non mappés
+  // avant ce fix. Conséquence : le contrôle qualité "passif-breakdown" lisait
+  // total_dettes / total_prov dérivés (sumAvailable des sous-postes), qui
+  // ratait "Autres dettes", "PCA" etc. → faux positif de 300k+ sur fichier
+  // pourtant équilibré. On capte désormais ces totaux directement depuis le
+  // libellé pour qu'ils soient autoritatifs (cf. FIX_BILAN_MAPPING.md §2 —
+  // même principe d'autorité 2033-SD).
+  {
+    key: "total_dettes",
+    keywords: ["total des dettes", "total dettes", "total_dettes"],
+    // Anti-collision : "circulant" et "fournisseurs" pour ne pas confondre
+    // avec des sous-totaux mal libellés.
+    exclude: ["circulant", "fournisseurs"],
+  },
+  {
+    key: "total_prov",
+    keywords: [
+      "total des provisions",
+      "provisions pour risques et charges",
+      "provisions risques charges",
+      "total provisions",
+      "total_prov",
+    ],
+    // exclude `reglementees` pour ne pas voler le poste `prov_reglem`.
+    exclude: ["reglementees"],
+  },
+  {
+    key: "autres_dettes",
+    keywords: ["autres dettes", "autres_dettes"],
+    // exclude `fiscales` / `sociales` pour ne pas voler `dettes_fisc_soc`.
+    exclude: ["fiscales", "sociales", "fournisseurs"],
+  },
+  {
+    key: "pca",
+    keywords: [
+      "produits constates d'avance",
+      "produits constates d avance",
+      "pca",
+    ],
+  },
+  // FIX_TFT_MAPPING — `capital` était absent → "Capital social" / "Capital"
+  // ne matchait rien → Δcapital toujours "—" dans le TFT. On exclut "capitaux"
+  // et "propres" pour ne pas voler le libellé "Capitaux propres" (qui doit
+  // rester sur total_cp).
+  {
+    key: "capital",
+    keywords: ["capital social", "capital"],
+    exclude: ["capitaux", "propres"],
+  },
+  { key: "total_cp", keywords: ["total des capitaux propres", "capitaux propres", "total_cp"] },
+  {
+    key: "total_passif",
+    keywords: ["total passif", "total general passif", "total_passif"],
+    exclude: ["dettes", "circulant"],
+  },
+  { key: "total_charges_expl", keywords: ["total des charges d'exploitation", "charges d'exploitation", "charges d exploitation", "total_charges_expl"] },
 ];
 
 export function createEmptyRawAnalysisData(): RawAnalysisData {
@@ -215,16 +382,15 @@ export function mapRawDataToMappedFinancialData(rawData: RawAnalysisData): Mappe
     });
   });
 
+  // Matching libellé → variable STRICT (frontières de mots + longest keyword
+  // wins via findBestKeywordMatch). C'est ce qui empêche "Capitaux propres" de
+  // se faire ranger dans total_prod_expl via le mot-clé "ca" historique (cf.
+  // AUDIT §2.2).
   Object.entries(rawData.byLabel).forEach(([label, value]) => {
-    const normalizedLabel = normalizeText(label);
-    LABEL_KEYWORD_MAP.forEach(({ variable, keywords }) => {
-      if (mapped[variable] !== null) {
-        return;
-      }
-      if (keywords.some((keyword) => normalizedLabel.includes(normalizeText(keyword)))) {
-        mapped[variable] = value;
-      }
-    });
+    const match = findBestKeywordMatch(label, LABEL_KEYWORD_MAP);
+    if (!match) return;
+    if (mapped[match.key] !== null) return; // 1re occurrence pertinente gagne
+    mapped[match.key] = value;
   });
 
   mapped.total_stocks = fallback(mapped.total_stocks, sumAvailable(mapped.stocks_mp, mapped.stocks_march));
