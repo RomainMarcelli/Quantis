@@ -23,13 +23,13 @@ import {
   Briefcase,
   ChevronDown,
   FileText,
+  Landmark,
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Receipt,
   Sparkles,
-  Target,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -52,6 +52,7 @@ export type SidebarRoute =
   | "documents"
   | "assistant-ia"
   | "budget"
+  | "tresorerie"
   | "cabinet-portefeuille";
 
 type NavItem = {
@@ -75,8 +76,10 @@ const PRIMARY_NAV: NavItem[] = [
   { id: "assistant-ia", label: "Assistant IA", icon: Bot, href: "/assistant-ia" },
   { id: "etats-financiers", label: "États financiers", icon: Receipt, href: "/etats-financiers" },
   { id: "documents", label: "Documents", icon: FileText, href: "/documents" },
-  // FEAT_BUDGET_VS_ACTUAL — page d'import du budget prévisionnel.
-  { id: "budget", label: "Budget", icon: Target, href: "/budget/import" },
+  // Trésorerie (Bridge / Open Banking) — page dédiée qui consomme le
+  // bankingSummary global de l'utilisateur (cf. /api/integrations/bridge/status).
+  // Elle gère son propre empty state quand Bridge n'est pas connecté.
+  { id: "tresorerie", label: "Trésorerie", icon: Landmark, href: "/tresorerie" },
   // ─── Items firm_member uniquement ────────────────────────────────────
   { id: "cabinet-portefeuille", label: "Portefeuille", icon: Briefcase, href: "/cabinet/portefeuille", onlyFor: "firm_member" },
 ];

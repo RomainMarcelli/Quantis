@@ -19,6 +19,7 @@ describe("isCockpitRoute — pages où le switch entreprise doit rester sur plac
     "/upload/manual",
     "/budget",
     "/budget/import",
+    "/tresorerie",
     "/settings",
     "/account",
   ]) {
@@ -48,7 +49,7 @@ describe("isCockpitRoute — pages HORS cockpit (flow d'entrée dossier conserv�
 });
 
 describe("COCKPIT_ROUTE_PREFIXES — la liste reste explicite", () => {
-  it("contient les 9 préfixes attendus (pas de fuite)", () => {
+  it("contient les 10 préfixes attendus (pas de fuite)", () => {
     expect(COCKPIT_ROUTE_PREFIXES).toEqual([
       "/synthese",
       "/analysis",
@@ -57,6 +58,7 @@ describe("COCKPIT_ROUTE_PREFIXES — la liste reste explicite", () => {
       "/assistant-ia",
       "/upload",
       "/budget",
+      "/tresorerie",
       "/settings",
       "/account",
     ]);

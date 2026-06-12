@@ -12,6 +12,7 @@ import {
   Plus,
   Receipt,
   Sparkles,
+  Target,
   Bot
 } from "lucide-react";
 import { FeedbackToast } from "@/components/ui/FeedbackToast";
@@ -785,14 +786,31 @@ export function DocumentsView() {
         companyName="Documents"
         subtitle="Gestion de vos documents"
         actionSlot={
-          <button
-            type="button"
-            onClick={() => router.push(buildUploadHref(activeFolder))}
-            className="btn-gold-premium inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Nouvelle analyse
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => router.push("/budget/import")}
+              className="inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors"
+              style={{
+                minHeight: 36,
+                color: "var(--app-brand-gold-deep)",
+                backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 10%)",
+                border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 35%)",
+              }}
+              aria-label="Importer un budget prévisionnel"
+            >
+              <Target className="h-3.5 w-3.5" />
+              Importer un budget
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push(buildUploadHref(activeFolder))}
+              className="btn-gold-premium inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Nouvelle analyse
+            </button>
+          </div>
         }
       />
 

@@ -387,6 +387,29 @@ service cloud.firestore {
         && canAccessCompany(resource.data.companyId);
     }
 
+    // Trésorerie importée MANUELLEMENT via Excel (alternative à Bridge).
+    // ID = companyId. Un snapshot par entreprise — réécrit à chaque import.
+    // Calqué sur /budgets : canAccessCompany via owner direct OU firm member.
+    match /banking_summaries_manual/{summaryId} {
+      allow read: if request.auth != null
+        && canAccessCompany(resource.data.companyId);
+
+      allow create: if request.auth != null
+        && request.resource.data.uploadedBy == request.auth.uid
+        && request.resource.data.companyId is string
+        && request.resource.data.summary is map
+        && canAccessCompany(request.resource.data.companyId);
+
+      allow update: if request.auth != null
+        && canAccessCompany(resource.data.companyId)
+        && request.resource.data.companyId == resource.data.companyId
+        && request.resource.data.uploadedBy == request.auth.uid
+        && request.resource.data.summary is map;
+
+      allow delete: if request.auth != null
+        && canAccessCompany(resource.data.companyId);
+    }
+
     // Journal d'audit des appels API tierces (MyUnisoft, Pennylane, Bridge,
     // Odoo, FEC). Écriture EXCLUSIVEMENT côté serveur via Admin SDK
     // (cf. lib/server/integrationAudit.ts). Aucune écriture client autorisée.
