@@ -161,11 +161,24 @@ export function CompanyDrawer({
     // la confirmation serveur avant de proposer l'étape 2).
     onDeleted(companyId);
 
+    // Flag de timeout CLIENT — déclaré hors du try pour être lisible dans le
+    // catch (distinguer un abort de timeout d'une vraie erreur réseau/serveur).
+    let timedOut = false;
+
     try {
       const idToken = await firebaseAuthGateway.getIdToken();
       if (!idToken) throw new Error("Session expirée.");
+      // L'archivage (soft-delete = une écriture Firestore) est normalement
+      // rapide, mais la latence Firestore + le contrôle d'accès peuvent
+      // dépasser l'ancien timeout de 15 s (cold-start, cabinet à N dossiers),
+      // ce qui avortait une requête qui ABOUTISSAIT côté serveur (AbortError
+      // « signal is aborted without reason »). On aligne le timeout client sur
+      // le maxDuration serveur (60 s, cf. vercel.json). Cf. FIX_RETRAIT_TIMEOUT.
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
+      const timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, 60000);
       let res: Response;
       try {
         res = await fetch(ROUTES.API_CABINET_COMPANY(companyId), {
@@ -184,8 +197,25 @@ export function CompanyDrawer({
       // des données. Le drawer change d'écran (ne se ferme pas tout de suite).
       setArchivedCompanyId(companyId);
     } catch (err) {
-      // Rollback : on remet la ligne dans le portefeuille + on rouvre le mode
-      // confirmation pour que l'utilisateur voie clairement l'échec.
+      if (timedOut) {
+        // Timeout CLIENT : l'archivage côté serveur a très probablement abouti
+        // (écriture rapide, le serveur tient jusqu'à 60 s). On NE restaure PAS
+        // la ligne — éviter une réapparition fantôme — et on invite à recharger
+        // pour confirmer l'état réel plutôt que d'affirmer un échec.
+        console.warn(
+          "[cabinet] archiveCompany : timeout client 60s — le serveur a probablement abouti",
+          err
+        );
+        setError(
+          `Le retrait de « ${displayName} » prend plus de temps que prévu. ` +
+            "Rechargez le portefeuille pour vérifier — l'opération a probablement abouti."
+        );
+        setDeleting(false);
+        setConfirmDelete(false);
+        return;
+      }
+      // Vraie erreur (réseau / serveur) → rollback : on remet la ligne dans le
+      // portefeuille + on rouvre le mode confirmation pour que l'échec soit clair.
       console.error("[cabinet] archiveCompany failed", err);
       onRestore?.(company);
       setError(
@@ -402,6 +432,14 @@ export function CompanyDrawer({
                     {deleting ? <Loader2 size={14} className="vy-spin" /> : <Trash2 size={14} />} Retirer
                   </button>
                 </div>
+                {deleting ? (
+                  <p
+                    className="vy-confirm-hint"
+                    style={{ marginTop: 8, fontSize: 12, color: "var(--app-text-tertiary)" }}
+                  >
+                    Suppression en cours, cela peut prendre quelques instants…
+                  </p>
+                ) : null}
               </div>
             )}
           </div>
