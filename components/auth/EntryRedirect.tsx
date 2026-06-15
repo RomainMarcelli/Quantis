@@ -16,6 +16,7 @@ import { firebaseAuth, firestoreDb } from "@/lib/firebase";
 import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
 import { applyAccountSetup } from "@/lib/auth/applyAccountSetup";
+import { fetchPendingInviteForCurrentUser } from "@/lib/auth/pendingInvite";
 import { ROUTES } from "@/lib/config/routes";
 import { writeActiveCompanyToStorage } from "@/lib/stores/activeCompanyStore";
 import { VyzorLoginPage } from "@/components/auth/VyzorLoginPage";
@@ -61,11 +62,20 @@ export function EntryRedirect({ nextRedirect }: EntryRedirectProps) {
       }
       if (cancelled) return;
 
-      // Auto-réparation : un compte authentifié SANS accountType est un cabinet
-      // dont la création de Firm n'a pas abouti (une entreprise a toujours son
-      // accountType posé par invite/accept). On (re)crée la Firm puis on route
-      // en cabinet — jamais en entreprise.
+      // Compte authentifié SANS accountType : DEUX cas distincts.
+      //  1) Une invitation entreprise est EN ATTENTE pour cet email → c'est un
+      //     dirigeant à activer, PAS un cabinet. On route vers /activate (fix
+      //     du bug « invité créé comme cabinet »).
+      //  2) Sinon → cabinet dont la création de Firm n'a pas abouti : on
+      //     (re)crée la Firm puis on route en cabinet.
       if (!accountType) {
+        const pending = await fetchPendingInviteForCurrentUser();
+        if (cancelled) return;
+        if (pending) {
+          setPhase("redirecting");
+          router.replace(ROUTES.ACTIVATE(pending.token));
+          return;
+        }
         try {
           await applyAccountSetup();
         } catch {

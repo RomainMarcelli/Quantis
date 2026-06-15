@@ -34,7 +34,16 @@ export type CompanySource =
   | "fec"                // import FEC
   | "bridge";            // Bridge (banking, peu probable comme source comptable principale)
 
-export type CompanyStatus = "active" | "archived";
+// Cycle de vie d'accès d'une Company :
+//  - active    : normale.
+//  - suspended : le cabinet a SUSPENDU l'accès (réversible). Données conservées,
+//                l'entreprise est bloquée à la connexion (popup) jusqu'à
+//                réactivation par le cabinet.
+//  - archived  : retiré du portefeuille (legacy soft-delete, conservé pour
+//                compat ; ne bloque pas l'entreprise).
+//  - closed    : cabinet supprimé (firm_deleted) — accès définitivement fermé,
+//                données purgées.
+export type CompanyStatus = "active" | "suspended" | "archived" | "closed";
 
 /** Tranche d'effectif salarié (bucket dérivé du SIREN / saisi manuellement). */
 export type CompanySizeCategory = "<10" | "10-49" | "50-249" | "250+";
@@ -74,6 +83,18 @@ export interface CompanyRecord {
   externalCompanyId?: string;
   source: CompanySource;
   status: CompanyStatus;
+  /** Suspension (status === "suspended") : quand + par quel firm_member. */
+  suspendedAt?: Timestamp;
+  suspendedBy?: string;
+  /**
+   * Dernière demande de réactivation envoyée par l'entreprise au cabinet
+   * (status === "suspended"). Sert de throttle durable anti-spam : on refuse
+   * une nouvelle demande tant que le délai de cooldown n'est pas écoulé.
+   */
+  lastReactivationRequestAt?: Timestamp;
+  /** Fermeture définitive (status === "closed") : raison + date. */
+  closedReason?: "firm_deleted";
+  closedAt?: Timestamp;
   createdAt: Timestamp;
   updatedAt: Timestamp;
 }

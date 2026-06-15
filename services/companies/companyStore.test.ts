@@ -120,9 +120,12 @@ vi.mock("firebase-admin/firestore", () => ({
 
 import {
   archiveCompany,
+  closeCompany,
   createCompany,
   getCompany,
   listCompaniesForUser,
+  reactivateCompany,
+  suspendCompany,
   updateCompany,
 } from "@/services/companies/companyStore";
 
@@ -271,5 +274,70 @@ describe("archiveCompany", () => {
     // Elle disparaît de listCompaniesForUser (filtre status=active).
     const list = await listCompaniesForUser("user-1");
     expect(list).toEqual([]);
+  });
+});
+
+describe("suspendCompany", () => {
+  it("passe le status à 'suspended' + enregistre l'auteur et la date", async () => {
+    const created = await createCompany({
+      ownerUserId: "owner-1",
+      name: "C",
+      source: "manual",
+      status: "active",
+    });
+    await suspendCompany(created.id, "firm-member-1");
+    const fetched = await getCompany(created.id);
+    expect(fetched?.status).toBe("suspended");
+    expect(fetched?.suspendedBy).toBe("firm-member-1");
+    expect(fetched?.suspendedAt).toBeDefined();
+  });
+
+  it("exclut une Company suspendue de listCompaniesForUser (filtre active)", async () => {
+    const created = await createCompany({
+      ownerUserId: "owner-1",
+      name: "C",
+      source: "manual",
+      status: "active",
+    });
+    await suspendCompany(created.id, "firm-member-1");
+    const list = await listCompaniesForUser("owner-1");
+    expect(list).toEqual([]);
+  });
+});
+
+describe("reactivateCompany", () => {
+  it("repasse le status à 'active' et efface les métadonnées de suspension", async () => {
+    const created = await createCompany({
+      ownerUserId: "owner-1",
+      name: "C",
+      source: "manual",
+      status: "active",
+    });
+    await suspendCompany(created.id, "firm-member-1");
+    await reactivateCompany(created.id);
+
+    const fetched = await getCompany(created.id);
+    expect(fetched?.status).toBe("active");
+    // suspendedAt / suspendedBy effacés via FieldValue.delete().
+    const stored = fakeDb._collections.get("companies")!.get(created.id)!;
+    expect(stored).not.toHaveProperty("suspendedAt");
+    expect(stored).not.toHaveProperty("suspendedBy");
+  });
+});
+
+describe("closeCompany", () => {
+  it("passe le status à 'closed' avec closedReason + closedAt", async () => {
+    const created = await createCompany({
+      ownerUserId: "owner-1",
+      name: "C",
+      source: "manual",
+      status: "active",
+    });
+    await closeCompany(created.id, "firm_deleted");
+
+    const fetched = await getCompany(created.id);
+    expect(fetched?.status).toBe("closed");
+    expect(fetched?.closedReason).toBe("firm_deleted");
+    expect(fetched?.closedAt).toBeDefined();
   });
 });

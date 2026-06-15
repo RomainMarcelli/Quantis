@@ -52,9 +52,9 @@ export function CompanyDrawer({
   company: PortfolioCompany;
   onClose: () => void;
   onSaved: (companyId: string, patch: CompanyPatch) => void;
-  /** Retire la ligne du portefeuille (étape 1 : archivage côté serveur réussi). */
+  /** Retire la ligne du portefeuille (étape 1 : suspension côté serveur réussie). */
   onDeleted: (companyId: string) => void;
-  /** Restaure la ligne si l'archivage serveur a échoué (rollback UI optimiste). */
+  /** Restaure la ligne si la suspension serveur a échoué (rollback UI optimiste). */
   onRestore?: (company: PortfolioCompany) => void;
   onInvite: (company: PortfolioCompany) => void;
   onOpenCockpit: (companyId: string) => void;
@@ -189,13 +189,22 @@ export function CompanyDrawer({
       } finally {
         clearTimeout(timer);
       }
+      const payload = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        hasData?: boolean;
+      };
       if (!res.ok) {
-        const payload = (await res.json().catch(() => ({}))) as { error?: string };
         throw new Error(payload.error || "Suppression échouée.");
       }
-      // Archivage confirmé → étape 2 : on propose la suppression définitive
-      // des données. Le drawer change d'écran (ne se ferme pas tout de suite).
-      setArchivedCompanyId(companyId);
+      // Si l'entreprise n'a AUCUN document (aucune analyse), il n'y a rien à
+      // conserver : on saute l'étape « conserver / supprimer les données ? » et
+      // on ferme directement. Sinon, on propose l'étape 2 (suppression
+      // définitive des données).
+      if (payload.hasData) {
+        setArchivedCompanyId(companyId);
+      } else {
+        onClose();
+      }
     } catch (err) {
       if (timedOut) {
         // Timeout CLIENT : l'archivage côté serveur a très probablement abouti
@@ -390,15 +399,17 @@ export function CompanyDrawer({
           {/* ACTIONS */}
           <p className="vy-section vy-mt-lg">Actions</p>
           <div className="vy-actions">
-            {status !== "active" ? (
-              <button
-                type="button"
-                className="vy-action vy-action-gold"
-                onClick={() => onInvite(company)}
-              >
-                <Mail size={15} /> Envoyer l&apos;invitation
-              </button>
-            ) : null}
+            {/* Toujours disponible : "Envoyer" pour un dossier pas encore actif,
+                "Renvoyer" pour un dossier bloqué actif (ex. dirigeant supprimé).
+                Le serveur réinitialise un dirigeant fantôme et refuse un
+                dirigeant réellement actif. */}
+            <button
+              type="button"
+              className="vy-action vy-action-gold"
+              onClick={() => onInvite(company)}
+            >
+              <Mail size={15} /> {status === "active" ? "Renvoyer l'invitation" : "Envoyer l'invitation"}
+            </button>
             <button
               type="button"
               className="vy-action vy-action-ghost"
@@ -419,10 +430,11 @@ export function CompanyDrawer({
               <div className="vy-confirm">
                 <p className="vy-confirm-txt">
                   Retirer <strong>{company.externalCompanyName || name}</strong> de votre
-                  portefeuille ? Le dossier disparaîtra de votre liste. Les données et
-                  l&apos;historique sont <strong>conservés</strong>, et l&apos;accès du
-                  dirigeant à son entreprise n&apos;est pas modifié. Vous pourrez le
-                  ré-ajouter plus tard.
+                  portefeuille ? Le dossier disparaîtra de votre liste et l&apos;accès du
+                  dirigeant sera <strong>bloqué</strong>. Il pourra demander la réactivation
+                  ; en l&apos;acceptant, le dossier réapparaîtra. Les données sont
+                  conservées (sauf si vous choisissez de les supprimer à l&apos;étape
+                  suivante).
                 </p>
                 <div className="vy-confirm-btns">
                   <button type="button" className="vy-confirm-cancel" onClick={() => setConfirmDelete(false)} disabled={deleting}>

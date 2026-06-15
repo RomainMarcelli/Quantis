@@ -3,6 +3,7 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { ScrollRevealInitializer } from "@/components/ui/ScrollRevealInitializer";
+import { SuspendedAccountGate } from "@/components/auth/SuspendedAccountGate";
 import { ThemeProvider } from "@/components/ui/ThemeProvider";
 import { ProductTourProvider } from "@/components/product-tour/ProductTourProvider";
 import { TemporalityProvider } from "@/lib/temporality/temporalityContext";
@@ -53,6 +54,7 @@ export default function RootLayout({
                   <ComparisonReferenceProvider>
                     <MobileNavProvider>
                       <ScrollRevealInitializer />
+                      <SuspendedAccountGate />
                       {children}
                     </MobileNavProvider>
                   </ComparisonReferenceProvider>

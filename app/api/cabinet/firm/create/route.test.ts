@@ -10,6 +10,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 type SetCall = { path: string; data: Record<string, unknown>; merge: boolean };
 let setCalls: SetCall[] = [];
 let commitImpl: () => Promise<void> = async () => {};
+// Docs invitations renvoyés par collection("invitations").where().get() — pilotés
+// par chaque test pour valider la garde anti-bug « invité créé comme cabinet ».
+let invitationDocs: Array<{ data: () => Record<string, unknown> }> = [];
 
 vi.mock("@/lib/server/requireAuth", () => ({
   AuthenticationError: class extends Error {
@@ -24,7 +27,18 @@ vi.mock("@/lib/server/requireAuth", () => ({
 vi.mock("@/lib/server/firebaseAdmin", () => ({
   getFirebaseAdminFirestore: () => ({
     collection: (name: string) => ({
-      doc: (id?: string) => ({ id: id ?? `${name}-auto-id`, path: `${name}/${id ?? "auto"}` }),
+      // `doc().get()` est requis par la garde anti-bug « invité créé comme
+      // cabinet » : un nouveau signup n'a pas encore de doc users/{uid}
+      // (exists:false → accountType undefined → la garde laisse passer).
+      doc: (id?: string) => ({
+        id: id ?? `${name}-auto-id`,
+        path: `${name}/${id ?? "auto"}`,
+        get: async () => ({ exists: false, data: () => undefined }),
+      }),
+      // `where().get()` est utilisé par la garde pour lister d'éventuelles
+      // invitations entreprise (collection "invitations"). Les autres collections
+      // renvoient vide.
+      where: () => ({ get: async () => ({ docs: name === "invitations" ? invitationDocs : [] }) }),
     }),
     batch: () => ({
       set: (ref: { path: string }, data: Record<string, unknown>, opts?: { merge?: boolean }) => {
@@ -32,6 +46,10 @@ vi.mock("@/lib/server/firebaseAdmin", () => ({
       },
       commit: () => commitImpl(),
     }),
+  }),
+  // La garde anti-bug lit l'email via Admin Auth (best-effort, try/catch).
+  getFirebaseAdminAuth: () => ({
+    getUser: async () => ({ email: "cabinet@test.fr", emailVerified: false }),
   }),
 }));
 vi.mock("firebase-admin/firestore", () => ({
@@ -57,6 +75,7 @@ describe("POST /api/cabinet/firm/create — atomicité (fix D)", () => {
     vi.clearAllMocks();
     setCalls = [];
     commitImpl = async () => {};
+    invitationDocs = [];
     (requireAuthenticatedUser as ReturnType<typeof vi.fn>).mockResolvedValue("cabinet-uid");
   });
 
@@ -76,6 +95,45 @@ describe("POST /api/cabinet/firm/create — atomicité (fix D)", () => {
     expect(firmWrite?.data).toMatchObject({ name: "Cabinet Test", ownerUserId: "cabinet-uid" });
     expect(userWrite?.data).toMatchObject({ accountType: "firm_member" });
     expect(userWrite?.merge).toBe(true);
+  });
+
+  it("201 malgré une invitation ENTREPRISE 'accepted' (résiduelle) — ne bloque PAS", async () => {
+    // Régression : une invitation accepted (compte entreprise supprimé depuis)
+    // ne doit pas empêcher de réutiliser l'email pour un cabinet. Un compte
+    // entreprise ACTIF serait déjà bloqué en amont par register() (email unique).
+    invitationDocs = [{ data: () => ({ status: "accepted", email: "cabinet@test.fr" }) }];
+    const res = await POST(makeRequest({ name: "Cabinet Test" }));
+    expect(res.status).toBe(201);
+    expect(setCalls).toHaveLength(2);
+  });
+
+  it("409 si une invitation ENTREPRISE 'pending' NON EXPIRÉE existe", async () => {
+    invitationDocs = [
+      {
+        data: () => ({
+          status: "pending",
+          email: "cabinet@test.fr",
+          expiresAt: { toDate: () => new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
+        }),
+      },
+    ];
+    const res = await POST(makeRequest({ name: "Cabinet Test" }));
+    expect(res.status).toBe(409);
+    expect(setCalls).toHaveLength(0); // rien créé
+  });
+
+  it("201 si l'invitation 'pending' est EXPIRÉE (ne bloque plus)", async () => {
+    invitationDocs = [
+      {
+        data: () => ({
+          status: "pending",
+          email: "cabinet@test.fr",
+          expiresAt: { toDate: () => new Date(Date.now() - 60_000) },
+        }),
+      },
+    ];
+    const res = await POST(makeRequest({ name: "Cabinet Test" }));
+    expect(res.status).toBe(201);
   });
 
   it("500 si le commit échoue — aucun état partiel (atomicité)", async () => {

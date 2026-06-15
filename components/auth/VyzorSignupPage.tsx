@@ -10,8 +10,11 @@ import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { AlertCircle, Building2, Check, Circle, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
+import { firebaseAuth } from "@/lib/firebase";
 import { applyAccountSetup, AccountSetupError } from "@/lib/auth/applyAccountSetup";
 import { markPendingVerification } from "@/lib/auth/signupVerification";
+import { beginSignupTransition } from "@/lib/auth/signupTransition";
+import { resendVerificationAuthenticated } from "@/lib/auth/resendVerification";
 import {
   getPasswordRuleChecks,
   isPasswordCompliant,
@@ -81,6 +84,10 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
     }
     setError(null);
     setSubmitting(true);
+    // Verrou de transition : empêche le AccountTypeGuard `publicOnly` d'éjecter
+    // /register pendant que l'utilisateur est transitoirement authentifié (sinon
+    // course de redirection → bannière /login perdue).
+    beginSignupTransition();
     try {
       // 1) Compte Firebase (une seule fois — un retry après échec de config ne
       //    rejoue PAS register()).
@@ -99,30 +106,52 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
         authCreatedRef.current = true;
       }
       // 2) Création du cabinet (atomique côté serveur ; lève si échec — fix D).
-      //    C'est CE endpoint (firm/create) qui envoie l'email de vérification
-      //    MAISON côté serveur (race-free) — pas d'appel client ici (le
-      //    AccountTypeGuard redirige /register trop tôt pour un fetch fiable).
       //    On transmet le mot de passe pour une validation serveur de la
       //    politique forte (defense-in-depth, jamais stocké côté serveur).
       await applyAccountSetup(firmName.trim(), password);
-      // 3) On mémorise l'email à confirmer AVANT le signOut : /login affichera la
-      //    bannière « email de vérification envoyé » quel que soit le chemin de
-      //    redirection (le AccountTypeGuard peut éjecter la page avant nous).
+      // 3) Envoi de l'email de vérification via l'endpoint DÉDIÉ (send-verification)
+      //    — le MÊME que le bouton « Renvoyer le mail » de /login, donc éprouvé.
+      //    Awaité ici (session encore active) → fiable, contrairement à l'ancien
+      //    envoi best-effort de firm/create qui pouvait échouer silencieusement.
+      //    Un échec d'envoi ne bloque pas l'arrivée sur /login (bouton renvoyer).
+      try {
+        await resendVerificationAuthenticated(firebaseAuthGateway);
+      } catch {
+        /* l'utilisateur pourra renvoyer depuis /login */
+      }
+      // 4) On mémorise l'email à confirmer AVANT le signOut : /login affichera la
+      //    bannière « email de vérification envoyé » (lecture peek persistante).
       markPendingVerification(email.trim());
-      // 4) On se déconnecte : la connexion exige un email vérifié
-      //    (services/auth.signIn → auth/email-not-verified). On bascule ensuite
-      //    sur /login avec `?verifyEmail=1` : ce paramètre d'URL est DÉTERMINISTE
-      //    (il survit aux redirections des gardes, contrairement au seul
-      //    sessionStorage) → /login affiche toujours la bannière « vérifie ta
-      //    boîte mail ». L'email mémorisé (sessionStorage) sert juste à
-      //    personnaliser le message s'il est disponible.
+      // 5) On se déconnecte : la connexion exige un email vérifié
+      //    (services/auth.signIn → auth/email-not-verified). On bascule sur
+      //    /login avec `?verifyEmail=1` (param déterministe). Le verrou de
+      //    transition garantit que /register n'éjecte pas avant ce replace.
       await firebaseAuthGateway.signOut();
       const nextParam =
         next && next.startsWith("/") ? `&next=${encodeURIComponent(next)}` : "";
       router.replace(`${ROUTES.LOGIN}?verifyEmail=1${nextParam}`);
     } catch (err) {
+      // Échec APRÈS création du compte Firebase → compte ORPHELIN (sans cabinet).
+      // On le supprime pour : (1) libérer l'email (retry propre), (2) éviter de
+      // rester authentifié avec un compte incohérent que le garde éjecterait
+      // vers un écran cassé. On NE lève PAS le verrou de transition ici : il
+      // maintient /register visible (pas d'éjection) le temps d'afficher
+      // l'erreur, et se relâche seul (sécurité 15 s) ou au prochain submit.
+      if (authCreatedRef.current) {
+        try {
+          await firebaseAuth.currentUser?.delete();
+        } catch {
+          // delete impossible (ré-auth requise) → au moins se déconnecter.
+          try {
+            await firebaseAuthGateway.signOut();
+          } catch {
+            /* best-effort */
+          }
+        }
+        authCreatedRef.current = false; // un retry recréera proprement le compte.
+      }
       if (err instanceof AccountSetupError) {
-        setError(err.message); // compte créé, config à réessayer (pas de re-register).
+        setError(err.message); // message serveur explicite (ex. 409 invitation).
         setSubmitting(false);
         return;
       }

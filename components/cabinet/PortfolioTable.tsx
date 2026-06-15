@@ -247,8 +247,8 @@ export function PortfolioTable({
                       </div>
                     </div>
 
-                    {/* STATUT */}
-                    <div className="flex items-center">
+                    {/* STATUT (cycle de vie) */}
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <StatusBadge status={status} />
                     </div>
 
