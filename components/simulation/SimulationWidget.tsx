@@ -41,6 +41,7 @@ function formatKpiValue(value: number | null, unit: string): string {
   if (value === null || !Number.isFinite(value)) return "—";
   if (unit === "currency") return fmtCurrency.format(value);
   if (unit === "percent") return `${value.toFixed(1)} %`;
+  if (unit === "percent_ratio") return `${(value * 100).toFixed(1)} %`;
   if (unit === "days") return `${Math.round(value)} j`;
   if (unit === "ratio") return value.toFixed(2);
   if (unit === "score") return String(Math.round(value));

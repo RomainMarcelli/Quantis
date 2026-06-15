@@ -17,6 +17,9 @@ import { Check, ChevronDown, FileText, Loader2, X } from "lucide-react";
 
 import { downloadDashboardReport } from "@/lib/reports/downloadDashboardReport";
 import { downloadFinancialReport } from "@/lib/reports/downloadFinancialReport";
+import { describeReportError } from "@/lib/reports/reportErrorMessage";
+import { ExportLoadingModal } from "@/components/ui/ExportLoadingModal";
+import { useExportLoading } from "@/hooks/useExportLoading";
 import type { CalculatedKpis } from "@/types/analysis";
 
 export type DashboardOption = {
@@ -89,7 +92,11 @@ export function DashboardReportModal({
     if (initialSelection) return new Set(initialSelection);
     return new Set(options.map((o) => o.id));
   });
-  const [isLoading, setIsLoading] = useState(false);
+  // La génération s'affiche désormais via ExportLoadingModal (overlay z-9999
+  // au-dessus de cette modale). `errorMsg` ne sert plus qu'à la validation
+  // locale (ex. aucun tableau coché) ; les erreurs réseau passent par la modale.
+  const exportLoading = useExportLoading();
+  const isLoading = exportLoading.phase === "running";
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -137,49 +144,31 @@ export function DashboardReportModal({
   }
 
   async function handleSubmit() {
-    setIsLoading(true);
     setErrorMsg(null);
-    if (reportType === "synthese") {
-      const err = await downloadFinancialReport({
-        analysisId,
-        format: reportFormat,
-        effectiveKpis: effectiveKpis ?? null,
-      });
-      setIsLoading(false);
-      if (err) {
-        const msg =
-          err.kind === "http" ? err.message :
-          err.kind === "network" ? "Erreur réseau. Réessayez." :
-          "Session expirée. Reconnectez-vous.";
-        setErrorMsg(msg);
-        return;
-      }
-      onClose();
-      return;
-    }
-    // mode dashboard
-    if (selected.size === 0) {
-      setIsLoading(false);
+    // Validation locale (avant d'ouvrir la modale de chargement).
+    if (reportType === "dashboard" && selected.size === 0) {
       setErrorMsg("Sélectionnez au moins un tableau de bord.");
       return;
     }
     const dashboardIds = options.filter((o) => selected.has(o.id)).map((o) => o.id);
-    const err = await downloadDashboardReport({
-      analysisId,
-      dashboardIds,
-      format: reportFormat,
-      effectiveKpis: effectiveKpis ?? null,
+    // L'overlay ExportLoadingModal gère running → success/error ; les helpers
+    // renvoient un objet d'erreur typé → on le transforme en throw.
+    await exportLoading.run(async () => {
+      const err =
+        reportType === "synthese"
+          ? await downloadFinancialReport({
+              analysisId,
+              format: reportFormat,
+              effectiveKpis: effectiveKpis ?? null,
+            })
+          : await downloadDashboardReport({
+              analysisId,
+              dashboardIds,
+              format: reportFormat,
+              effectiveKpis: effectiveKpis ?? null,
+            });
+      if (err) throw new Error(describeReportError(err));
     });
-    setIsLoading(false);
-    if (err) {
-      const msg =
-        err.kind === "http" ? err.message :
-        err.kind === "network" ? "Erreur réseau. Réessayez." :
-        "Session expirée. Reconnectez-vous.";
-      setErrorMsg(msg);
-      return;
-    }
-    onClose();
   }
 
   if (!open) return null;
@@ -432,6 +421,19 @@ export function DashboardReportModal({
     <>
       {modal}
       {formatMenu}
+      {/* Overlay de chargement (z-9999) au-dessus de cette modale. À la
+          fermeture (succès auto-close, Fermer ou après erreur), on referme
+          aussi la modale de sélection. */}
+      <ExportLoadingModal
+        phase={exportLoading.phase}
+        type={reportType === "synthese" ? "financial" : "dashboard"}
+        errorMessage={exportLoading.errorMessage}
+        onClose={() => {
+          exportLoading.close();
+          onClose();
+        }}
+        onRetry={exportLoading.retry}
+      />
     </>,
     document.body,
   );

@@ -23,6 +23,7 @@ import {
   Briefcase,
   ChevronDown,
   FileText,
+  Landmark,
   LayoutDashboard,
   PanelLeftClose,
   PanelLeftOpen,
@@ -50,6 +51,8 @@ export type SidebarRoute =
   | "etats-financiers"
   | "documents"
   | "assistant-ia"
+  | "budget"
+  | "tresorerie"
   | "cabinet-portefeuille";
 
 type NavItem = {
@@ -73,6 +76,10 @@ const PRIMARY_NAV: NavItem[] = [
   { id: "assistant-ia", label: "Assistant IA", icon: Bot, href: "/assistant-ia" },
   { id: "etats-financiers", label: "États financiers", icon: Receipt, href: "/etats-financiers" },
   { id: "documents", label: "Documents", icon: FileText, href: "/documents" },
+  // Trésorerie (Bridge / Open Banking) — page dédiée qui consomme le
+  // bankingSummary global de l'utilisateur (cf. /api/integrations/bridge/status).
+  // Elle gère son propre empty state quand Bridge n'est pas connecté.
+  { id: "tresorerie", label: "Trésorerie", icon: Landmark, href: "/tresorerie" },
   // ─── Items firm_member uniquement ────────────────────────────────────
   { id: "cabinet-portefeuille", label: "Portefeuille", icon: Briefcase, href: "/cabinet/portefeuille", onlyFor: "firm_member" },
 ];
@@ -375,7 +382,10 @@ export function AppSidebar({
             active && !allowNavWhenActive ? undefined : () => navigateAndClose(item.href);
 
           return (
-            <div key={item.id}>
+            // `nav-<route>` = ancre du guide interactif (ProductTour) : chaque
+            // étape « présentation de page » met en surbrillance l'entrée de
+            // menu correspondante (robuste même quand le contenu est vide).
+            <div key={item.id} data-tour-id={`nav-${item.id}`}>
               {/* Rangée avec sous-menu : 2 boutons FRÈRES (jamais imbriqués,
                   sinon HTML invalide → écran noir sous React 19). Clic
                   zone principale = navigation ; clic flèche = toggle. */}

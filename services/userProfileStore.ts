@@ -71,7 +71,7 @@ export async function getUserProfile(userId: string): Promise<UserProfile | null
 
 export async function updateUserProfile(
   userId: string,
-  updates: UserProfileUpdateInput
+  updates: Partial<UserProfileUpdateInput>
 ): Promise<void> {
   const ref = doc(firestoreDb, "users", userId);
   await setDoc(

@@ -6,12 +6,21 @@
 // recréer le compte Firebase (pas de compte incohérent).
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, Building2, Eye, EyeOff, Lock, Mail } from "lucide-react";
+import { AlertCircle, Building2, Check, Circle, Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
+import { firebaseAuth } from "@/lib/firebase";
 import { applyAccountSetup, AccountSetupError } from "@/lib/auth/applyAccountSetup";
 import { markPendingVerification } from "@/lib/auth/signupVerification";
+import { beginSignupTransition } from "@/lib/auth/signupTransition";
+import { resendVerificationAuthenticated } from "@/lib/auth/resendVerification";
+import {
+  getPasswordRuleChecks,
+  isPasswordCompliant,
+  passwordStrengthLabel,
+  validatePassword,
+} from "@/lib/auth/passwordPolicy";
 import { ROUTES } from "@/lib/config/routes";
 import { AuthBackground } from "@/components/auth/AuthBackground";
 import { AuthBrand, AuthTrustBadges } from "@/components/auth/authChrome";
@@ -19,9 +28,18 @@ import { AuthBrand, AuthTrustBadges } from "@/components/auth/authChrome";
 const FIREBASE_ERROR_FR: Record<string, string> = {
   "auth/email-already-in-use": "Un compte existe déjà pour cet email. Connectez-vous.",
   "auth/invalid-email": "Adresse email invalide.",
-  "auth/weak-password": "Mot de passe trop faible (8 caractères minimum).",
+  "auth/weak-password":
+    "Mot de passe trop faible (12 caractères minimum, avec majuscule, minuscule, chiffre et caractère spécial).",
   "auth/network-request-failed": "Problème de connexion réseau.",
 };
+
+// Niveau de force → classe de couleur (palette de la page auth, île dark).
+function strengthLevel(score: number): "weak" | "medium" | "good" | "strong" {
+  if (score <= 1) return "weak";
+  if (score === 2) return "medium";
+  if (score === 3) return "good";
+  return "strong";
+}
 
 function emailValid(v: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
@@ -39,11 +57,19 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Politique de mot de passe (source partagée client/serveur). La checklist et
+  // la barre de force se mettent à jour en direct ; le bouton reste bloqué tant
+  // que toutes les règles ne sont pas satisfaites.
+  const pwd = useMemo(() => validatePassword(password), [password]);
+  const ruleChecks = useMemo(() => getPasswordRuleChecks(password), [password]);
+  const level = strengthLevel(pwd.score);
+
   function validate(): string | null {
     if (!firmName.trim()) return "Le nom du cabinet est requis.";
     if (firmName.trim().length > 120) return "Nom du cabinet trop long (max 120).";
     if (!emailValid(email)) return "Adresse email invalide.";
-    if (password.length < 8) return "Mot de passe : 8 caractères minimum.";
+    if (!isPasswordCompliant(password))
+      return "Mot de passe trop faible : 12 caractères minimum, avec majuscule, minuscule, chiffre et caractère spécial.";
     if (!acceptedCgu) return "Vous devez accepter les conditions d'utilisation.";
     return null;
   }
@@ -58,6 +84,10 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
     }
     setError(null);
     setSubmitting(true);
+    // Verrou de transition : empêche le AccountTypeGuard `publicOnly` d'éjecter
+    // /register pendant que l'utilisateur est transitoirement authentifié (sinon
+    // course de redirection → bannière /login perdue).
+    beginSignupTransition();
     try {
       // 1) Compte Firebase (une seule fois — un retry après échec de config ne
       //    rejoue PAS register()).
@@ -76,28 +106,52 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
         authCreatedRef.current = true;
       }
       // 2) Création du cabinet (atomique côté serveur ; lève si échec — fix D).
-      //    C'est CE endpoint (firm/create) qui envoie l'email de vérification
-      //    MAISON côté serveur (race-free) — pas d'appel client ici (le
-      //    AccountTypeGuard redirige /register trop tôt pour un fetch fiable).
-      await applyAccountSetup(firmName.trim());
-      // 3) On mémorise l'email à confirmer AVANT le signOut : /login affichera la
-      //    bannière « email de vérification envoyé » quel que soit le chemin de
-      //    redirection (le AccountTypeGuard peut éjecter la page avant nous).
+      //    On transmet le mot de passe pour une validation serveur de la
+      //    politique forte (defense-in-depth, jamais stocké côté serveur).
+      await applyAccountSetup(firmName.trim(), password);
+      // 3) Envoi de l'email de vérification via l'endpoint DÉDIÉ (send-verification)
+      //    — le MÊME que le bouton « Renvoyer le mail » de /login, donc éprouvé.
+      //    Awaité ici (session encore active) → fiable, contrairement à l'ancien
+      //    envoi best-effort de firm/create qui pouvait échouer silencieusement.
+      //    Un échec d'envoi ne bloque pas l'arrivée sur /login (bouton renvoyer).
+      try {
+        await resendVerificationAuthenticated(firebaseAuthGateway);
+      } catch {
+        /* l'utilisateur pourra renvoyer depuis /login */
+      }
+      // 4) On mémorise l'email à confirmer AVANT le signOut : /login affichera la
+      //    bannière « email de vérification envoyé » (lecture peek persistante).
       markPendingVerification(email.trim());
-      // 4) On se déconnecte : la connexion exige un email vérifié
-      //    (services/auth.signIn → auth/email-not-verified). On bascule ensuite
-      //    sur /login avec `?verifyEmail=1` : ce paramètre d'URL est DÉTERMINISTE
-      //    (il survit aux redirections des gardes, contrairement au seul
-      //    sessionStorage) → /login affiche toujours la bannière « vérifie ta
-      //    boîte mail ». L'email mémorisé (sessionStorage) sert juste à
-      //    personnaliser le message s'il est disponible.
+      // 5) On se déconnecte : la connexion exige un email vérifié
+      //    (services/auth.signIn → auth/email-not-verified). On bascule sur
+      //    /login avec `?verifyEmail=1` (param déterministe). Le verrou de
+      //    transition garantit que /register n'éjecte pas avant ce replace.
       await firebaseAuthGateway.signOut();
       const nextParam =
         next && next.startsWith("/") ? `&next=${encodeURIComponent(next)}` : "";
       router.replace(`${ROUTES.LOGIN}?verifyEmail=1${nextParam}`);
     } catch (err) {
+      // Échec APRÈS création du compte Firebase → compte ORPHELIN (sans cabinet).
+      // On le supprime pour : (1) libérer l'email (retry propre), (2) éviter de
+      // rester authentifié avec un compte incohérent que le garde éjecterait
+      // vers un écran cassé. On NE lève PAS le verrou de transition ici : il
+      // maintient /register visible (pas d'éjection) le temps d'afficher
+      // l'erreur, et se relâche seul (sécurité 15 s) ou au prochain submit.
+      if (authCreatedRef.current) {
+        try {
+          await firebaseAuth.currentUser?.delete();
+        } catch {
+          // delete impossible (ré-auth requise) → au moins se déconnecter.
+          try {
+            await firebaseAuthGateway.signOut();
+          } catch {
+            /* best-effort */
+          }
+        }
+        authCreatedRef.current = false; // un retry recréera proprement le compte.
+      }
       if (err instanceof AccountSetupError) {
-        setError(err.message); // compte créé, config à réessayer (pas de re-register).
+        setError(err.message); // message serveur explicite (ex. 409 invitation).
         setSubmitting(false);
         return;
       }
@@ -118,14 +172,14 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
 
         <form onSubmit={handleSubmit} noValidate>
           <label className="vy-label" htmlFor="vy-firm">Nom du cabinet</label>
-          <div className="vy-field">
+          <div className="vy-field" data-tour-id="signup-firm">
             <Building2 className="vy-field-icon" size={18} aria-hidden />
             <input id="vy-firm" value={firmName} onChange={(e) => setFirmName(e.target.value)}
               placeholder="Cabinet Durand & Associés" autoComplete="organization" required />
           </div>
 
           <label className="vy-label vy-mt" htmlFor="vy-email">Email</label>
-          <div className="vy-field">
+          <div className="vy-field" data-tour-id="signup-email">
             <Mail className="vy-field-icon" size={18} aria-hidden />
             <input id="vy-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)}
               placeholder="vous@cabinet.fr" autoComplete="email" required />
@@ -135,13 +189,39 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
           <div className="vy-field">
             <Lock className="vy-field-icon" size={18} aria-hidden />
             <input id="vy-password" type={showPassword ? "text" : "password"} value={password}
-              onChange={(e) => setPassword(e.target.value)} placeholder="8 caractères minimum"
-              autoComplete="new-password" required />
+              onChange={(e) => setPassword(e.target.value)} placeholder="12 caractères minimum"
+              autoComplete="new-password" required aria-describedby="vy-pw-rules" />
             <button type="button" className="vy-eye" onClick={() => setShowPassword((s) => !s)}
               aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}>
               {showPassword ? <EyeOff size={17} aria-hidden /> : <Eye size={17} aria-hidden />}
             </button>
           </div>
+
+          {password.length > 0 && (
+            <div className="vy-pw">
+              {/* Barre de force (4 segments, couleur graduée danger → succès). */}
+              <div className="vy-pw-bar" aria-hidden="true">
+                {[0, 1, 2, 3].map((i) => (
+                  <span
+                    key={i}
+                    className={`vy-pw-seg${pwd.score > i ? ` vy-pw-seg--${level}` : ""}`}
+                  />
+                ))}
+              </div>
+              <p className="vy-pw-strength">
+                Force : <strong className={`vy-pw-label--${level}`}>{passwordStrengthLabel(pwd.score)}</strong>
+              </p>
+              {/* Checklist live — annoncée aux lecteurs d'écran (aria-live). */}
+              <ul id="vy-pw-rules" className="vy-pw-list" aria-live="polite">
+                {ruleChecks.map((rule) => (
+                  <li key={rule.key} className={rule.isValid ? "vy-pw-ok" : ""}>
+                    {rule.isValid ? <Check size={13} aria-hidden /> : <Circle size={13} aria-hidden />}
+                    <span>{rule.label}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           <label className="vy-cgu">
             <input type="checkbox" checked={acceptedCgu} onChange={(e) => setAcceptedCgu(e.target.checked)} />
@@ -158,7 +238,12 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
             </div>
           )}
 
-          <button type="submit" className="vy-submit" disabled={submitting}>
+          <button
+            type="submit"
+            className="vy-submit"
+            data-tour-id="signup-submit"
+            disabled={submitting || !pwd.valid}
+          >
             {submitting ? <span className="vy-spinner" aria-hidden /> : <>Créer mon compte</>}
           </button>
         </form>
@@ -186,6 +271,27 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
         .vy-field input::placeholder { color: #4b5563; }
         .vy-eye { background: none; border: none; color: #6b7280; cursor: pointer; padding: 4px; display: flex; transition: color 0.2s; }
         .vy-eye:hover { color: #9ca3af; }
+        .vy-pw { margin-top: 12px; }
+        .vy-pw-bar { display: flex; gap: 5px; }
+        .vy-pw-seg { flex: 1; height: 4px; border-radius: 3px; background: rgba(255,255,255,0.08); transition: background 0.25s ease; }
+        .vy-pw-seg--weak { background: #ef4444; }
+        .vy-pw-seg--medium { background: #f59e0b; }
+        .vy-pw-seg--good { background: #eab308; }
+        .vy-pw-seg--strong { background: #22c55e; }
+        .vy-pw-strength { margin: 8px 0 0; font-size: 12px; color: #9ca3af; }
+        .vy-pw-strength strong { font-weight: 600; }
+        .vy-pw-label--weak { color: #fca5a5; }
+        .vy-pw-label--medium { color: #fcd34d; }
+        .vy-pw-label--good { color: #fde047; }
+        .vy-pw-label--strong { color: #86efac; }
+        .vy-pw-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 7px 14px; }
+        .vy-pw-list li { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #6b7280; transition: color 0.2s ease; }
+        .vy-pw-list li :global(svg) { flex-shrink: 0; color: #4b5563; transition: color 0.2s ease; }
+        .vy-pw-list li.vy-pw-ok { color: #bbf7d0; }
+        .vy-pw-list li.vy-pw-ok :global(svg) { color: #22c55e; }
+        @media (prefers-reduced-motion: reduce) {
+          .vy-pw-seg, .vy-pw-list li, .vy-pw-list li :global(svg) { transition: none; }
+        }
         .vy-cgu { display: flex; align-items: flex-start; gap: 9px; margin-top: 18px; color: #9ca3af; font-size: 12.5px; line-height: 1.55; cursor: pointer; }
         .vy-cgu input { margin-top: 2px; accent-color: #c5a059; width: 15px; height: 15px; flex-shrink: 0; }
         .vy-cgu a { color: #c5a059; }

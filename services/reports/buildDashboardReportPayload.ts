@@ -74,6 +74,8 @@ function formatKpiValue(kpiId: string, value: number | null): string {
   if (value === null) return "";
   if (unit === "currency") return fmtMoney(value) ?? "";
   if (unit === "percent") return fmtPercent(value) ?? "";
+  // Stocké en ratio (ROE/ROCE ≈ 0.085) mais affiché en % (×100).
+  if (unit === "percent_ratio") return fmtPercent(value * 100) ?? "";
   if (unit === "ratio" || unit === "score") return fmtRatio(value) ?? "";
   if (unit === "days") return fmtDays(value) ?? "";
   return fmtMoney(value) ?? "";

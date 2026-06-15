@@ -14,14 +14,16 @@ import { Timestamp } from "firebase-admin/firestore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 import { getFirebaseAdminAuth, getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 import { ACCOUNT_TYPES } from "@/lib/config/account-types";
-import { createAuthActionToken } from "@/lib/server/authActionTokens";
-import { sendVerifyEmail } from "@/lib/server/customAuthEmailService";
-import { resolveAppBaseUrl } from "@/lib/server/appBaseUrl";
+import { validatePassword } from "@/lib/auth/passwordPolicy";
 
 export const runtime = "nodejs";
 
 type CreateFirmBody = {
   name?: unknown;
+  // Transmis par le parcours signup (VyzorSignupPage) pour une validation
+  // serveur de la politique de mot de passe. Optionnel : l'auto-réparation
+  // (user déjà authentifié) ne l'envoie pas.
+  password?: unknown;
 };
 
 export async function POST(request: NextRequest) {
@@ -50,6 +52,74 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Nom du cabinet trop long (max 120)." }, { status: 400 });
   }
 
+  // Defense-in-depth : si le client transmet le mot de passe (parcours signup),
+  // le serveur applique la MÊME politique forte que le client → un mot de passe
+  // faible ne peut pas provisionner le cabinet. Le mot de passe n'est ni
+  // journalisé ni stocké. L'auto-réparation (user déjà authentifié, sans mot de
+  // passe en main) n'en envoie pas → pas de blocage de ce chemin.
+  const password = typeof body.password === "string" ? body.password : null;
+  if (password !== null && !validatePassword(password).valid) {
+    return NextResponse.json(
+      {
+        error:
+          "Mot de passe trop faible : 12 caractères minimum, avec majuscule, minuscule, chiffre et caractère spécial.",
+      },
+      { status: 400 }
+    );
+  }
+
+  // GARDE ANTI-BUG « invité créé comme cabinet » (défense en profondeur,
+  // autoritaire côté serveur) : un compte entreprise — ou un email avec une
+  // invitation en attente/acceptée — NE DOIT JAMAIS être transformé en cabinet.
+  // Sans cette garde, l'auto-réparation (EntryRedirect/VyzorLoginPage) écrasait
+  // `accountType` en firm_member quand `invite/accept` n'avait pas (encore)
+  // posé `company_owner`.
+  {
+    const db = getFirebaseAdminFirestore();
+    const existingSnap = await db.collection("users").doc(userId).get();
+    const existingType = existingSnap.exists
+      ? (existingSnap.data()?.accountType as string | undefined)
+      : undefined;
+    if (existingType === ACCOUNT_TYPES.COMPANY_OWNER) {
+      return NextResponse.json(
+        { error: "Ce compte est une entreprise invitée : il ne peut pas devenir un cabinet." },
+        { status: 409 }
+      );
+    }
+    try {
+      const record = await getFirebaseAdminAuth().getUser(userId);
+      const email = (record.email ?? "").trim().toLowerCase();
+      if (email) {
+        const invSnap = await db.collection("invitations").where("email", "==", email).get();
+        const nowDate = new Date();
+        // On bloque UNIQUEMENT s'il existe une invitation entreprise PENDING NON
+        // EXPIRÉE (le destinataire doit l'activer via /activate plutôt que créer
+        // un cabinet). On NE bloque PLUS sur une invitation "accepted" : si un
+        // compte entreprise ACTIF existait pour cet email, register() aurait déjà
+        // échoué (auth/email-already-in-use) AVANT d'atteindre firm/create. Une
+        // invitation "accepted" résiduelle (compte entreprise supprimé depuis)
+        // ne doit donc pas empêcher de réutiliser l'email pour un cabinet.
+        const hasEntrepriseInvite = invSnap.docs.some((d) => {
+          const inv = d.data();
+          if (inv.status !== "pending") return false;
+          const exp = inv.expiresAt as { toDate?: () => Date } | undefined;
+          return !(exp?.toDate && exp.toDate() < nowDate);
+        });
+        if (hasEntrepriseInvite) {
+          return NextResponse.json(
+            {
+              error:
+                "Cette adresse correspond à une invitation entreprise. Utilisez le lien d'activation reçu par email pour créer votre espace.",
+            },
+            { status: 409 }
+          );
+        }
+      }
+    } catch {
+      /* best-effort : la garde principale (accountType) reste appliquée */
+    }
+  }
+
   try {
     const db = getFirebaseAdminFirestore();
     const now = Timestamp.now();
@@ -76,31 +146,11 @@ export async function POST(request: NextRequest) {
     );
     await batch.commit();
 
-    // Email de vérification (niveau 2) — envoyé SERVER-SIDE pour être à l'abri
-    // des courses de navigation client (le AccountTypeGuard peut rediriger
-    // /register juste après register(), avant que le client ait pu appeler
-    // send-verification). Best-effort + uniquement si l'email n'est pas déjà
-    // vérifié (→ vrai nouveau signup, pas une self-réparation d'un compte
-    // existant déjà vérifié).
-    try {
-      const auth = getFirebaseAdminAuth();
-      const userRecord = await auth.getUser(userId);
-      const email = userRecord.email?.trim().toLowerCase();
-      if (email && !userRecord.emailVerified) {
-        const token = await createAuthActionToken({ type: "verify_email", userId, email });
-        const baseUrl = resolveAppBaseUrl(request.headers.get("origin") ?? undefined);
-        await sendVerifyEmail({
-          to: email,
-          verifyUrl: `${baseUrl}/verify-email?token=${encodeURIComponent(token)}`,
-          firstName: userRecord.displayName?.trim().split(/\s+/)[0],
-        });
-      }
-    } catch (err) {
-      console.warn(
-        "[firm/create] envoi email de vérification échoué (best-effort):",
-        err instanceof Error ? err.message : err
-      );
-    }
+    // NB : l'email de vérification n'est PLUS envoyé ici. Il l'est désormais
+    // côté client juste après ce succès, via l'endpoint dédié /api/auth/
+    // send-verification (le même que le bouton « Renvoyer le mail » de /login),
+    // awaité et donc fiable. Évite le double envoi et les échecs silencieux de
+    // l'ancien envoi best-effort server-side. Cf. VyzorSignupPage.handleSubmit.
 
     return NextResponse.json({ firmId: firmRef.id, name }, { status: 201 });
   } catch (error) {

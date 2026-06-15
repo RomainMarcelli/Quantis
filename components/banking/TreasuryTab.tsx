@@ -18,6 +18,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Banknote,
+  ChevronDown,
   CreditCard,
   Landmark,
   LayoutGrid,
@@ -31,6 +32,15 @@ import {
 import { AiSparkline } from "@/components/ai/AiSparkline";
 import { formatCurrency } from "@/components/dashboard/formatting";
 import { useTemporality } from "@/lib/temporality/temporalityContext";
+import { TreasuryAnalysisCharts } from "@/components/banking/TreasuryAnalysisCharts";
+import { TreasuryAccountsGrid } from "@/components/banking/TreasuryAccountsGrid";
+import { TreasuryFiltersBar } from "@/components/banking/TreasuryFiltersBar";
+import {
+  applyTreasuryFilter,
+  EMPTY_FILTER,
+  isEmptyFilter,
+  type TreasuryFilter,
+} from "@/lib/treasury/filterPresets";
 import type {
   BankAccount,
   BankAccountType,
@@ -70,13 +80,40 @@ const ACCOUNT_TYPE_META: Record<BankAccountType, { label: string; Icon: typeof W
 
 type TreasuryTabProps = {
   summary: BankingSummary;
+  /** Scope des présets de filtres (localStorage). Optionnel — quand absent
+   *  les présets sont désactivés (mais le filtrage à la volée reste actif). */
+  companyId?: string | null;
 };
 
-type ViewMode = "overview" | "transactions";
+type ViewMode = "analyses" | "transactions" | "accounts";
 
-export function TreasuryTab({ summary }: TreasuryTabProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>("overview");
+const HERO_COLLAPSED_KEY = "vyzor.treasury.hero.collapsed.v1";
+
+export function TreasuryTab({ summary, companyId = null }: TreasuryTabProps) {
+  const [viewMode, setViewMode] = useState<ViewMode>("analyses");
   const [accountFilter, setAccountFilter] = useState<string | null>(null);
+  const [advancedFilter, setAdvancedFilter] = useState<TreasuryFilter>(EMPTY_FILTER);
+  // HeroCard repliable — persisté en localStorage pour que le choix reste
+  // entre les navigations. Replié par défaut = false (visible).
+  const [heroCollapsed, setHeroCollapsed] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem(HERO_COLLAPSED_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  function toggleHero() {
+    setHeroCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(HERO_COLLAPSED_KEY, next ? "1" : "0");
+      } catch {
+        /* best-effort */
+      }
+      return next;
+    });
+  }
 
   // ─── Filtrage par la barre temporelle globale ───────────────────────
   // La TemporalityBar pilote `periodStart`/`periodEnd` (ISO YYYY-MM-DD).
@@ -113,6 +150,8 @@ export function TreasuryTab({ summary }: TreasuryTabProps) {
       <HeroCard
         summary={periodSummary}
         cashflowNet={cashflowNet}
+        collapsed={heroCollapsed}
+        onToggleCollapsed={toggleHero}
       />
 
       <ViewToggle
@@ -123,17 +162,37 @@ export function TreasuryTab({ summary }: TreasuryTabProps) {
         onResetFilter={() => setAccountFilter(null)}
       />
 
-      {viewMode === "overview" ? (
-        <OverviewView
-          summary={periodSummary}
+      {viewMode === "analyses" ? (
+        <>
+          <TreasuryAnalysisCharts summary={periodSummary} />
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.3fr_1fr]">
+            <CashflowChart flows={periodSummary.monthlyFlows} />
+            <TopExpenses categories={periodSummary.topExpenseCategories} />
+          </div>
+        </>
+      ) : viewMode === "accounts" ? (
+        <TreasuryAccountsGrid
+          accounts={periodSummary.accounts}
+          transactions={periodSummary.recentTransactions}
           onAccountClick={handleAccountClick}
         />
       ) : (
-        <TransactionsView
-          transactions={periodSummary.recentTransactions}
-          accounts={periodSummary.accounts}
-          accountFilter={accountFilter}
-        />
+        <>
+          <TreasuryFiltersBar
+            accounts={periodSummary.accounts}
+            categories={periodSummary.topExpenseCategories}
+            companyId={companyId}
+            value={advancedFilter}
+            onChange={setAdvancedFilter}
+          />
+          <TransactionsView
+            transactions={applyTreasuryFilter(periodSummary.recentTransactions, advancedFilter)}
+            accounts={periodSummary.accounts}
+            accountFilter={accountFilter}
+            hasAnyTransaction={periodSummary.recentTransactions.length > 0}
+            filterIsActive={!isEmptyFilter(advancedFilter) || accountFilter !== null}
+          />
+        </>
       )}
     </section>
   );
@@ -265,9 +324,13 @@ function round(value: number): number {
 function HeroCard({
   summary,
   cashflowNet,
+  collapsed,
+  onToggleCollapsed,
 }: {
   summary: BankingSummary;
   cashflowNet: number;
+  collapsed: boolean;
+  onToggleCollapsed: () => void;
 }) {
   const balancePoints = summary.balanceHistory.map((p) => p.totalBalance);
   const runwayStyle = RUNWAY_STYLES[summary.runway.status];
@@ -278,25 +341,74 @@ function HeroCard({
   const lastSyncRel = formatRelativeDate(summary.lastSyncAt);
   const cashflowColor = cashflowNet >= 0 ? COLOR_SUCCESS : COLOR_DANGER;
 
+  // ─── Mode REPLIÉ : une seule ligne compacte, ~52px ───────────────────
+  if (collapsed) {
+    return (
+      <article
+        className="vyzor-fade-up flex flex-wrap items-center gap-3 rounded-2xl px-4 py-2.5"
+        aria-label="Trésorerie — bandeau replié"
+        style={{
+          backgroundColor: "var(--app-card-glass-bg)",
+          backdropFilter: "blur(24px)",
+          WebkitBackdropFilter: "blur(24px)",
+          border: "1px solid rgba(197, 160, 89, 0.18)",
+        }}
+      >
+        <span
+          className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium"
+          style={{ backgroundColor: "rgba(34, 197, 94, 0.12)", color: "#86EFAC" }}
+        >
+          <span
+            className="inline-block h-1.5 w-1.5 rounded-full"
+            style={{ backgroundColor: COLOR_SUCCESS, boxShadow: `0 0 6px ${COLOR_SUCCESS}` }}
+          />
+          Bridge
+        </span>
+        <span className="text-[11px]" style={{ color: "var(--app-text-tertiary)" }}>
+          {summary.accounts.length} cpt · {lastSyncRel}
+        </span>
+        <span
+          className="font-mono text-sm font-bold tabular-nums"
+          style={{ color: "var(--app-text-primary)" }}
+        >
+          {formatCurrency(summary.totalBalance)}
+        </span>
+        <span className="text-[11px]" style={{ color: COLOR_GOLD }}>
+          · Runway {monthsDisplay}
+        </span>
+        <button
+          type="button"
+          onClick={onToggleCollapsed}
+          aria-expanded={false}
+          aria-label="Développer le bandeau Trésorerie"
+          className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors"
+          style={{
+            color: "var(--app-text-secondary)",
+            backgroundColor: "var(--app-surface-soft)",
+            border: "1px solid var(--app-border)",
+          }}
+        >
+          Développer <ChevronDown className="h-3 w-3" />
+        </button>
+      </article>
+    );
+  }
+
+  // ─── Mode DÉPLOYÉ : compact (padding réduit) ────────────────────────
   return (
     <article
-      className="vyzor-fade-up relative overflow-hidden rounded-2xl p-5"
+      className="vyzor-fade-up relative overflow-hidden rounded-2xl px-5 py-4"
       style={{
         backgroundColor: "var(--app-card-glass-bg)",
         backdropFilter: "blur(24px)",
         WebkitBackdropFilter: "blur(24px)",
         border: "1px solid rgba(197, 160, 89, 0.18)",
-        boxShadow: "0 0 24px rgba(197, 160, 89, 0.06)",
       }}
     >
-      {/* Header : badge live + sync info */}
       <header className="flex flex-wrap items-center gap-2 text-[11px]">
         <span
           className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-medium"
-          style={{
-            backgroundColor: "rgba(34, 197, 94, 0.12)",
-            color: "#86EFAC",
-          }}
+          style={{ backgroundColor: "rgba(34, 197, 94, 0.12)", color: "#86EFAC" }}
         >
           <span
             className="inline-block h-1.5 w-1.5 rounded-full"
@@ -308,47 +420,59 @@ function HeroCard({
           {summary.accounts.length} compte{summary.accounts.length > 1 ? "s" : ""} connecté{summary.accounts.length > 1 ? "s" : ""}
         </span>
         <span style={{ color: "var(--app-text-tertiary)" }}>·</span>
-        <span style={{ color: "var(--app-text-tertiary)" }}>
-          sync {lastSyncRel}
-        </span>
-        <Radio className="ml-auto h-3.5 w-3.5 animate-pulse" style={{ color: COLOR_GOLD }} />
+        <span style={{ color: "var(--app-text-tertiary)" }}>sync {lastSyncRel}</span>
+        <button
+          type="button"
+          onClick={onToggleCollapsed}
+          aria-expanded={true}
+          aria-label="Réduire le bandeau Trésorerie"
+          className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors"
+          style={{
+            color: "var(--app-text-secondary)",
+            backgroundColor: "var(--app-surface-soft)",
+            border: "1px solid var(--app-border)",
+          }}
+        >
+          Réduire <ChevronDown className="h-3 w-3 rotate-180" />
+        </button>
       </header>
 
-      {/* Solde principal + sparkline */}
-      <div className="mt-3 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
+      <div className="mt-2 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div>
-          <p className="text-[10px] uppercase tracking-[0.18em]" style={{ color: "var(--app-text-tertiary)" }}>
+          <p
+            className="text-[10px] uppercase tracking-[0.18em]"
+            style={{ color: "var(--app-text-tertiary)" }}
+          >
             Solde total
           </p>
           <p
-            className="tnum mt-1 text-4xl font-bold leading-none tracking-tight text-white"
-            style={{ fontFeatureSettings: '"tnum"' }}
+            className="tnum mt-1 text-3xl font-bold leading-none tracking-tight"
+            style={{ color: "var(--app-text-primary)", fontFeatureSettings: '"tnum"' }}
           >
             {formatCurrency(summary.totalBalance)}
           </p>
         </div>
         {balancePoints.length >= 2 ? (
           <div className="self-start md:self-end" title="Évolution du solde sur 6 mois">
-            <AiSparkline points={balancePoints} width={160} height={40} />
+            <AiSparkline points={balancePoints} width={140} height={32} />
           </div>
         ) : null}
       </div>
 
-      {/* 3 mini-stats */}
-      <div className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
         <MiniStat
           label="Burn moyen mensuel"
           value={formatCurrency(summary.burnRate.monthly)}
           Icon={TrendingDown}
           color={summary.burnRate.monthly > 0 ? COLOR_DANGER : COLOR_SUCCESS}
-          delayMs={80}
+          delayMs={60}
         />
         <MiniStat
           label="Cashflow net (12m)"
           value={formatCurrency(cashflowNet)}
           Icon={cashflowNet >= 0 ? TrendingUp : TrendingDown}
           color={cashflowColor}
-          delayMs={120}
+          delayMs={100}
         />
         <MiniStat
           label="Runway"
@@ -356,7 +480,7 @@ function HeroCard({
           Icon={Wallet}
           color={runwayStyle.fg}
           subline={runwayStyle.label}
-          delayMs={160}
+          delayMs={140}
         />
       </div>
     </article>
@@ -433,10 +557,16 @@ function ViewToggle({
         aria-label="Vues Trésorerie"
       >
         <ToggleButton
-          active={active === "overview"}
-          onClick={() => onChange("overview")}
+          active={active === "analyses"}
+          onClick={() => onChange("analyses")}
           Icon={LayoutGrid}
-          label="Vue d'ensemble"
+          label="Analyses"
+        />
+        <ToggleButton
+          active={active === "accounts"}
+          onClick={() => onChange("accounts")}
+          Icon={Wallet}
+          label={`Comptes (${accounts.length})`}
         />
         <ToggleButton
           active={active === "transactions"}
@@ -798,10 +928,16 @@ function TransactionsView({
   transactions,
   accounts,
   accountFilter,
+  hasAnyTransaction,
+  filterIsActive,
 }: {
   transactions: BankTransaction[];
   accounts: BankAccount[];
   accountFilter: string | null;
+  /** True s'il existe au moins une tx avant filtrage (avant la barre globale). */
+  hasAnyTransaction?: boolean;
+  /** True si l'utilisateur a posé au moins un filtre. */
+  filterIsActive?: boolean;
 }) {
   const filtered = useMemo(() => {
     const list = accountFilter
@@ -817,10 +953,22 @@ function TransactionsView({
   }, [accounts]);
 
   if (filtered.length === 0) {
+    const message =
+      hasAnyTransaction === false
+        ? "Aucune transaction synchronisée pour cette entreprise. Vérifie que la sync Bridge a bien eu lieu (ou réimporte ton fichier Excel) — les filtres de la barre ci-dessus n'ont pas d'effet si la donnée brute est absente."
+        : filterIsActive
+          ? "Aucune transaction ne correspond aux filtres actuels. Essaie d'élargir les critères (dates, sens, catégorie, plage de montants) ou réinitialise les filtres."
+          : "Aucune transaction sur la fenêtre temporelle actuelle. Élargis la plage de dates dans la barre de filtres ci-dessus.";
     return (
-      <article className="precision-card rounded-2xl p-5">
+      <article
+        className="precision-card rounded-2xl p-5"
+        style={{
+          backgroundColor: "rgb(var(--app-card-bg-rgb, 15 15 18) / 85%)",
+          border: "1px solid var(--app-border)",
+        }}
+      >
         <p className="text-sm" style={{ color: "var(--app-text-secondary)" }}>
-          Aucune transaction sur les 90 derniers jours pour ce filtre.
+          {message}
         </p>
       </article>
     );

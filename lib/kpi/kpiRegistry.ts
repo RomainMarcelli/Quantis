@@ -24,7 +24,12 @@ export type KpiCategory =
   | "tresorerie"        // liquidité court terme (dispo, runway, burn rate)
   | "score";            // indicateurs synthétiques (health score)
 
-export type KpiUnit = "currency" | "percent" | "days" | "ratio" | "score";
+// "percent_ratio" : valeur STOCKÉE en ratio 0–1 par kpiEngine (ex. ROE/ROCE
+// = 0.085) mais qui doit s'AFFICHER en pourcentage (×100 → « 8,5 % »). À
+// distinguer de "percent" (déjà ×100, ex. marge_ebitda) et de "ratio" (affiché
+// brut, ex. solvabilité « 0,35 », gearing « 2,5 »). Les formateurs convertissent
+// via `formatPercent(value, n, "ratio")`.
+export type KpiUnit = "currency" | "percent" | "days" | "ratio" | "score" | "percent_ratio";
 
 export type KpiSourceLayer = "accounting" | "banking" | "both";
 
@@ -804,7 +809,8 @@ export const KPI_REGISTRY: Record<string, KpiDefinition> = {
     category: "rentabilite",
     formula: "Résultat net / Capitaux propres",
     formulaCode: "res_net / total_cp",
-    unit: "ratio",
+    // Stocké en ratio (~0.085) → affiché en % (« 8,5 % ») via "percent_ratio".
+    unit: "percent_ratio",
     tooltip: {
       explanation:
         "Le ROE mesure le rendement pour l'actionnaire — combien rapporte chaque euro investi en capitaux propres.",
@@ -815,7 +821,10 @@ export const KPI_REGISTRY: Record<string, KpiDefinition> = {
       whenGood: "Comment ma rentabilité actionnariale se compare au CAC 40 ?",
       whenBad: "Comment améliorer le rendement pour les actionnaires ?",
     },
-    thresholds: { danger: 0, warning: 5, good: 10 },
+    // Seuils en RATIO (unit:"ratio") : la valeur est stockée 0–1 par kpiEngine
+    // (res_net/total_cp ≈ 0.085 pour 8,5 %). Exprimer ici 5/10 (échelle %) ferait
+    // ressortir un ROE sain en « danger » rouge (cf. F-H2). Donc 0.05 / 0.10.
+    thresholds: { danger: 0, warning: 0.05, good: 0.1 },
     dependencies: ["res_net", "total_cp"],
     sourceLayer: "accounting",
     phase: "CT",
@@ -828,7 +837,8 @@ export const KPI_REGISTRY: Record<string, KpiDefinition> = {
     category: "rentabilite",
     formula: "(EBIT × 0.75) / (Actif immobilisé + BFR)",
     formulaCode: "(ebit * 0.75) / (total_actif_immo + bfr)",
-    unit: "ratio",
+    // Stocké en ratio (~0.085) → affiché en % (« 8,5 % ») via "percent_ratio".
+    unit: "percent_ratio",
     tooltip: {
       explanation:
         "Le ROCE est le ROE de l'opérationnel — il mesure la rentabilité économique pure, indépendamment de la façon dont l'entreprise est financée.",
@@ -839,7 +849,10 @@ export const KPI_REGISTRY: Record<string, KpiDefinition> = {
       whenGood: "Mon ROCE soutient-il une croissance externe ?",
       whenBad: "Quels actifs sous-rentables désinvestir ?",
     },
-    thresholds: { danger: 5, warning: 8, good: 12 },
+    // Seuils en RATIO (unit:"ratio") : valeur stockée 0–1 par kpiEngine
+    // ((ebit×0.75)/capitaux_employés ≈ 0.085). 5/8/12 sur l'échelle % classaient
+    // un ROCE sain en « danger » rouge (cf. F-H2). Donc 0.05 / 0.08 / 0.12.
+    thresholds: { danger: 0.05, warning: 0.08, good: 0.12 },
     dependencies: ["ebit", "total_actif_immo", "bfr"],
     sourceLayer: "accounting",
     phase: "CT",
@@ -852,7 +865,8 @@ export const KPI_REGISTRY: Record<string, KpiDefinition> = {
     category: "rentabilite",
     formula: "ROE - ROCE",
     formulaCode: "roe - roce",
-    unit: "ratio",
+    // Écart de deux ratios (0–1) → affiché en points de % via "percent_ratio".
+    unit: "percent_ratio",
     tooltip: {
       explanation:
         "L'écart entre ROE et ROCE mesure la contribution de la dette à la rentabilité actionnariale. Positif = la dette amplifie les retours.",

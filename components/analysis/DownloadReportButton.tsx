@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
 import { Download, Loader2 } from "lucide-react";
 import {
   downloadSyntheseReport,
   type DownloadSyntheseReportInput
 } from "@/lib/synthese/downloadSyntheseReport";
+import { ExportLoadingModal } from "@/components/ui/ExportLoadingModal";
+import { useExportLoading } from "@/hooks/useExportLoading";
 
 type Variant = "primary" | "secondary";
 type Size = "sm" | "md";
@@ -46,29 +47,23 @@ export function DownloadReportButton({
   onDownloadComplete,
   onDownloadError
 }: DownloadReportButtonProps) {
-  const [isDownloading, setIsDownloading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // La génération s'affiche via ExportLoadingModal (overlay z-9999) — running,
+  // succès (auto-close) et erreur (Réessayer / Fermer) y sont rendus.
+  const exportLoading = useExportLoading();
+  const isDownloading = exportLoading.phase === "running";
 
   const fullLabel = size === "sm" ? "Rapport" : "Télécharger le rapport";
   const ariaLabel = "Télécharger le rapport";
 
   async function handleClick() {
     if (disabled || isDownloading) return;
-    setError(null);
-    setIsDownloading(true);
     onDownloadStart?.();
-    try {
+    const result = await exportLoading.run(async () => {
       const input = getDownloadInput();
-      await downloadSyntheseReport(input);
-      onDownloadComplete?.();
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Erreur lors du téléchargement.";
-      setError(message);
-      onDownloadError?.(err instanceof Error ? err : new Error(message));
-    } finally {
-      setIsDownloading(false);
-    }
+      await downloadSyntheseReport(input); // throw en cas d'échec
+    });
+    if (result.ok) onDownloadComplete?.();
+    else onDownloadError?.(result.error);
   }
 
   const classes = [
@@ -100,11 +95,14 @@ export function DownloadReportButton({
         )}
         <span>{isDownloading ? "Génération…" : fullLabel}</span>
       </button>
-      {error ? (
-        <span role="alert" className="text-[11px] text-rose-300">
-          {error}
-        </span>
-      ) : null}
+      {/* Erreurs et progression rendues par l'overlay (plus de span inline). */}
+      <ExportLoadingModal
+        phase={exportLoading.phase}
+        type="financial"
+        errorMessage={exportLoading.errorMessage}
+        onClose={exportLoading.close}
+        onRetry={exportLoading.retry}
+      />
     </div>
   );
 }

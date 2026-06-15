@@ -20,6 +20,31 @@ import type {
   BridgeRawAccount,
   BridgeRawTransaction,
 } from "../services/integrations/adapters/bridge/fetchers";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+import { existsSync } from "node:fs";
+
+// Lance hors Next.js (npx tsx) → personne ne charge .env / .env.local pour
+// nous. On les lit ici manuellement, dans l'ordre Next standard :
+//   .env (base) puis .env.local (overrides).
+// `process.loadEnvFile` est natif Node ≥ 20.12 (le projet tourne sur 20.20+).
+// Les imports dynamiques de l'adapter Bridge (cf. `loadBridge()` plus bas)
+// sont déclenchés depuis `main()` — donc APRÈS ce chargement.
+{
+  const here = dirname(fileURLToPath(import.meta.url));
+  const projectRoot = resolve(here, "..");
+  for (const name of [".env", ".env.local"]) {
+    const path = resolve(projectRoot, name);
+    if (!existsSync(path)) continue;
+    try {
+      process.loadEnvFile(path);
+    } catch (err) {
+      console.warn(
+        `[setup-bridge] Impossible de charger ${name} : ${err instanceof Error ? err.message : err}`,
+      );
+    }
+  }
+}
 
 type BridgeAdapter = typeof import("../services/integrations/adapters/bridge/index");
 

@@ -1,22 +1,32 @@
 // File: app/api/cabinet/invite/route.ts
-// Role: crée une invitation pour qu'un dirigeant rejoigne sa Company sur Vyzor.
-// Appelé par le bouton "Inviter le dirigeant" dans /cabinet/portefeuille.
+// Role: crée (ou RENVOIE) une invitation pour qu'un dirigeant rejoigne sa
+// Company sur Vyzor. Appelé par "Inviter / Renvoyer l'invitation" dans
+// /cabinet/portefeuille.
 //
 // Modèle Firestore `invitations/{token}` :
 //   { token, companyId, companyName, firmId, invitedBy (firm_member uid),
-//     email, status: "pending" | "accepted" | "expired",
-//     expiresAt: Timestamp, createdAt, acceptedBy?, acceptedAt? }
+//     email, status: "pending" | "accepted" | "expired" | "superseded",
+//     expiresAt: Timestamp, createdAt, acceptedBy?, acceptedAt?, supersededAt? }
+//
+// RENVOI avec réinitialisation auto : si le dossier est bloqué "actif" à cause
+// d'un dirigeant SUPPRIMÉ (ownerUserId fantôme), on réinitialise le dossier
+// (ownerUserId effacé) + on invalide les anciennes invitations, puis on en crée
+// une nouvelle. Si le dirigeant existe TOUJOURS, on refuse (pas de hijack).
+//
+// ANTI-ABUS (quota email) : rafale par IP (in-memory) + plafonds durables 24h :
+//   - 5 envois max par ENTREPRISE / 24h (bloque le spam d'une adresse),
+//   - 60 envois max par CABINET / 24h (permet d'onboarder ~20-30 entreprises).
 //
 // L'email d'invitation est envoyé via Resend (lien d'activation tokenisé vers
-// /activate). L'envoi est best-effort : si RESEND_API_KEY n'est pas configuré
-// (dev) ou si l'envoi échoue, l'invitation est tout de même créée et l'URL est
-// retournée pour un partage manuel de secours (champ `emailSent`).
+// /activate). L'envoi est best-effort : si l'envoi échoue, l'invitation est tout
+// de même créée et l'URL est retournée pour un partage manuel (`emailSent`).
 
 import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { Timestamp } from "firebase-admin/firestore";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 import { getFirebaseAdminAuth, getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
+import { enforceRouteRateLimit } from "@/lib/server/rateLimit";
 import { getCompany } from "@/services/companies/companyStore";
 import { getFirm } from "@/services/companies/firmStore";
 import { sendInvitationEmail } from "@/lib/server/invitationEmailService";
@@ -30,8 +40,20 @@ type Body = {
 };
 
 const INVITE_TTL_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Plafonds durables (anti-spam quota email) — cf. en-tête.
+const MAX_INVITES_PER_COMPANY_24H = 5;
+const MAX_INVITES_PER_FIRM_24H = 60;
 
 export async function POST(request: NextRequest) {
+  // Rafale par IP (in-memory) — première barrière bon marché contre le flood.
+  const burst = enforceRouteRateLimit(request, {
+    routeId: "api-cabinet-invite",
+    maxRequests: 20,
+    windowMs: 60_000,
+  });
+  if (burst) return burst;
+
   let userId: string;
   try {
     userId = await requireAuthenticatedUser(request);
@@ -58,15 +80,11 @@ export async function POST(request: NextRequest) {
 
   const db = getFirebaseAdminFirestore();
 
-  // Vérifie que l'user est firm_member et qu'il appartient bien à la firm
-  // qui possède la Company.
+  // Vérifie firm_member + appartenance à la firm propriétaire de la Company.
   const userDoc = await db.collection("users").doc(userId).get();
   const userData = userDoc.exists ? userDoc.data() ?? {} : {};
   if ((userData.accountType as string | undefined) !== "firm_member") {
-    return NextResponse.json(
-      { error: "Réservé aux comptes cabinet." },
-      { status: 403 }
-    );
+    return NextResponse.json({ error: "Réservé aux comptes cabinet." }, { status: 403 });
   }
   const firmId = userData.firmId as string | undefined;
   if (!firmId) return NextResponse.json({ error: "Aucun cabinet." }, { status: 404 });
@@ -80,13 +98,95 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Blocage doublon : si l'email correspond DÉJÀ à un compte Firebase Auth,
-  // l'invité ne pourrait pas s'inscrire avec cette adresse. On bloque AVANT de
-  // créer le token et d'envoyer le mail. On ne révèle aucune info sensible
-  // (ni nom, ni uid) — juste que l'adresse est déjà utilisée.
+  // ── ANTI-ABUS — plafonds durables sur 24h (par entreprise + par cabinet) ──
+  // Une seule égalité (`firmId`) → pas d'index composite ; on filtre en mémoire.
+  const cutoffMs = Date.now() - DAY_MS;
+  const firmInvitesSnap = await db.collection("invitations").where("firmId", "==", firmId).get();
+  let companyCount = 0;
+  let firmCount = 0;
+  for (const d of firmInvitesSnap.docs) {
+    const inv = d.data();
+    const createdMs = (inv.createdAt as Timestamp | undefined)?.toMillis?.() ?? 0;
+    if (createdMs < cutoffMs) continue;
+    firmCount += 1;
+    if ((inv.companyId as string | undefined) === companyId) companyCount += 1;
+  }
+  if (companyCount >= MAX_INVITES_PER_COMPANY_24H) {
+    return NextResponse.json(
+      {
+        error: "rate_limited",
+        message: `Limite atteinte : ${MAX_INVITES_PER_COMPANY_24H} invitations max pour une même entreprise sur 24h. Réessayez plus tard.`,
+      },
+      { status: 429 }
+    );
+  }
+  if (firmCount >= MAX_INVITES_PER_FIRM_24H) {
+    return NextResponse.json(
+      {
+        error: "rate_limited",
+        message: `Limite atteinte : ${MAX_INVITES_PER_FIRM_24H} invitations max par cabinet sur 24h. Réessayez demain.`,
+      },
+      { status: 429 }
+    );
+  }
+
+  // ── ÉTAT DU DIRIGEANT — réinitialisation auto si fantôme/cabinet, refus si
+  //    VRAI dirigeant actif ──
+  const companyRef = db.collection("companies").doc(companyId);
+  const companyRawSnap = await companyRef.get();
+  const ownerUserId =
+    typeof companyRawSnap.data()?.ownerUserId === "string"
+      ? (companyRawSnap.data()!.ownerUserId as string)
+      : null;
+  let resetGhostOwner = false;
+  if (ownerUserId) {
+    // IMPORTANT : un dossier CRÉÉ par le cabinet porte transitoirement
+    // ownerUserId = uid du cabinet (firm_member) — ce N'EST PAS un dirigeant.
+    // On ne bloque l'invitation que pour un VRAI dirigeant, c.-à-d. un owner qui
+    // n'est PAS membre du cabinet (même règle que le portefeuille / enrichCompany :
+    // ownerIsDirigeant = owner ∉ memberUserIds). Sans ça, on ne pourrait jamais
+    // inviter un dossier que le cabinet vient de créer.
+    const ownerFirm = await getFirm(firmId).catch(() => null);
+    const ownerIsFirmMember = ownerFirm?.memberUserIds.includes(ownerUserId) ?? false;
+
+    if (!ownerIsFirmMember) {
+      let ownerExists = false;
+      try {
+        await getFirebaseAdminAuth().getUser(ownerUserId);
+        ownerExists = true;
+      } catch (err) {
+        const code = (err as { code?: string }).code ?? "";
+        if (code !== "auth/user-not-found") {
+          return NextResponse.json(
+            { error: "Vérification du dirigeant impossible. Réessayez." },
+            { status: 502 }
+          );
+        }
+        // auth/user-not-found → dirigeant supprimé (fantôme) : on réinitialise.
+      }
+      if (ownerExists) {
+        // Dirigeant réel actif (hors cabinet) → pas de ré-invitation (on ne
+        // hijacke pas un accès existant).
+        return NextResponse.json(
+          {
+            error: "already_active_owner",
+            message:
+              "Cette entreprise a déjà un dirigeant actif : aucune nouvelle invitation n'est nécessaire.",
+          },
+          { status: 409 }
+        );
+      }
+    }
+    // owner = cabinet (membre du firm) OU fantôme (compte supprimé) → on
+    // réinitialise ownerUserId avant d'inviter (batch plus bas).
+    resetGhostOwner = true;
+  }
+
+  // Blocage doublon : si l'email correspond DÉJÀ à un compte Firebase Auth
+  // (encore existant), l'invité ne pourrait pas s'inscrire avec cette adresse.
+  // (Après suppression d'un dirigeant fantôme, son email est libéré → OK.)
   try {
     await getFirebaseAdminAuth().getUserByEmail(email);
-    // Pas d'exception → un compte existe pour cet email.
     return NextResponse.json(
       {
         error: "email_already_exists",
@@ -98,8 +198,6 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     const code = (err as { code?: string }).code ?? "";
     if (code !== "auth/user-not-found") {
-      // Erreur inattendue (admin/réseau) : on n'envoie pas l'invitation à
-      // l'aveugle (un faux négatif créerait le doublon qu'on veut éviter).
       return NextResponse.json(
         { error: "Vérification de l'adresse impossible. Réessayez." },
         { status: 502 }
@@ -109,12 +207,25 @@ export async function POST(request: NextRequest) {
   }
 
   const token = randomUUID();
-  const expiresAt = Timestamp.fromDate(
-    new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000)
-  );
+  const expiresAt = Timestamp.fromDate(new Date(Date.now() + INVITE_TTL_DAYS * 24 * 60 * 60 * 1000));
   const now = Timestamp.now();
 
-  await db.collection("invitations").doc(token).set({
+  // Écriture ATOMIQUE : réinitialisation dossier (si fantôme) + invalidation des
+  // anciennes invitations + création de la nouvelle. Garantit un état cohérent.
+  const batch = db.batch();
+  if (resetGhostOwner) {
+    batch.set(companyRef, { ownerUserId: null, updatedAt: now }, { merge: true });
+  }
+  // Invalide les invitations pending/accepted de cette entreprise (clean slate)
+  // → débloque le lifecycle "actif" figé et évite les tokens concurrents.
+  const priorSnap = await db.collection("invitations").where("companyId", "==", companyId).get();
+  for (const d of priorSnap.docs) {
+    const st = d.data().status;
+    if (st === "pending" || st === "accepted") {
+      batch.update(d.ref, { status: "superseded", supersededAt: now });
+    }
+  }
+  batch.set(db.collection("invitations").doc(token), {
     token,
     companyId,
     companyName: company.name,
@@ -125,6 +236,7 @@ export async function POST(request: NextRequest) {
     expiresAt,
     createdAt: now,
   });
+  await batch.commit();
 
   const baseUrl = (process.env.APP_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
   const activationUrl = `${baseUrl}${ROUTES.ACTIVATE(token)}`;
@@ -144,5 +256,6 @@ export async function POST(request: NextRequest) {
     inviteUrl: activationUrl,
     expiresAt: expiresAt.toDate().toISOString(),
     emailSent: emailResult.sent,
+    reset: resetGhostOwner,
   });
 }

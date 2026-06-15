@@ -4,6 +4,7 @@ import {
   deleteAccountData,
   updateAccountProfile,
   validateAccountProfileInput,
+  validateFirmProfileInput,
   type AccountGateway
 } from "@/lib/account/account";
 import type { UserProfileUpdateInput } from "@/types/profile";
@@ -36,6 +37,25 @@ describe("validateAccountProfileInput", () => {
     expect(errors.siren).toBeDefined();
     expect(errors.companySize).toBeDefined();
     expect(errors.sector).toBeDefined();
+  });
+});
+
+describe("validateFirmProfileInput", () => {
+  it("ne valide QUE prénom et nom (pas de champs entreprise)", () => {
+    const errors = validateFirmProfileInput({ firstName: "A", lastName: "" });
+    expect(errors.firstName).toBeDefined();
+    expect(errors.lastName).toBeDefined();
+    // Aucun champ société : un cabinet n'a ni SIREN ni secteur perso.
+    expect(errors.companyName).toBeUndefined();
+    expect(errors.siren).toBeUndefined();
+    expect(errors.companySize).toBeUndefined();
+    expect(errors.sector).toBeUndefined();
+  });
+
+  it("ne renvoie aucune erreur pour un prénom/nom valides", () => {
+    const errors = validateFirmProfileInput({ firstName: "Marie", lastName: "Dupont" });
+    expect(errors.firstName).toBeUndefined();
+    expect(errors.lastName).toBeUndefined();
   });
 });
 

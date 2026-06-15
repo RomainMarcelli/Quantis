@@ -9,13 +9,16 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { doc, getDoc } from "firebase/firestore";
-import { AlertCircle, Eye, EyeOff, Lock, Mail, MailCheck } from "lucide-react";
-import { consumePendingVerification } from "@/lib/auth/signupVerification";
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, Mail, MailCheck, X } from "lucide-react";
+import { clearPendingVerification, peekPendingVerification } from "@/lib/auth/signupVerification";
+import { endSignupTransition } from "@/lib/auth/signupTransition";
+import { consumeAccountDeleted } from "@/lib/account/accountDeletedSignal";
 import { resendVerificationWithCredentials } from "@/lib/auth/resendVerification";
 import { firebaseAuthGateway } from "@/services/auth";
 import { firestoreDb } from "@/lib/firebase";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
 import { applyAccountSetup } from "@/lib/auth/applyAccountSetup";
+import { fetchPendingInviteForCurrentUser } from "@/lib/auth/pendingInvite";
 import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
 import { ROUTES } from "@/lib/config/routes";
 import { AuthBackground } from "@/components/auth/AuthBackground";
@@ -55,9 +58,14 @@ async function destinationForUser(uid: string, postLoginRedirect?: string): Prom
   } catch {
     /* defaults — destination déterministe par le routeur. */
   }
-  // Compte sans accountType = cabinet incomplet (jamais une entreprise) :
-  // on (re)crée la Firm puis on reprend l'onboarding cabinet.
+  // Compte sans accountType : si une invitation entreprise est en attente pour
+  // cet email, c'est un dirigeant à activer → /activate (jamais un cabinet).
+  // Sinon, cabinet incomplet : on (re)crée la Firm puis on reprend l'onboarding.
   if (!accountType) {
+    const pending = await fetchPendingInviteForCurrentUser();
+    if (pending) {
+      return ROUTES.ACTIVATE(pending.token);
+    }
     try {
       await applyAccountSetup();
     } catch {
@@ -108,6 +116,10 @@ export function VyzorLoginPage({
   const [resendCooldown, setResendCooldown] = useState(0);
   // Email à confirmer après un signup (déposé en sessionStorage avant signOut).
   const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
+  // Fermeture manuelle de la bannière « vérifie ta boîte mail » (croix).
+  const [verifyDismissed, setVerifyDismissed] = useState(false);
+  // Confirmation one-shot « compte supprimé » (posée par AccountView avant signOut).
+  const [accountDeleted, setAccountDeleted] = useState(false);
 
   // Setters qui synchronisent le brouillon module (survit au remontage).
   function updateEmail(v: string) {
@@ -125,10 +137,16 @@ export function VyzorLoginPage({
     setErrorCode(code);
   }
 
-  // Lecture one-shot du sessionStorage au montage (système externe, pas une
-  // synchro d'état React) — effet requis pour éviter un mismatch d'hydratation.
+  // Lecture du sessionStorage au montage (système externe). On PEEK (sans
+  // effacer) : la bannière reste affichée même si le composant se remonte à
+  // cause de la course de redirection des gardes post-signup. L'effacement est
+  // explicite (connexion réussie ou croix). Sinon la bannière clignotait puis
+  // disparaissait au remontage.
   useEffect(() => {
-    const pending = consumePendingVerification();
+    // Arrivée sur /login = destination finale : on lève le verrou de transition
+    // signup (le garde publicOnly retrouve son comportement normal).
+    endSignupTransition();
+    const pending = peekPendingVerification();
     if (pending) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- init depuis un système externe (sessionStorage), pas une cascade de rendus
       setVerificationEmail(pending);
@@ -143,9 +161,29 @@ export function VyzorLoginPage({
     return () => window.clearTimeout(id);
   }, [resendCooldown]);
 
+  // Lecture one-shot du signal « compte supprimé » (système externe : sessionStorage).
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- init depuis sessionStorage, pas une cascade de rendus
+    if (consumeAccountDeleted()) setAccountDeleted(true);
+  }, []);
+
+  // Auto-dismiss de la confirmation après quelques secondes (reste fermable).
+  useEffect(() => {
+    if (!accountDeleted) return;
+    const id = window.setTimeout(() => setAccountDeleted(false), 6000);
+    return () => window.clearTimeout(id);
+  }, [accountDeleted]);
+
   // Bannière post-inscription : affichée si on vient du signup (param d'URL
-  // déterministe) OU si un email en attente a été récupéré du sessionStorage.
-  const showVerifyBanner = justSignedUp || verificationEmail !== null;
+  // déterministe) OU si un email en attente a été récupéré du sessionStorage —
+  // tant que l'utilisateur ne l'a pas fermée.
+  const showVerifyBanner = !verifyDismissed && (justSignedUp || verificationEmail !== null);
+
+  function dismissVerifyBanner() {
+    setVerifyDismissed(true);
+    setVerificationEmail(null);
+    clearPendingVerification();
+  }
   // Bouton « Renvoyer le mail » : uniquement quand l'erreur est « email non
   // vérifié » (sinon hors sujet).
   const showResend = errorCode === "auth/email-not-verified";
@@ -159,11 +197,14 @@ export function VyzorLoginPage({
     try {
       const user = await firebaseAuthGateway.signIn({ email: email.trim(), password });
       // Connexion réussie : on purge le brouillon (ne pas laisser email+mdp en
-      // mémoire pour la session suivante du même onglet).
+      // mémoire pour la session suivante du même onglet) + le signal de
+      // vérification en attente (email désormais confirmé puisque le signIn a
+      // passé la garde « email vérifié »).
       loginDraft.email = "";
       loginDraft.password = "";
       loginDraft.error = null;
       loginDraft.errorCode = null;
+      clearPendingVerification();
       const dest = user?.uid
         ? await destinationForUser(user.uid, postLoginRedirect)
         : postLoginRedirect || ROUTES.SYNTHESE;
@@ -200,14 +241,42 @@ export function VyzorLoginPage({
         <h1 className="vy-title">Connexion</h1>
         <p className="vy-subtitle">Accédez à votre tableau de bord</p>
 
+        {accountDeleted && (
+          <div className="vy-deleted" role="status">
+            <CheckCircle2 size={18} aria-hidden />
+            <span>Votre compte a bien été supprimé.</span>
+            <button
+              type="button"
+              className="vy-deleted-close"
+              onClick={() => setAccountDeleted(false)}
+              aria-label="Fermer la confirmation"
+            >
+              <X size={15} aria-hidden />
+            </button>
+          </div>
+        )}
+
         {showVerifyBanner && (
           <div className="vy-sent" role="status">
             <MailCheck size={18} aria-hidden />
-            <span>
-              Compte créé&nbsp;! Vérifie ta boîte mail
-              {verificationEmail ? <> (<strong>{verificationEmail}</strong>)</> : null} et
-              tes spams pour confirmer ton adresse avant de te connecter.
-            </span>
+            <div className="vy-sent-body">
+              <p className="vy-sent-title">Votre compte a été créé.</p>
+              <p className="vy-sent-text">
+                Un email de confirmation vient de vous être envoyé
+                {verificationEmail ? <> à <strong>{verificationEmail}</strong></> : null}.
+                Cliquez sur le lien qu&apos;il contient pour activer votre compte, puis
+                connectez-vous. Pensez à vérifier vos courriers indésirables (spams) si
+                vous ne le voyez pas.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="vy-sent-close"
+              onClick={dismissVerifyBanner}
+              aria-label="Fermer le message"
+            >
+              <X size={15} aria-hidden />
+            </button>
           </div>
         )}
 
@@ -283,7 +352,7 @@ export function VyzorLoginPage({
             </div>
           )}
 
-          <button type="submit" className="vy-submit" disabled={loading}>
+          <button type="submit" className="vy-submit" data-tour-id="login-submit" disabled={loading}>
             {loading ? <span className="vy-spinner" aria-hidden /> : <>Se connecter</>}
           </button>
         </form>
@@ -298,7 +367,12 @@ export function VyzorLoginPage({
 
         <p className="vy-foot-link">
           Pas encore de compte ?{" "}
-          <button type="button" className="vy-link" onClick={() => router.push(ROUTES.SIGNUP)}>
+          <button
+            type="button"
+            className="vy-link"
+            data-tour-id="login-create-account"
+            onClick={() => router.push(ROUTES.SIGNUP)}
+          >
             Créer un compte
           </button>
         </p>
@@ -323,9 +397,20 @@ export function VyzorLoginPage({
         .vy-eye:hover { color: #9ca3af; }
         .vy-error { display: flex; align-items: center; gap: 8px; margin-top: 16px; padding: 10px 13px; border-radius: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25); color: #fca5a5; font-size: 13px; }
         .vy-error :global(svg) { flex-shrink: 0; }
-        .vy-sent { display: flex; align-items: flex-start; gap: 11px; margin: 4px 0 24px; padding: 13px 15px; border-radius: 12px; background: rgba(34,197,94,0.08); border: 1px solid rgba(34,197,94,0.28); color: #bbf7d0; font-size: 13px; line-height: 1.55; }
-        .vy-sent :global(svg) { flex-shrink: 0; color: #4ade80; margin-top: 1px; }
-        .vy-sent strong { color: #fff; font-weight: 600; }
+        .vy-sent { display: flex; align-items: flex-start; gap: 11px; margin: 4px 0 24px; padding: 14px 14px 14px 15px; border-radius: 12px; background: rgba(34,197,94,0.08); border: 1px solid rgba(34,197,94,0.28); color: #bbf7d0; font-size: 13px; line-height: 1.55; }
+        .vy-sent > :global(svg) { flex-shrink: 0; color: #4ade80; margin-top: 1px; }
+        .vy-sent-body { flex: 1; min-width: 0; }
+        .vy-sent-title { margin: 0 0 3px; color: #fff; font-weight: 600; font-size: 13.5px; }
+        .vy-sent-text { margin: 0; color: #bbf7d0; font-size: 12.5px; line-height: 1.55; }
+        .vy-sent-text strong { color: #fff; font-weight: 600; word-break: break-word; }
+        .vy-sent-close { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin: -12px -8px -12px 0; padding: 0; background: none; border: none; border-radius: 8px; color: #86efac; cursor: pointer; transition: background 0.2s, color 0.2s; }
+        .vy-sent-close:hover { background: rgba(34,197,94,0.15); color: #dcfce7; }
+        .vy-sent-close :global(svg) { margin-top: 0; }
+        .vy-deleted { display: flex; align-items: center; gap: 11px; margin: 4px 0 24px; padding: 13px 15px; border-radius: 12px; background: rgba(34,197,94,0.10); border: 1px solid rgba(34,197,94,0.30); color: #bbf7d0; font-size: 13.5px; line-height: 1.5; }
+        .vy-deleted :global(svg) { flex-shrink: 0; color: #4ade80; }
+        .vy-deleted span { flex: 1; }
+        .vy-deleted-close { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin: -10px -6px -10px 0; padding: 0; background: none; border: none; border-radius: 8px; color: #86efac; cursor: pointer; transition: background 0.2s, color 0.2s; }
+        .vy-deleted-close:hover { background: rgba(34,197,94,0.15); color: #dcfce7; }
         .vy-resend { margin-top: 12px; }
         .vy-resend-btn { width: 100%; min-height: 44px; border-radius: 10px; border: 1px solid rgba(197,160,89,0.4); background: rgba(197,160,89,0.08); color: #d4af6a; font-size: 13px; font-weight: 500; font-family: inherit; cursor: pointer; transition: background 0.2s, border-color 0.2s; }
         .vy-resend-btn:hover:not(:disabled) { background: rgba(197,160,89,0.14); border-color: rgba(197,160,89,0.6); }

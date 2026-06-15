@@ -117,6 +117,7 @@ function formatGaugeValue(value: number | null, unit: KpiUnit): string {
   if (value === null || !Number.isFinite(value)) return INSUFFICIENT_DATA_LABEL;
   if (unit === "currency") return formatCurrency(value);
   if (unit === "percent") return formatPercent(value);
+  if (unit === "percent_ratio") return formatPercent(value, 1, "ratio");
   if (unit === "days") return `${formatNumber(value, 0)} j`;
   if (unit === "ratio" || unit === "score") return formatNumber(value, 2);
   return formatNumber(value);

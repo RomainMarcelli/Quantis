@@ -36,9 +36,15 @@ async function readApiError(res: Response): Promise<string> {
 /**
  * À appeler une fois le compte Firebase créé (self-signup cabinet).
  * Crée TOUJOURS un cabinet (firm_member). @param firmNameFallback nom par défaut
- * si rien en localStorage. @throws AccountSetupError si la création échoue.
+ * si rien en localStorage. @param password mot de passe du signup (optionnel) —
+ * transmis à firm/create pour une validation serveur de la politique forte
+ * (defense-in-depth). L'auto-réparation l'omet. @throws AccountSetupError si la
+ * création échoue.
  */
-export async function applyAccountSetup(firmNameFallback = ""): Promise<void> {
+export async function applyAccountSetup(
+  firmNameFallback = "",
+  password?: string
+): Promise<void> {
   if (typeof window === "undefined") return;
   const ls = window.localStorage;
 
@@ -62,7 +68,9 @@ export async function applyAccountSetup(firmNameFallback = ""): Promise<void> {
     res = await fetch(ROUTES.API_CABINET_FIRM_CREATE, {
       method: "POST",
       headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ name: firmName }),
+      // password transmis uniquement s'il est fourni (parcours signup) → le
+      // serveur applique la politique forte. Jamais stocké côté serveur.
+      body: JSON.stringify(password ? { name: firmName, password } : { name: firmName }),
     });
   } catch {
     throw new AccountSetupError("La création de votre cabinet a échoué (réseau). Réessayez.");

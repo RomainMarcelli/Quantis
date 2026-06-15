@@ -25,6 +25,27 @@ export interface AccountGateway {
   deleteAuthAccount(): Promise<void>;
 }
 
+/**
+ * Validation du profil d'un utilisateur CABINET (firm_member). Un cabinet n'a
+ * que des champs personnels (prénom, nom) — pas de SIREN / nom d'entreprise /
+ * taille / secteur (ce sont les infos des sociétés clientes, gérées au niveau
+ * des dossiers du portefeuille). Le « nom du cabinet » vit sur le doc firm et
+ * est validé côté route /api/cabinet/firm.
+ */
+export function validateFirmProfileInput(input: {
+  firstName: string;
+  lastName: string;
+}): AccountValidationErrors {
+  const errors: AccountValidationErrors = {};
+  if (input.firstName.trim().length < 2) {
+    errors.firstName = "Le prenom doit contenir au moins 2 caracteres.";
+  }
+  if (input.lastName.trim().length < 2) {
+    errors.lastName = "Le nom doit contenir au moins 2 caracteres.";
+  }
+  return errors;
+}
+
 export function validateAccountProfileInput(
   input: UserProfileUpdateInput
 ): AccountValidationErrors {

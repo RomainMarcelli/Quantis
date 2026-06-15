@@ -13,7 +13,8 @@ import { VyzorSelect } from "@/components/ui/VyzorSelect";
 import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import { useAccountType } from "@/hooks/useAccountType";
 import { useTheme } from "@/hooks/useTheme";
-import { deleteAccountData, updateAccountProfile } from "@/lib/account/account";
+import { deleteAccountData, updateAccountProfile, validateFirmProfileInput } from "@/lib/account/account";
+import { markAccountDeleted } from "@/lib/account/accountDeletedSignal";
 import { clearLocalAnalysisHint } from "@/lib/analysis/analysisAvailability";
 import { clearKnownFolderNames } from "@/lib/folders/folderRegistry";
 import {
@@ -49,6 +50,11 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
   // éditable via CompanyInfoCard). On masque alors les champs entreprise du
   // profil legacy pour éviter deux sources divergentes.
   const isCompanyOwner = accountType === ACCOUNT_TYPES.COMPANY_OWNER;
+  // Cabinet : profil PERSONNEL + nom du cabinet (pas de champs société cliente).
+  const isFirmMember = accountType === ACCOUNT_TYPES.FIRM_MEMBER;
+  // Champs entreprise (SIREN/Nom société/Taille/Secteur) : ni pour un cabinet
+  // (firm_member), ni pour un dirigeant (qui les gère via CompanyInfoCard).
+  const showCompanyFields = !isCompanyOwner && !isFirmMember;
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -68,6 +74,9 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
   const [sector, setSector] = useState("");
   const [customSector, setCustomSector] = useState("");
   const [email, setEmail] = useState("");
+  // Nom du cabinet (raison sociale) — vit sur firms/{firmId}.name, lu/écrit via
+  // /api/cabinet/firm. Utilisé uniquement en mode firm_member.
+  const [firmName, setFirmName] = useState("");
 
   useEffect(() => {
     if (!toast) {
@@ -122,6 +131,25 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
     })();
   }, [user]);
 
+  // Charge le nom du cabinet (firms/{firmId}.name) en mode cabinet.
+  useEffect(() => {
+    if (!user || !isFirmMember) return;
+    void (async () => {
+      try {
+        const idToken = await firebaseAuthGateway.getIdToken();
+        if (!idToken) return;
+        const res = await fetch("/api/cabinet/firm", {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { name?: string };
+        setFirmName(data.name ?? "");
+      } catch {
+        /* best-effort : le champ reste éditable même si la lecture échoue */
+      }
+    })();
+  }, [user, isFirmMember]);
+
   async function onSaveProfile() {
     if (!user) {
       return;
@@ -130,6 +158,54 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
     setSubmitting(true);
     setErrors({});
     setProfileSavedAt(null);
+
+    // ─── Cabinet (firm_member) : profil personnel + nom du cabinet ───────────
+    // On ne valide/sauvegarde QUE prénom + nom (champs perso) et le nom du
+    // cabinet (sur le doc firm). Aucun champ société cliente.
+    if (isFirmMember) {
+      const firmErrors = validateFirmProfileInput({ firstName, lastName });
+      const trimmedFirmName = firmName.trim();
+      if (firmErrors.firstName || firmErrors.lastName || trimmedFirmName.length < 2) {
+        setErrors({
+          ...firmErrors,
+          ...(trimmedFirmName.length < 2
+            ? { firmName: "Le nom du cabinet doit contenir au moins 2 caractères." }
+            : {}),
+        });
+        setToast({ type: "error", message: "Le formulaire contient des erreurs." });
+        setSubmitting(false);
+        return;
+      }
+      try {
+        await saveAccountProfile(user.uid, {
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+        });
+        const idToken = await firebaseAuthGateway.getIdToken();
+        const res = await fetch("/api/cabinet/firm", {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${idToken ?? ""}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ name: trimmedFirmName }),
+        });
+        if (!res.ok) {
+          const payload = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(payload.error || "Échec de la mise à jour du cabinet.");
+        }
+        setToast({ type: "success", message: "Profil mis à jour avec succès." });
+        setProfileSavedAt(new Date().toISOString());
+      } catch (error) {
+        setToast({
+          type: "error",
+          message: error instanceof Error ? error.message : "Mise à jour impossible.",
+        });
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
 
     const input: UserProfileUpdateInput = {
       firstName,
@@ -255,6 +331,9 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
       // Le compte est détruit: on nettoie aussi les traces locales.
       clearKnownFolderNames();
       clearLocalAnalysisHint();
+      // Signal one-shot lu sur "/" pour confirmer la suppression (posé AVANT le
+      // signOut : la souscription auth redirige vers "/" dès la déconnexion).
+      markAccountDeleted();
       try {
         await firebaseAuthGateway.signOut();
       } catch {
@@ -384,7 +463,9 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
         <p className="mt-2 text-sm text-white/75">
           {isCompanyOwner
             ? "Mettez à jour vos informations personnelles."
-            : "Mettez à jour vos informations entreprise et personnelles."}
+            : isFirmMember
+              ? "Mettez à jour vos informations personnelles et celles de votre cabinet."
+              : "Mettez à jour vos informations entreprise et personnelles."}
         </p>
 
         {/* Mobile : accès upload/analyse en GOLD, placé sous le texte. */}
@@ -401,6 +482,12 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
       {/* Dirigeant : carte entreprise adossée au doc Company (source unique). */}
       {isCompanyOwner ? <CompanyInfoCard /> : null}
 
+      {/* Profil personnel legacy (Email + Nom/Prénom + champs société). Masqué
+          pour un dirigeant (company_owner) : ses informations vivent désormais
+          dans CompanyInfoCard, et nom/prénom n'ont pas d'utilité côté
+          entreprise. Conservé pour le cabinet (firm_member) et les comptes
+          standards (champs société). */}
+      {!isCompanyOwner ? (
       <section className="precision-card relative z-10 rounded-2xl p-5">
         <div className="grid gap-4 md:grid-cols-2">
           <Field
@@ -410,7 +497,7 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
             disabled
             hint="L’email est géré par Firebase Auth."
           />
-          {!isCompanyOwner ? (
+          {showCompanyFields ? (
             <Field
               label="SIREN"
               value={siren}
@@ -420,7 +507,16 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
           ) : null}
           <Field label="Nom" value={lastName} onChange={setLastName} error={errors.lastName} />
           <Field label="Prénom" value={firstName} onChange={setFirstName} error={errors.firstName} />
-          {!isCompanyOwner ? (
+          {isFirmMember ? (
+            <Field
+              label="Nom du cabinet"
+              value={firmName}
+              onChange={setFirmName}
+              error={errors.firmName}
+              hint="Raison sociale de votre cabinet comptable."
+            />
+          ) : null}
+          {showCompanyFields ? (
             <>
               <Field
                 label="Nom de l’entreprise"
@@ -502,6 +598,7 @@ export function AccountView({ fromAnalysis = false }: AccountViewProps) {
           ) : null}
         </div>
       </section>
+      ) : null}
 
       <section className="precision-card relative z-10 rounded-2xl p-5">
         <h2 className="text-lg font-semibold text-white">Zone sensible</h2>

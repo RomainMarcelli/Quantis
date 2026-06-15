@@ -45,7 +45,9 @@ import { buildSyntheseYearOptions, filterAnalysesByYear, resolveAnalysisYear } f
 // + drill-down + colonne comparaison N-1).
 import { ExportSyntheseButton } from "@/components/synthese/ExportSyntheseButton";
 import { downloadStatementReport } from "@/lib/reports/downloadStatementReport";
-import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
+import { describeReportError } from "@/lib/reports/reportErrorMessage";
+import { CockpitEmptyState } from "@/components/analysis/CockpitEmptyState";
+import { useCockpitReadScopeId, useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import type { AnalysisRecord } from "@/types/analysis";
 import type { AuthenticatedUser } from "@/types/auth";
 
@@ -68,6 +70,8 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
   const router = useRouter();
   // Dossier effectif : dirigeant → sa company ; cabinet → dossier actif du store.
   const activeCompanyId = useEffectiveCompanyId();
+  // Scope des LECTURES (firm_member sans dossier → aucune donnée). Cf. FIX_FIRM_SCOPE.
+  const readScopeId = useCockpitReadScopeId();
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [analyses, setAnalyses] = useState<AnalysisRecord[]>([]);
   const [fetchState, setFetchState] = useState<FetchState>("idle");
@@ -106,14 +110,14 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
     if (!user) return;
     void loadAnalyses(user);
     // Recharge quand le dossier actif change (mode cabinet).
-  }, [user, activeCompanyId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user, activeCompanyId, readScopeId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function loadAnalyses(currentUser: AuthenticatedUser) {
     setFetchState("loading");
     setErrorMessage(null);
     try {
       const [history, profile] = await Promise.all([
-        listUserAnalyses(currentUser.uid, undefined, activeCompanyId),
+        listUserAnalyses(currentUser.uid, undefined, readScopeId),
         getUserProfile(currentUser.uid),
       ]);
       setAnalyses(history);
@@ -373,6 +377,7 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
   const headerActions = activeAnalysis && mode !== "tft" ? (
     <ExportSyntheseButton
       label={exportLabel}
+      exportKind="statement"
       onExport={async (format) => {
         const err = await downloadStatementReport({
           analysisId: activeAnalysis.id,
@@ -380,7 +385,8 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
           effectiveMappedData: activeAnalysis.mappedData,
           format,
         });
-        if (err) console.warn("[statement-report] download failed", err);
+        // Throw → la modale d'export affiche l'erreur (Réessayer / Fermer).
+        if (err) throw new Error(describeReportError(err));
       }}
     />
   ) : null;
@@ -421,20 +427,14 @@ export function FinancialStatementsView({ mode }: FinancialStatementsViewProps) 
         )}
 
         {fetchState === "ready" && !activeAnalysis && (
-          <div className="precision-card rounded-2xl px-5 py-6">
-            <p className="text-sm font-medium text-white">Aucune analyse disponible.</p>
-            <p className="mt-1 text-xs text-white/60">
-              Importez une liasse Excel/PDF ou connectez Pennylane / MyUnisoft / Odoo depuis{" "}
-              <button
-                type="button"
-                onClick={() => router.push("/documents")}
-                className="text-quantis-gold underline hover:no-underline"
-              >
-                Documents
-              </button>
-              .
-            </p>
-          </div>
+          /* Empty state PARTAGÉ (même bloc que Synthèse / Tableau de bord) au
+             lieu de l'ancien message brut "Aucune analyse disponible…". */
+          <CockpitEmptyState
+            hasAnyAnalysis={false}
+            onImport={() => router.push("/upload")}
+            onConnect={() => router.push("/documents")}
+            onManualEntry={() => router.push("/upload/manual")}
+          />
         )}
 
         {fetchState === "ready" && activeAnalysis && qualityReport ? (

@@ -31,6 +31,7 @@ import {
   resolveCurrentAnalysisForSource
 } from "@/lib/source/resolveSourceAnalyses";
 import { downloadFinancialReport } from "@/lib/reports/downloadFinancialReport";
+import { describeReportError } from "@/lib/reports/reportErrorMessage";
 import { exportAnalysisDataAsJson } from "@/lib/export/exportAnalysisData";
 import {
   buildSyntheseYearOptions,
@@ -47,7 +48,7 @@ import {
 import { firebaseAuthGateway } from "@/services/auth";
 import { persistPendingAnalysisForUser } from "@/services/pendingAnalysisSync";
 import { getUserProfile } from "@/services/userProfileStore";
-import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
+import { useCockpitReadScopeId, useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import type { AnalysisRecord } from "@/types/analysis";
 import type { AuthenticatedUser } from "@/types/auth";
 import { SyntheseDashboard } from "@/components/synthese/SyntheseDashboard";
@@ -55,6 +56,10 @@ import { ExportSyntheseButton } from "@/components/synthese/ExportSyntheseButton
 import { TemporalityBar } from "@/components/temporality/TemporalityBar";
 import { StaticYearBar } from "@/components/temporality/StaticYearBar";
 import { ComparisonModeToggle } from "@/components/kpi/ComparisonModeToggle";
+import { ComparisonReferenceToggle } from "@/components/kpi/ComparisonReferenceToggle";
+import { useComparisonReference } from "@/lib/kpi/comparisonReferenceStore";
+import { resolveReferenceKpis } from "@/lib/kpi/resolveReferenceKpis";
+import { useBudget } from "@/hooks/useBudget";
 import { useTemporality } from "@/lib/temporality/temporalityContext";
 import { recomputeKpisForPeriod } from "@/lib/temporality/recomputeKpisForPeriod";
 import { computePreviousPeriod } from "@/lib/temporality/computePreviousPeriod";
@@ -77,6 +82,8 @@ export function SyntheseView() {
   const router = useRouter();
   // Dossier effectif : dirigeant → sa company ; cabinet → dossier actif du store.
   const effectiveCompanyId = useEffectiveCompanyId();
+  // Scope des LECTURES (firm_member sans dossier → aucune donnée). Cf. FIX_FIRM_SCOPE.
+  const readScopeId = useCockpitReadScopeId();
 
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [greetingName, setGreetingName] = useState("Utilisateur");
@@ -144,7 +151,7 @@ export function SyntheseView() {
     // Recharge quand le dossier actif change (mode cabinet — switch dossier
     // dans le dropdown ou depuis le portefeuille).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, effectiveCompanyId]);
+  }, [user, effectiveCompanyId, readScopeId]);
 
   // Source active : lue depuis Firestore via le hook unifié.
   // Si l'utilisateur n'a rien sélectionné (toggle binaire vert/rouge dans
@@ -250,10 +257,31 @@ export function SyntheseView() {
     ).kpis;
   }, [analysisPair.current, temporality.periodStart, temporality.periodEnd]);
 
+  // FEAT_BUDGET_VS_ACTUAL — charge le budget de l'exercice courant et
+  // résout la référence affichée (N-1 ou Budget) selon le toggle utilisateur.
+  // Fallback silencieux sur N-1 si le mode = "budget" mais aucun budget
+  // n'est importé pour l'année.
+  const { reference: comparisonReference } = useComparisonReference();
+  const { budgetKpis } = useBudget(
+    effectiveCompanyId,
+    analysisPair.current?.fiscalYear ?? null,
+  );
+  const resolvedReference = useMemo(
+    () =>
+      resolveReferenceKpis({
+        mode: comparisonReference,
+        previousKpis: previousKpis ?? analysisPair.previous?.kpis ?? null,
+        budgetKpis,
+      }),
+    [comparisonReference, previousKpis, analysisPair.previous, budgetKpis],
+  );
+
   const synthese = useMemo(() => {
     if (!analysisPair.current || !effective) return null;
-    return buildSyntheseViewModel(effective.kpis, analysisPair.previous?.kpis ?? null, sector);
-  }, [analysisPair, effective, sector]);
+    // Le ViewModel reçoit la RÉFÉRENCE RÉSOLUE (peut être budget OU N-1) —
+    // c'est la même primitive `computePeriodComparison` qui consomme derrière.
+    return buildSyntheseViewModel(effective.kpis, resolvedReference.kpis, sector);
+  }, [analysisPair, effective, sector, resolvedReference]);
 
   useEffect(() => {
     if (!pendingSearchTarget) {
@@ -286,7 +314,7 @@ export function SyntheseView() {
       }
 
       const [history, profile] = await Promise.all([
-        listUserAnalyses(currentUser.uid, undefined, effectiveCompanyId),
+        listUserAnalyses(currentUser.uid, undefined, readScopeId),
         getUserProfile(currentUser.uid)
       ]);
 
@@ -295,11 +323,8 @@ export function SyntheseView() {
       setSector(profile?.sector ?? null);
       setAllAnalyses(history);
 
-      if (!history.length) {
-        setErrorMessage(
-          "Aucune analyse disponible pour le moment. Importez un fichier pour démarrer votre analyse financière."
-        );
-      }
+      // Pas de bandeau "Aucune analyse…" ici : l'état vide est déjà rendu par
+      // <SyntheseEmptyState> (bloc dédié). Évite le message dupliqué.
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : "Impossible de charger la synthèse pour le moment."
@@ -331,6 +356,7 @@ export function SyntheseView() {
   // temporalité — il pilote l'affichage de l'évolution N-1 sur toutes les
   // cartes KPI de la page. Visible uniquement quand une analyse est active
   // (sinon il n'y a rien à comparer).
+  const budgetAvailableForYear = budgetKpis !== null;
   const headerTemporalityBar = showTemporalityBar ? (
     <div className="flex flex-wrap items-center gap-3">
       <TemporalityBar
@@ -338,6 +364,7 @@ export function SyntheseView() {
         daysInPeriod={null}
         flat
       />
+      <ComparisonReferenceToggle budgetAvailable={budgetAvailableForYear} />
       <ComparisonModeToggle />
     </div>
   ) : analysisPair.current && yearOptions.length > 0 ? (
@@ -347,6 +374,7 @@ export function SyntheseView() {
         value={selectedYearValue}
         onChange={setSelectedYearValue}
       />
+      <ComparisonReferenceToggle budgetAvailable={budgetAvailableForYear} />
       <ComparisonModeToggle />
     </div>
   ) : null;
@@ -372,7 +400,9 @@ export function SyntheseView() {
             effectiveKpis: effective?.kpis ?? null,
             format,
           });
-          if (err) console.warn("[financial-report] download failed", err);
+          // Throw → la modale d'export (ExportLoadingModal) affiche l'erreur
+          // avec un bouton Réessayer au lieu d'un échec silencieux.
+          if (err) throw new Error(describeReportError(err));
         }}
       />
       <button
@@ -499,7 +529,7 @@ export function SyntheseView() {
               parserVersion={analysisPair.current.parserVersion}
               sourceMetadata={analysisPair.current.sourceMetadata ?? null}
               currentKpis={effective?.kpis ?? null}
-              previousKpis={previousKpis}
+              previousKpis={resolvedReference.kpis}
               analyses={allAnalyses}
               currentAnalysis={analysisPair.current}
               activeBankingSource={activeBankingSource}

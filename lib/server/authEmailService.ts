@@ -5,6 +5,7 @@ import { buildPasswordResetEmailTemplate } from "@/lib/email/templates/passwordR
 import { buildVerificationEmailTemplate } from "@/lib/email/templates/verificationEmailTemplate";
 import { getFirebaseAdminAuth } from "@/lib/server/firebaseAdmin";
 import { getResendClient, getResendFromEmail } from "@/lib/server/resendClient";
+import { getEmailLogoAttachment } from "@/lib/server/emailLogoAttachment";
 
 type SendVerificationEmailInput = {
   idToken: string;
@@ -45,12 +46,14 @@ export async function sendVerificationEmail(input: SendVerificationEmailInput): 
     verificationUrl: verificationLink
   });
 
+  const logo = getEmailLogoAttachment();
   await getResendClient().emails.send({
     from: getResendFromEmail(),
     to: normalizedEmail,
     subject: template.subject,
     html: template.html,
-    text: template.text
+    text: template.text,
+    ...(logo ? { attachments: [logo] } : {})
   });
 }
 
@@ -85,12 +88,14 @@ export async function sendPasswordResetEmail(input: SendPasswordResetEmailInput)
     resetUrl: resetLink
   });
 
+  const logo = getEmailLogoAttachment();
   await getResendClient().emails.send({
     from: getResendFromEmail(),
     to: normalizedEmail,
     subject: template.subject,
     html: template.html,
-    text: template.text
+    text: template.text,
+    ...(logo ? { attachments: [logo] } : {})
   });
 }
 

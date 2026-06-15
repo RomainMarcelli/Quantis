@@ -22,6 +22,7 @@ import { useAccountType } from "@/hooks/useAccountType";
 import { ROUTES } from "@/lib/config/routes";
 import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
 import { resolvePostAuthDestination } from "@/lib/auth/postAuthRouter";
+import { isSignupTransition } from "@/lib/auth/signupTransition";
 
 const DEFAULT_FALLBACK: Record<AccountType, string> = {
   [ACCOUNT_TYPES.FIRM_MEMBER]: ROUTES.CABINET_PORTFOLIO,
@@ -68,6 +69,11 @@ export function AccountTypeGuard({
     // ── Mode publicOnly : redirige les users connectés vers leur dashboard ──
     // Destination déléguée au routeur unique (O2) — jamais un carrefour.
     if (publicOnly) {
+      // Pendant un signup cabinet, l'utilisateur est transitoirement authentifié
+      // sur /register : on NE l'éjecte PAS (sinon course avec la redirection
+      // /login?verifyEmail=1 → bannière perdue). Le signup pose lui-même la
+      // destination finale.
+      if (isSignupTransition()) return;
       if (authedUid && accountType) {
         const dest = resolvePostAuthDestination({
           authed: true,
@@ -129,6 +135,10 @@ export function AccountTypeGuard({
 
   // ── Pas de flash : on rend null pendant que le useEffect redirige ──
   if (publicOnly) {
+    // Pendant un signup cabinet, l'utilisateur est transitoirement authentifié
+    // sur /register : on garde la page VISIBLE et on n'éjecte pas (sinon écran
+    // noir / course de redirection). Le signup pose lui-même sa destination.
+    if (isSignupTransition()) return <>{children}</>;
     if (authedUid && accountType) return null;
     return <>{children}</>;
   }

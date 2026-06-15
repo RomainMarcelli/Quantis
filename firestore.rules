@@ -343,6 +343,73 @@ service cloud.firestore {
       }
     }
 
+    // FIX_BUDGET_FIRESTORE_RULES — collection `budgets` introduite par
+    // FEAT_BUDGET_VS_ACTUAL. Chaque doc = un budget prévisionnel par
+    // (companyId, fiscalYear). ID déterministe `{companyId}_{fiscalYear}`
+    // calculé par `services/budget/budgetDocId.ts`. Schéma écrit par
+    // `services/budget/budgetStore.saveBudget` :
+    //   { companyId, fiscalYear, mappedData, sourceFileName, uploadedBy,
+    //     uploadedAt, _serverTimestamp }
+    //
+    // Modèle de sécurité calqué sur `analyses` + `folders` scopés companyId :
+    //   - accès = utilisateur ayant accès à la Company (owner / membre cabinet)
+    //   - `uploadedBy` est le pendant de `userId` côté analyses (auteur du write)
+    //   - companyId + fiscalYear IMMUABLES (bakés dans l'ID déterministe —
+    //     déplacer un budget vers une autre Company est interdit)
+    //
+    // `saveBudget` utilise `setDoc(merge: false)` qui peut déclencher SOIT
+    // create (1er import) SOIT update (réimport écrasant) — on couvre les deux
+    // chemins avec les MÊMES contraintes d'autorisation.
+    match /budgets/{budgetId} {
+      // Lecture : tout user ayant accès à la Company du budget.
+      allow read: if request.auth != null
+        && canAccessCompany(resource.data.companyId);
+
+      // Création : l'uploader = auth.uid, accès Company requis, champs structurels.
+      allow create: if request.auth != null
+        && request.resource.data.uploadedBy == request.auth.uid
+        && request.resource.data.companyId is string
+        && request.resource.data.fiscalYear is int
+        && request.resource.data.mappedData is map
+        && canAccessCompany(request.resource.data.companyId);
+
+      // Mise à jour (réimport via setDoc(merge:false)) : maintenir l'accès,
+      // companyId+fiscalYear immuables, uploadedBy = auth.uid (le re-writer).
+      allow update: if request.auth != null
+        && canAccessCompany(resource.data.companyId)
+        && request.resource.data.companyId == resource.data.companyId
+        && request.resource.data.fiscalYear == resource.data.fiscalYear
+        && request.resource.data.uploadedBy == request.auth.uid
+        && request.resource.data.mappedData is map;
+
+      // Suppression : tout user ayant accès à la Company.
+      allow delete: if request.auth != null
+        && canAccessCompany(resource.data.companyId);
+    }
+
+    // Trésorerie importée MANUELLEMENT via Excel (alternative à Bridge).
+    // ID = companyId. Un snapshot par entreprise — réécrit à chaque import.
+    // Calqué sur /budgets : canAccessCompany via owner direct OU firm member.
+    match /banking_summaries_manual/{summaryId} {
+      allow read: if request.auth != null
+        && canAccessCompany(resource.data.companyId);
+
+      allow create: if request.auth != null
+        && request.resource.data.uploadedBy == request.auth.uid
+        && request.resource.data.companyId is string
+        && request.resource.data.summary is map
+        && canAccessCompany(request.resource.data.companyId);
+
+      allow update: if request.auth != null
+        && canAccessCompany(resource.data.companyId)
+        && request.resource.data.companyId == resource.data.companyId
+        && request.resource.data.uploadedBy == request.auth.uid
+        && request.resource.data.summary is map;
+
+      allow delete: if request.auth != null
+        && canAccessCompany(resource.data.companyId);
+    }
+
     // Journal d'audit des appels API tierces (MyUnisoft, Pennylane, Bridge,
     // Odoo, FEC). Écriture EXCLUSIVEMENT côté serveur via Admin SDK
     // (cf. lib/server/integrationAudit.ts). Aucune écriture client autorisée.

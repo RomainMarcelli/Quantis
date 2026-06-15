@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { getKpiDiagnostic, pickSuggestedQuestion } from "@/lib/kpi/kpiDiagnostic";
+import { KPI_REGISTRY } from "@/lib/kpi/kpiRegistry";
 
 describe("getKpiDiagnostic", () => {
   it("returns 'neutral' when value is null or undefined", () => {
@@ -32,6 +33,35 @@ describe("getKpiDiagnostic", () => {
   it("partial thresholds (just danger): used as cutoff", () => {
     expect(getKpiDiagnostic(-50_000, { danger: 0 })).toBe("danger");
     expect(getKpiDiagnostic(50_000, { danger: 0 })).toBe("neutral");
+  });
+
+  // F-H2 : ROE/ROCE sont stockés en RATIO (0.085 ≈ 8,5 %) ; leurs seuils du
+  // registre doivent être sur la même échelle, sinon un KPI sain ressort en
+  // rouge « danger ». On teste avec les seuils RÉELS du registre.
+  describe("ROE/ROCE — valeur stockée en ratio vs seuils du registre (F-H2)", () => {
+    it("un ROE sain (8,5 % = 0.085) n'est PAS classé danger", () => {
+      const t = KPI_REGISTRY.roe.thresholds;
+      expect(getKpiDiagnostic(0.085, t)).not.toBe("danger");
+      expect(getKpiDiagnostic(0.085, t)).toBe("warning"); // 5–10 % = zone basse saine
+    });
+
+    it("un ROE > 10 % (0.12) est good ; un ROE négatif est danger", () => {
+      const t = KPI_REGISTRY.roe.thresholds;
+      expect(getKpiDiagnostic(0.12, t)).toBe("good");
+      expect(getKpiDiagnostic(-0.02, t)).toBe("danger");
+    });
+
+    it("un ROCE sain (8,5 % = 0.085) n'est PAS classé danger", () => {
+      const t = KPI_REGISTRY.roce.thresholds;
+      expect(getKpiDiagnostic(0.085, t)).not.toBe("danger");
+      expect(getKpiDiagnostic(0.085, t)).toBe("warning");
+    });
+
+    it("un ROCE >= 12 % (0.12) est good ; un ROCE faible (2 %) est danger", () => {
+      const t = KPI_REGISTRY.roce.thresholds;
+      expect(getKpiDiagnostic(0.12, t)).toBe("good");
+      expect(getKpiDiagnostic(0.02, t)).toBe("danger");
+    });
   });
 });
 

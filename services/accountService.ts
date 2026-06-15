@@ -36,8 +36,10 @@ export async function loadAccountProfile(
 
 export async function saveAccountProfile(
   userId: string,
-  updates: UserProfileUpdateInput
+  updates: Partial<UserProfileUpdateInput>
 ): Promise<void> {
+  // setDoc(merge) côté store → un patch partiel (ex: { firstName, lastName }
+  // pour un firm_member) ne touche pas aux autres champs.
   await updateUserProfile(userId, updates);
 }
 

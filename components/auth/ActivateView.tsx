@@ -7,12 +7,13 @@
 // du cabinet sur le doc Company (source unique), via /api/invite/accept.
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Building2, Eye, EyeOff, Loader2, Lock } from "lucide-react";
+import { Building2, Check, Circle, Eye, EyeOff, Loader2, Lock } from "lucide-react";
 import { firebaseAuthGateway } from "@/services/auth";
 import { VyzorLoader } from "@/components/ui/VyzorLoader";
 import { ROUTES } from "@/lib/config/routes";
+import { getPasswordRuleChecks, isPasswordCompliant } from "@/lib/auth/passwordPolicy";
 import type { CompanySizeCategory, FinanceLevel } from "@/services/companies/types";
 import { SECTOR_OPTIONS } from "@/lib/onboarding/options";
 import { AuthBackground } from "@/components/auth/AuthBackground";
@@ -60,6 +61,9 @@ export function ActivateView({ token }: { token: string }) {
   const [financeLevel, setFinanceLevel] = useState<FinanceLevel | "">("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Checklist live — même policy partagée que l'inscription cabinet/entreprise
+  // et la réinitialisation (12 car. + maj/min/chiffre/spécial).
+  const passwordRules = useMemo(() => getPasswordRuleChecks(password), [password]);
 
   useEffect(() => {
     let cancelled = false;
@@ -102,8 +106,8 @@ export function ActivateView({ token }: { token: string }) {
       setError("Le nom de l'entreprise est requis.");
       return;
     }
-    if (password.length < 8) {
-      setError("Mot de passe : 8 caractères minimum.");
+    if (!isPasswordCompliant(password)) {
+      setError("Mot de passe : 12 caractères minimum, avec majuscule, minuscule, chiffre et caractère spécial.");
       return;
     }
     setSubmitting(true);
@@ -231,12 +235,23 @@ export function ActivateView({ token }: { token: string }) {
               <div className="vy-field">
                 <Lock className="vy-field-icon" size={18} aria-hidden />
                 <input id="vy-pwd" type={showPassword ? "text" : "password"} value={password}
-                  onChange={(e) => setPassword(e.target.value)} placeholder="8 caractères minimum" autoComplete="new-password" />
+                  onChange={(e) => setPassword(e.target.value)} placeholder="12 caractères minimum" autoComplete="new-password" />
                 <button type="button" className="vy-eye" onClick={() => setShowPassword((s) => !s)}
                   aria-label={showPassword ? "Masquer" : "Afficher"}>
                   {showPassword ? <EyeOff size={17} aria-hidden /> : <Eye size={17} aria-hidden />}
                 </button>
               </div>
+
+              {password.length > 0 ? (
+                <div className="vy-rules">
+                  {passwordRules.map((rule) => (
+                    <span key={rule.key} className={`vy-rule ${rule.isValid ? "ok" : ""}`}>
+                      {rule.isValid ? <Check size={11} aria-hidden /> : <Circle size={11} aria-hidden />}
+                      {rule.label}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
 
               <label className="vy-label vy-mt" htmlFor="vy-sector">Secteur d&apos;activité</label>
               <select id="vy-sector" className="vy-input" value={sector} onChange={(e) => setSector(e.target.value)}>
@@ -311,6 +326,9 @@ export function ActivateView({ token }: { token: string }) {
         .vy-level { flex: 1; height: 42px; border-radius: 10px; font-size: 13px; font-weight: 500; font-family: inherit; cursor: pointer; color: #9ca3af; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); transition: all 0.18s; }
         .vy-level:hover { border-color: rgba(197,160,89,0.3); }
         .vy-level.active { color: #c5a059; background: rgba(197,160,89,0.08); border-color: rgba(197,160,89,0.5); }
+        .vy-rules { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+        .vy-rule { display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px; border-radius: 999px; font-size: 11px; color: #6b7280; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08); }
+        .vy-rule.ok { color: #c5a059; background: rgba(197,160,89,0.08); border-color: rgba(197,160,89,0.3); }
         .vy-error { margin-top: 16px; padding: 10px 13px; border-radius: 10px; background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.25); color: #fca5a5; font-size: 13px; }
         .vy-submit { width: 100%; height: 50px; margin-top: 22px; border: none; border-radius: 12px; background: linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%); color: #1a1505; font-weight: 600; font-size: 15px; font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 24px rgba(197,160,89,0.25); transition: transform 0.15s, box-shadow 0.25s, filter 0.2s; }
         .vy-submit:hover:not(:disabled) { box-shadow: 0 0 36px rgba(197,160,89,0.4); filter: brightness(1.05); }

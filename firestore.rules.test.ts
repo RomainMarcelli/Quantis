@@ -223,3 +223,113 @@ describe("Firestore rules — analyses scopées par dossier (D3)", () => {
     await assertSucceeds(getDoc(doc(db, "companies/co-X")));
   });
 });
+
+// ─── FIX_BUDGET_FIRESTORE_RULES — collection `budgets` ────────────────────
+describe("Firestore rules — budgets scopés par companyId (FEAT_BUDGET_VS_ACTUAL)", () => {
+  const validBudget = (overrides: Record<string, unknown>) => ({
+    companyId: "co-X",
+    fiscalYear: 2026,
+    mappedData: { total_prod_expl: 3_000_000 },
+    sourceFileName: "budget.xlsx",
+    uploadedBy: "dirigeant",
+    uploadedAt: "2026-06-10T00:00:00.000Z",
+    ...overrides,
+  });
+
+  it("le dirigeant (owner de co-X) crée le budget de co-X", async () => {
+    const db = testEnv.authenticatedContext("dirigeant").firestore();
+    await assertSucceeds(setDoc(doc(db, "budgets/co-X_2026"), validBudget({})));
+  });
+
+  it("le cabinet (membre firm-1) crée le budget de co-X", async () => {
+    const db = testEnv.authenticatedContext("cabinet").firestore();
+    await assertSucceeds(
+      setDoc(doc(db, "budgets/co-X_2026"), validBudget({ uploadedBy: "cabinet" })),
+    );
+  });
+
+  it("un tiers sans accès à co-X NE peut PAS créer le budget de co-X", async () => {
+    const db = testEnv.authenticatedContext("autre").firestore();
+    await assertFails(
+      setDoc(doc(db, "budgets/co-X_2026"), validBudget({ uploadedBy: "autre" })),
+    );
+  });
+
+  it("le dirigeant lit le budget de co-X (créé par le cabinet)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(
+        doc(ctx.firestore(), "budgets/co-X_2026"),
+        validBudget({ uploadedBy: "cabinet" }),
+      );
+    });
+    const db = testEnv.authenticatedContext("dirigeant").firestore();
+    await assertSucceeds(getDoc(doc(db, "budgets/co-X_2026")));
+  });
+
+  it("un tiers NE lit PAS le budget de co-X (cloisonnement multi-tenant)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "budgets/co-X_2026"), validBudget({}));
+    });
+    const db = testEnv.authenticatedContext("autre").firestore();
+    await assertFails(getDoc(doc(db, "budgets/co-X_2026")));
+  });
+
+  it("le dirigeant supprime le budget de co-X", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "budgets/co-X_2026"), validBudget({}));
+    });
+    const db = testEnv.authenticatedContext("dirigeant").firestore();
+    await assertSucceeds(deleteDoc(doc(db, "budgets/co-X_2026")));
+  });
+
+  it("un tiers NE peut PAS supprimer le budget de co-X", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "budgets/co-X_2026"), validBudget({}));
+    });
+    const db = testEnv.authenticatedContext("autre").firestore();
+    await assertFails(deleteDoc(doc(db, "budgets/co-X_2026")));
+  });
+
+  it("réimport (update) : le cabinet écrase un budget existant créé par le dirigeant", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "budgets/co-X_2026"), validBudget({}));
+    });
+    const db = testEnv.authenticatedContext("cabinet").firestore();
+    await assertSucceeds(
+      setDoc(
+        doc(db, "budgets/co-X_2026"),
+        validBudget({ uploadedBy: "cabinet", sourceFileName: "budget-v2.xlsx" }),
+      ),
+    );
+  });
+
+  it("refuse l'update qui DÉPLACE le budget vers une autre Company (companyId immuable)", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "budgets/co-X_2026"), validBudget({}));
+    });
+    const db = testEnv.authenticatedContext("dirigeant").firestore();
+    await assertFails(
+      setDoc(doc(db, "budgets/co-X_2026"), validBudget({ companyId: "co-Y" })),
+    );
+  });
+
+  it("refuse la création avec uploadedBy != auth.uid (anti-usurpation)", async () => {
+    const db = testEnv.authenticatedContext("dirigeant").firestore();
+    await assertFails(
+      setDoc(doc(db, "budgets/co-X_2026"), validBudget({ uploadedBy: "cabinet" })),
+    );
+  });
+
+  it("refuse la création sans companyId (champ obligatoire)", async () => {
+    const db = testEnv.authenticatedContext("dirigeant").firestore();
+    await assertFails(
+      setDoc(doc(db, "budgets/co-X_2026"), {
+        fiscalYear: 2026,
+        mappedData: {},
+        uploadedBy: "dirigeant",
+        sourceFileName: "x.xlsx",
+        uploadedAt: "2026-06-10T00:00:00.000Z",
+      }),
+    );
+  });
+});

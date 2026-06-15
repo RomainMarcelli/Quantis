@@ -3,12 +3,14 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { ScrollRevealInitializer } from "@/components/ui/ScrollRevealInitializer";
+import { SuspendedAccountGate } from "@/components/auth/SuspendedAccountGate";
 import { ThemeProvider } from "@/components/ui/ThemeProvider";
 import { ProductTourProvider } from "@/components/product-tour/ProductTourProvider";
 import { TemporalityProvider } from "@/lib/temporality/temporalityContext";
 import { ActiveCompanyProvider } from "@/lib/stores/activeCompanyStore";
 import { MobileNavProvider } from "@/lib/stores/mobileNavStore";
 import { ComparisonModeProvider } from "@/lib/kpi/comparisonModeStore";
+import { ComparisonReferenceProvider } from "@/lib/kpi/comparisonReferenceStore";
 import "./globals.css";
 
 const inter = Inter({
@@ -49,10 +51,13 @@ export default function RootLayout({
             <TemporalityProvider>
               <ActiveCompanyProvider>
                 <ComparisonModeProvider>
-                  <MobileNavProvider>
-                    <ScrollRevealInitializer />
-                    {children}
-                  </MobileNavProvider>
+                  <ComparisonReferenceProvider>
+                    <MobileNavProvider>
+                      <ScrollRevealInitializer />
+                      <SuspendedAccountGate />
+                      {children}
+                    </MobileNavProvider>
+                  </ComparisonReferenceProvider>
                 </ComparisonModeProvider>
               </ActiveCompanyProvider>
             </TemporalityProvider>

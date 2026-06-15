@@ -19,7 +19,8 @@ import {
   ONBOARDING_UPLOAD_CONTEXT_COMPLETED_EVENT,
   ONBOARDING_UPLOAD_FILE_ADDED_EVENT
 } from "@/lib/onboarding/events";
-import { AUTHENTICATED_TOUR_STEPS, getProductTourSteps } from "@/lib/onboarding/productTour";
+import { getAuthenticatedTourSteps, getProductTourSteps } from "@/lib/onboarding/productTour";
+import { ACCOUNT_TYPES, type AccountType } from "@/lib/config/account-types";
 import {
   emitSearchNavigation,
   storeSearchTarget,
@@ -32,6 +33,7 @@ import {
   saveUserOnboardingTourCompleted
 } from "@/services/userProfileStore";
 import type {
+  ProductTourAccountKind,
   ProductTourAudience,
   ProductTourRoute,
   ProductTourStep
@@ -100,6 +102,11 @@ export function ProductTourProvider({ children }: { children: ReactNode }) {
   const [authState, setAuthState] = useState<"loading" | "anonymous" | "authenticated">("loading");
 
   const currentUserIdRef = useRef<string | null>(null);
+  // Type de compte de l'utilisateur connecté → choisit le flux authentifié
+  // (cabinet vs dirigeant). Résolu depuis users/{uid}.accountType. Null tant
+  // qu'il n'est pas chargé (le self-signup = cabinet, donc l'inconnu retombe
+  // sur le flux cabinet via resolveAccountKind).
+  const accountTypeRef = useRef<AccountType | null>(null);
   const currentStepIndexRef = useRef(0);
   const stepsRef = useRef<ProductTourStep[]>([]);
   const isActiveRef = useRef(false);
@@ -124,7 +131,9 @@ export function ProductTourProvider({ children }: { children: ReactNode }) {
   const startTourInternal = useCallback(
     (audience: ProductTourAudience, startStepId?: string): boolean => {
       const nextSteps =
-        audience === "authenticated" ? AUTHENTICATED_TOUR_STEPS : getProductTourSteps("anonymous");
+        audience === "authenticated"
+          ? getAuthenticatedTourSteps(resolveAccountKind(accountTypeRef.current))
+          : getProductTourSteps("anonymous");
       if (!nextSteps.length) {
         return false;
       }
@@ -235,6 +244,7 @@ export function ProductTourProvider({ children }: { children: ReactNode }) {
 
       currentUserIdRef.current = nextUserId;
       if (!user || !user.emailVerified) {
+        accountTypeRef.current = null;
         setAuthState("anonymous");
         return;
       }
@@ -243,6 +253,34 @@ export function ProductTourProvider({ children }: { children: ReactNode }) {
 
     return unsubscribe;
   }, []);
+
+  // Résolution du type de compte dès qu'on est authentifié — indépendante de la
+  // synchro distante de complétion. Garantit que `accountTypeRef` est posé avant
+  // que les transitions de flux (post-connexion) ne démarrent le tour
+  // authentifié, pour choisir cabinet vs dirigeant sans course.
+  useEffect(() => {
+    if (authState !== "authenticated") {
+      return;
+    }
+    const userId = currentUserIdRef.current;
+    if (!userId) {
+      return;
+    }
+    let cancelled = false;
+    void getUserProfile(userId)
+      .then((profile) => {
+        if (cancelled) {
+          return;
+        }
+        accountTypeRef.current = normalizeAccountType(profile?.accountType);
+      })
+      .catch(() => {
+        // Best-effort : à défaut, resolveAccountKind retombe sur le flux cabinet.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authState]);
 
   useEffect(() => {
     if (authState === "loading") {
@@ -273,6 +311,8 @@ export function ProductTourProvider({ children }: { children: ReactNode }) {
             if (cancelled) {
               return;
             }
+            // Mémorise le type de compte pour choisir le flux (cabinet/dirigeant).
+            accountTypeRef.current = normalizeAccountType(profile?.accountType);
             if (profile?.onboardingTourCompleted) {
               writeTourCompletedToStorage("authenticated", true);
             }
@@ -417,6 +457,16 @@ export function ProductTourProvider({ children }: { children: ReactNode }) {
         setIsStepReady(false);
         setTargetElement(null);
         setSpotlightRect(null);
+        return;
+      }
+
+      // Étape "center" (bienvenue / fin) : aucune cible à résoudre — on l'affiche
+      // directement. Évite que le moteur saute l'étape parce que `targetId`
+      // (ex. "body") ne correspond à aucun élément ancré dans le DOM.
+      if (currentStep.preferredPlacement === "center") {
+        setTargetElement(null);
+        setSpotlightRect(null);
+        setIsStepReady(true);
         return;
       }
 
@@ -608,6 +658,23 @@ export function useProductTourContext(): ProductTourContextValue {
     throw new Error("useProductTour doit être utilisé dans <ProductTourProvider />.");
   }
   return context;
+}
+
+// Normalise la valeur brute de users/{uid}.accountType en AccountType connu.
+function normalizeAccountType(raw: unknown): AccountType | null {
+  if (raw === ACCOUNT_TYPES.FIRM_MEMBER) {
+    return ACCOUNT_TYPES.FIRM_MEMBER;
+  }
+  if (raw === ACCOUNT_TYPES.COMPANY_OWNER) {
+    return ACCOUNT_TYPES.COMPANY_OWNER;
+  }
+  return null;
+}
+
+// Choix du flux authentifié. Le self-signup crée un cabinet (firm_member) ⇒
+// tout ce qui n'est pas explicitement dirigeant (dont l'inconnu) → flux cabinet.
+function resolveAccountKind(accountType: AccountType | null): ProductTourAccountKind {
+  return accountType === ACCOUNT_TYPES.COMPANY_OWNER ? "company" : "cabinet";
 }
 
 function routeMatches(pathname: string | null, targetRoute: ProductTourRoute): boolean {

@@ -35,6 +35,9 @@ type DossierDto = {
   //   "invited" : invitation pending non expirée
   //   "pending" : aucune invitation (ou seulement expirées)
   lifecycleStatus: "pending" | "invited" | "active";
+  // Statut d'accès du dossier (suspension cabinet). "active" = normal,
+  // "suspended" = accès bloqué par le cabinet (réversible).
+  companyStatus: "active" | "suspended";
   externalCompanyId: string | null;
   externalCompanyName: string | null;
   connectionId: string | null;
@@ -91,15 +94,22 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  // 2. Liste toutes les Companies actives du cabinet (firm-driven).
+  // 2. Liste les Companies du cabinet (firm-driven). On ne montre que les
+  //    dossiers ACTIFS : un dossier SUSPENDU (retiré du portefeuille → entreprise
+  //    bloquée) DISPARAÎT de la liste et n'y réapparaît qu'à la réactivation
+  //    (acceptation d'une demande). archived/closed sont aussi exclus. Égalité
+  //    simple `firmId` + filtre en mémoire → pas d'index composite requis.
   const companiesSnap = await db
     .collection("companies")
     .where("firmId", "==", firmId)
-    .where("status", "==", "active")
     .get();
-  const companies: Array<Record<string, unknown> & { id: string }> = companiesSnap.docs.map(
+  const companiesRaw: Array<Record<string, unknown> & { id: string }> = companiesSnap.docs.map(
     (d) => ({ ...(d.data() as Record<string, unknown>), id: d.id })
   );
+  const companies = companiesRaw.filter((c) => {
+    const status = typeof c.status === "string" ? c.status : "active";
+    return status === "active";
+  });
 
   // 3. Pour chaque Company, on enrichit avec mapping (sync) + analyse (KPIs).
   // Perf : enrichissements en parallèle (Promise.all) au lieu d'une boucle
@@ -305,6 +315,7 @@ async function enrichCompany(
       financeLevel: typeof company.financeLevel === "string" ? company.financeLevel : null,
       ownerUserId,
       lifecycleStatus,
+      companyStatus: company.status === "suspended" ? "suspended" : "active",
       externalCompanyId,
       externalCompanyName,
       connectionId,

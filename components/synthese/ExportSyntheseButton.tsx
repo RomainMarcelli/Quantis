@@ -8,6 +8,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, Download, FileText } from "lucide-react";
 
+import { ExportLoadingModal, type ExportKind } from "@/components/ui/ExportLoadingModal";
+import { useExportLoading } from "@/hooks/useExportLoading";
+
 export type ExportFormat = "pdf" | "docx";
 
 type Props = {
@@ -17,13 +20,16 @@ type Props = {
    *  réutiliser le composant sur les pages États financiers ("Exporter le
    *  bilan" / "Exporter le compte de résultat"). */
   label?: string;
+  /** Type d'export — adapte le titre de la modale de chargement. */
+  exportKind?: ExportKind;
 };
 
 export function ExportSyntheseButton({
-  onExport, disabled = false, label = "Exporter la synthèse",
+  onExport, disabled = false, label = "Exporter la synthèse", exportKind = "financial",
 }: Props) {
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const exportLoading = useExportLoading();
+  const busy = exportLoading.phase === "running";
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number; width: number } | null>(null);
@@ -60,12 +66,11 @@ export function ExportSyntheseButton({
 
   async function handlePick(format: ExportFormat) {
     setOpen(false);
-    setBusy(true);
-    try {
+    // La modale de chargement prend le relais : running → success/error.
+    // `onExport` doit *throw* en cas d'échec pour que l'erreur s'affiche.
+    await exportLoading.run(async () => {
       await onExport(format);
-    } finally {
-      setBusy(false);
-    }
+    });
   }
 
   const menu =
@@ -155,6 +160,13 @@ export function ExportSyntheseButton({
         <ChevronDown className="h-3.5 w-3.5" />
       </button>
       {menu}
+      <ExportLoadingModal
+        phase={exportLoading.phase}
+        type={exportKind}
+        errorMessage={exportLoading.errorMessage}
+        onClose={exportLoading.close}
+        onRetry={exportLoading.retry}
+      />
     </>
   );
 }

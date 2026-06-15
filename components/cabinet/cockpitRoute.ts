@@ -19,6 +19,9 @@ export const COCKPIT_ROUTE_PREFIXES: ReadonlyArray<string> = [
   "/etats-financiers",
   "/assistant-ia",
   "/upload",
+  "/budget",
+  // /tresorerie + /tresorerie/import
+  "/tresorerie",
   "/settings",
   "/account",
 ];

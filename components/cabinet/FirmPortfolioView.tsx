@@ -11,7 +11,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, Loader2, Mail, Plus, X } from "lucide-react";
+import { AlertTriangle, BellRing, Building2, CheckCircle2, Loader2, Mail, Plus, UserCheck, UserPlus, X } from "lucide-react";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { firebaseAuthGateway } from "@/services/auth";
@@ -26,6 +26,12 @@ type PortfolioData = {
   total: number;
 };
 
+type ReactivationRequest = {
+  companyId: string;
+  name: string;
+  requestedAt: string | null;
+};
+
 export function FirmPortfolioView() {
   const router = useRouter();
   const { activeCompanyId, setActiveCompanyId } = useActiveCompany();
@@ -34,6 +40,11 @@ export function FirmPortfolioView() {
   const [firstName, setFirstName] = useState<string | undefined>(undefined);
   const [inviteTarget, setInviteTarget] = useState<{ companyId: string; companyName: string } | null>(null);
   const [selected, setSelected] = useState<PortfolioCompany | null>(null);
+  // Demandes de réactivation en attente (entreprises suspendues qui ont cliqué
+  // « Demander la réactivation »). Notification in-app : accepter réactive le
+  // dossier, qui réapparaît dans le portefeuille.
+  const [requests, setRequests] = useState<ReactivationRequest[]>([]);
+  const [acceptingId, setAcceptingId] = useState<string | null>(null);
 
   // Patch local de la ligne après enregistrement dans le drawer (pas de reload).
   function applyPatch(companyId: string, patch: CompanyPatch) {
@@ -96,16 +107,67 @@ export function FirmPortfolioView() {
     router.push(ROUTES.CABINET_DOSSIER(encodeURIComponent(companyId)));
   }
 
-  // Bascule optimiste de la ligne en "Invitée" dès l'invitation créée.
+  // Charge les demandes de réactivation en attente pour le cabinet.
+  async function loadRequests() {
+    try {
+      const idToken = await firebaseAuthGateway.getIdToken();
+      if (!idToken) return;
+      const res = await fetch("/api/cabinet/reactivation-requests", {
+        headers: { Authorization: `Bearer ${idToken}` },
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const payload = (await res.json()) as { requests?: ReactivationRequest[] };
+      setRequests(Array.isArray(payload.requests) ? payload.requests : []);
+    } catch {
+      /* best-effort : la notif n'est pas critique */
+    }
+  }
+
+  // Accepte une demande de réactivation : réactive le dossier (il réapparaît
+  // dans le portefeuille) et retire la demande de la liste.
+  async function acceptReactivation(companyId: string) {
+    if (acceptingId) return;
+    setAcceptingId(companyId);
+    setError(null);
+    try {
+      const idToken = await firebaseAuthGateway.getIdToken();
+      if (!idToken) throw new Error("Session expirée.");
+      const res = await fetch(
+        `/api/cabinet/companies/${encodeURIComponent(companyId)}/access`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "reactivate" }),
+        }
+      );
+      if (!res.ok) {
+        const detail = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(detail.error || "Réactivation impossible.");
+      }
+      setRequests((prev) => prev.filter((r) => r.companyId !== companyId));
+      // Le dossier redevient actif → on recharge le portefeuille pour qu'il
+      // réapparaisse dans le tableau.
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Réactivation impossible.");
+    } finally {
+      setAcceptingId(null);
+    }
+  }
+
+  // Bascule optimiste de la ligne en "Invitée" dès l'invitation (re)créée.
+  // onInvited n'est appelé QUE sur succès serveur (qui refuse déjà un dirigeant
+  // réellement actif et réinitialise un dirigeant fantôme) → on peut donc
+  // toujours afficher "Invitée", y compris pour un dossier précédemment bloqué
+  // "actif" qu'on vient de réinitialiser + renvoyer.
   function markInvited(companyId: string) {
     setData((prev) =>
       prev
         ? {
             ...prev,
             dossiers: prev.dossiers.map((d) =>
-              d.companyId === companyId && d.lifecycleStatus !== "active"
-                ? { ...d, lifecycleStatus: "invited" }
-                : d
+              d.companyId === companyId ? { ...d, lifecycleStatus: "invited" } : d
             ),
           }
         : prev
@@ -148,6 +210,7 @@ export function FirmPortfolioView() {
 
   useEffect(() => {
     void reload();
+    void loadRequests();
     const user = firebaseAuthGateway.getCurrentUser();
     // Nom affiché dans la carte Compte : displayName, sinon préfixe de l'email
     // (un compte cabinet n'a pas forcément de prénom). Garantit l'affichage de
@@ -159,6 +222,24 @@ export function FirmPortfolioView() {
     } else {
       setFirstName("Utilisateur");
     }
+
+    // Les demandes de réactivation arrivent de façon asynchrone (le dirigeant
+    // clique « Demander la réactivation » depuis sa session). Pour que le
+    // bandeau apparaisse SANS rechargement manuel, on rafraîchit la liste :
+    //   • périodiquement (toutes les 20 s) ;
+    //   • dès que l'onglet redevient visible (retour sur la page).
+    const POLL_MS = 20_000;
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") void loadRequests();
+    }, POLL_MS);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void loadRequests();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   const companyCount = data?.dossiers.length ?? 0;
@@ -174,6 +255,7 @@ export function FirmPortfolioView() {
             type="button"
             onClick={() => router.push(ROUTES.CABINET_ADD_COMPANY)}
             aria-label="Ajouter une entreprise"
+            data-tour-id="portfolio-add-company"
             // Mobile (< sm) : bouton carré 44px (icône seule) aligné avec la
             // cloche / kebab du header. Dès sm : largeur auto + texte complet.
             className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition sm:h-auto sm:w-auto sm:px-3 sm:py-1.5"
@@ -218,6 +300,14 @@ export function FirmPortfolioView() {
             </p>
           ) : null}
 
+          {requests.length > 0 ? (
+            <ReactivationRequestsBanner
+              requests={requests}
+              acceptingId={acceptingId}
+              onAccept={acceptReactivation}
+            />
+          ) : null}
+
           {!data && !error ? (
             <div className="flex items-center gap-2 py-12">
               <Loader2 className="h-4 w-4 animate-spin" style={{ color: "var(--app-brand-gold-deep)" }} />
@@ -226,18 +316,25 @@ export function FirmPortfolioView() {
               </p>
             </div>
           ) : data ? (
-            <>
-              <PortfolioTable
-                companies={data.dossiers}
-                onSelect={(c) => setSelected(c)}
-                onInvite={(c) =>
-                  setInviteTarget({
-                    companyId: c.companyId,
-                    companyName: c.externalCompanyName || c.name,
-                  })
-                }
-              />
-            </>
+            data.dossiers.length === 0 ? (
+              // Portefeuille vide → empty state propre (aligné CockpitEmptyState),
+              // avec un bouton d'action SUR LA PAGE (pas seulement dans le header).
+              <PortfolioEmptyState onAdd={() => router.push(ROUTES.CABINET_ADD_COMPANY)} />
+            ) : (
+              <div className="space-y-5">
+                <PortfolioStatsBand companies={data.dossiers} />
+                <PortfolioTable
+                  companies={data.dossiers}
+                  onSelect={(c) => setSelected(c)}
+                  onInvite={(c) =>
+                    setInviteTarget({
+                      companyId: c.companyId,
+                      companyName: c.externalCompanyName || c.name,
+                    })
+                  }
+                />
+              </div>
+            )
           ) : null}
         </section>
       </div>
@@ -265,6 +362,193 @@ export function FirmPortfolioView() {
           onInvited={() => markInvited(inviteTarget.companyId)}
         />
       ) : null}
+    </div>
+  );
+}
+
+// ─── Empty state portefeuille (aligné sur CockpitEmptyState / SyntheseEmptyState) ──
+// Affiché quand le cabinet n'a encore aucun dossier. Icône or, titre,
+// explication, bouton principal SUR LA PAGE. DA --app-* (le dégradé or du bouton
+// reprend la recette de CockpitEmptyState pour la cohérence visuelle).
+function PortfolioEmptyState({ onAdd }: { onAdd: () => void }) {
+  return (
+    <section
+      className="precision-card mx-auto flex w-full flex-col items-center rounded-2xl p-8 text-center md:p-12"
+      style={{ maxWidth: 640 }}
+    >
+      <span
+        className="mb-5 flex h-16 w-16 items-center justify-center rounded-full"
+        style={{
+          backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 10%)",
+          border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 28%)",
+        }}
+      >
+        <Building2 className="h-7 w-7" style={{ color: "var(--app-brand-gold-deep)" }} aria-hidden />
+      </span>
+
+      <h2 className="text-lg font-semibold md:text-xl" style={{ color: "var(--app-text-primary)" }}>
+        Aucune entreprise dans votre portefeuille
+      </h2>
+      <p className="mt-2 max-w-md text-sm leading-relaxed" style={{ color: "var(--app-text-secondary)" }}>
+        Ajoutez votre première entreprise cliente pour commencer à analyser ses données financières.
+      </p>
+
+      <div className="mt-6">
+        <button
+          type="button"
+          onClick={onAdd}
+          className="inline-flex items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors"
+          style={{
+            minHeight: 44,
+            background: "linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%)",
+            color: "#1a1505",
+            boxShadow: "0 0 22px rgba(197,160,89,0.22)",
+          }}
+        >
+          <Plus className="h-4 w-4" aria-hidden />
+          Ajouter une entreprise
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// ─── Bandeau de stats du portefeuille ─────────────────────────────────────
+// Partition EXCLUSIVE du cycle de vie (Actifs / Invités / À inviter) :
+// active + invited + pending === total, TOUJOURS. (La complétude du profil est
+// désormais indiquée par ligne dans le tableau, pas en bandeau ; les dossiers
+// suspendus n'apparaissent plus dans le portefeuille.)
+// DA --app-* ; chiffres en mono tabular-nums.
+function PortfolioStatsBand({ companies }: { companies: PortfolioCompany[] }) {
+  const active = companies.filter((c) => (c.lifecycleStatus ?? "pending") === "active").length;
+  const invited = companies.filter((c) => (c.lifecycleStatus ?? "pending") === "invited").length;
+  const pending = companies.filter((c) => (c.lifecycleStatus ?? "pending") === "pending").length;
+
+  const stats: { icon: typeof Building2; label: string; value: number; tint: string }[] = [
+    { icon: UserCheck, label: "Actifs", value: active, tint: "var(--app-success)" },
+    { icon: Mail, label: "Invités", value: invited, tint: "var(--app-warning)" },
+    { icon: UserPlus, label: "À inviter", value: pending, tint: "var(--app-text-tertiary)" },
+  ];
+
+  return (
+    <div className="fade-up grid grid-cols-3 gap-3">
+      {stats.map(({ icon: Icon, label, value, tint }) => (
+        <div
+          key={label}
+          className="precision-card rounded-2xl p-4"
+          style={{
+            backgroundColor: "rgb(var(--app-card-bg-rgb, 15 15 18) / 85%)",
+            border: "1px solid var(--app-border)",
+          }}
+        >
+          <div className="flex items-center gap-3">
+            <span
+              aria-hidden
+              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl"
+              style={{
+                backgroundColor: `color-mix(in srgb, ${tint} 12%, transparent)`,
+                border: `1px solid color-mix(in srgb, ${tint} 30%, transparent)`,
+                color: tint,
+              }}
+            >
+              <Icon className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p
+                className="font-mono text-xl font-semibold tabular-nums"
+                style={{ color: "var(--app-text-primary)" }}
+              >
+                {value}
+              </p>
+              <p className="truncate text-[11px]" style={{ color: "var(--app-text-secondary)" }}>
+                {label}
+              </p>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── Notification : demandes de réactivation en attente ────────────────────
+// Affichée quand des entreprises suspendues ont demandé la réactivation. Le
+// cabinet accepte ici (ou via le mail reçu) → le dossier réapparaît, l'accès
+// du dirigeant est rétabli. DA --app-* (accent or).
+function ReactivationRequestsBanner({
+  requests,
+  acceptingId,
+  onAccept,
+}: {
+  requests: ReactivationRequest[];
+  acceptingId: string | null;
+  onAccept: (companyId: string) => void;
+}) {
+  return (
+    <div
+      className="fade-up precision-card rounded-2xl p-4"
+      style={{
+        backgroundColor: "rgb(var(--app-card-bg-rgb, 15 15 18) / 85%)",
+        border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
+      }}
+    >
+      <div className="mb-3 flex items-center gap-2.5">
+        <span
+          aria-hidden
+          className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl"
+          style={{
+            backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+            border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 30%)",
+            color: "var(--app-brand-gold-deep)",
+          }}
+        >
+          <BellRing className="h-5 w-5" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold" style={{ color: "var(--app-text-primary)" }}>
+            Demande{requests.length > 1 ? "s" : ""} de réactivation ({requests.length})
+          </p>
+          <p className="text-[11px]" style={{ color: "var(--app-text-secondary)" }}>
+            Acceptez pour rétablir l&apos;accès et faire réapparaître le dossier.
+          </p>
+        </div>
+      </div>
+
+      <ul className="space-y-2">
+        {requests.map((r) => (
+          <li
+            key={r.companyId}
+            className="flex items-center justify-between gap-3 rounded-xl px-3 py-2.5"
+            style={{
+              backgroundColor: "var(--app-surface-soft)",
+              border: "1px solid var(--app-border)",
+            }}
+          >
+            <span className="min-w-0 truncate text-sm font-medium" style={{ color: "var(--app-text-primary)" }}>
+              {r.name}
+            </span>
+            <button
+              type="button"
+              onClick={() => onAccept(r.companyId)}
+              disabled={acceptingId !== null}
+              className="inline-flex flex-shrink-0 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium transition disabled:opacity-50"
+              style={{
+                minHeight: 36,
+                border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
+                color: "var(--app-brand-gold-deep)",
+                backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+              }}
+            >
+              {acceptingId === r.companyId ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5" />
+              )}
+              Accepter
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -306,9 +590,10 @@ function InviteDirigeantModal({
         error?: string;
         message?: string;
       };
-      // Doublon d'email (compte déjà existant) : message dédié et clair, on
-      // laisse l'utilisateur corriger l'adresse et réessayer (pas de throw).
-      if (res.status === 409) {
+      // Erreurs "métier" claires (sans throw) : doublon d'email / dirigeant déjà
+      // actif (409) ou limite anti-spam atteinte (429). On affiche le message
+      // serveur et on laisse l'utilisateur corriger / réessayer plus tard.
+      if (res.status === 409 || res.status === 429) {
         setError(
           payload.message ||
             "Cette adresse est déjà utilisée par un compte existant. Utilisez une autre adresse."

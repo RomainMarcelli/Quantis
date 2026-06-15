@@ -186,3 +186,51 @@ export async function updateCompany(
 export async function archiveCompany(companyId: string): Promise<void> {
   await updateCompany(companyId, { status: "archived" });
 }
+
+/**
+ * SUSPEND l'accès d'une Company (réversible). Le cabinet bloque l'entreprise :
+ * status → "suspended", données CONSERVÉES. L'entreprise est bloquée à la
+ * connexion (popup) jusqu'à réactivation. `byUserId` = firm_member auteur.
+ */
+export async function suspendCompany(companyId: string, byUserId: string): Promise<void> {
+  await updateCompany(companyId, {
+    status: "suspended",
+    suspendedAt: Timestamp.now(),
+    suspendedBy: byUserId,
+  });
+}
+
+/**
+ * FERME définitivement une Company (status → "closed"). Utilisé quand le cabinet
+ * supprime son compte (`reason: "firm_deleted"`) : l'accès est définitivement
+ * fermé, les données sont purgées séparément (purgeCompanyData), mais le doc
+ * Company et le compte Auth de l'entreprise sont CONSERVÉS pour que le dirigeant
+ * voie le message de fermeture à la connexion (popup `closed`). Irréversible.
+ */
+export async function closeCompany(
+  companyId: string,
+  reason: "firm_deleted"
+): Promise<void> {
+  await updateCompany(companyId, {
+    status: "closed",
+    closedReason: reason,
+    closedAt: Timestamp.now(),
+  });
+}
+
+/**
+ * RÉACTIVE une Company suspendue : status → "active" + efface les métadonnées
+ * de suspension. L'entreprise retrouve immédiatement l'accès.
+ */
+export async function reactivateCompany(companyId: string): Promise<void> {
+  // `null` → FieldValue.delete() au runtime (updateCompany) ; cast car le type
+  // patch n'autorise pas null (string|Timestamp|undefined). On efface aussi
+  // `lastReactivationRequestAt` : la demande est traitée → elle ne doit plus
+  // remonter dans les demandes de réactivation du cabinet.
+  await updateCompany(companyId, {
+    status: "active",
+    suspendedAt: null,
+    suspendedBy: null,
+    lastReactivationRequestAt: null,
+  } as unknown as UpdateCompanyPatch);
+}
