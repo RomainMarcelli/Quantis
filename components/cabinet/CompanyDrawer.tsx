@@ -429,7 +429,7 @@ export function CompanyDrawer({
                     Annuler
                   </button>
                   <button type="button" className="vy-confirm-yes" onClick={() => void handleDelete()} disabled={deleting}>
-                    {deleting ? <Loader2 size={14} className="vy-spin" /> : <Trash2 size={14} />} Retirer
+                    {deleting ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />} Retirer
                   </button>
                 </div>
                 {deleting ? (
@@ -453,7 +453,7 @@ export function CompanyDrawer({
         {!archivedCompanyId ? (
         <div className="vy-foot">
           <button type="button" className="vy-save" onClick={() => void handleSave()} disabled={saving}>
-            {saving ? <Loader2 size={16} className="vy-spin" /> : "Enregistrer"}
+            {saving ? <Loader2 size={16} className="animate-spin" /> : "Enregistrer"}
           </button>
         </div>
         ) : null}
@@ -623,7 +623,7 @@ function PurgeDataStep({
           onClick={onPurge}
           disabled={purging}
         >
-          {purging ? <Loader2 size={14} className="vy-spin" /> : <Trash2 size={14} />}
+          {purging ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
           Supprimer définitivement
         </button>
       </div>

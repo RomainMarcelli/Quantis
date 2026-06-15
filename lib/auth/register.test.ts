@@ -22,7 +22,7 @@ describe("validateRegisterCredentials", () => {
     expect(errors.lastName).toBeDefined();
     expect(errors.firstName).toBeDefined();
     expect(errors.email).toBe("Format d'email invalide.");
-    expect(errors.password).toBe("Le mot de passe doit contenir au moins 8 caracteres.");
+    expect(errors.password).toBe("Le mot de passe doit contenir au moins 12 caractères.");
     expect(errors.companyName).toBeDefined();
     expect(errors.siren).toBe("Le SIREN doit contenir exactement 9 chiffres.");
     expect(errors.companySize).toBeDefined();
@@ -35,7 +35,7 @@ describe("validateRegisterCredentials", () => {
       lastName: "Dupont",
       firstName: "Marie",
       email: "marie@quantis.fr",
-      password: "Vyzor#2026",
+      password: "Vyzor#2026!!",
       companyName: "Vyzor SAS",
       siren: "123456789",
       companySize: "pme",
@@ -88,7 +88,7 @@ describe("registerWithEmailPassword", () => {
       lastName: "Dupont",
       firstName: "Marie",
       email: "marie@quantis.fr",
-      password: "Vyzor#2026",
+      password: "Vyzor#2026!!",
       companyName: "Vyzor SAS",
       siren: "123456789",
       companySize: "pme",
@@ -128,7 +128,7 @@ describe("registerWithEmailPassword", () => {
       lastName: "Dupont",
       firstName: "Marie",
       email: "marie@quantis.fr",
-      password: "Vyzor#2026",
+      password: "Vyzor#2026!!",
       companyName: "Vyzor SAS",
       siren: "123456789",
       companySize: "pme",

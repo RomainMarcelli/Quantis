@@ -323,6 +323,7 @@ function CustomTooltip(props: TooltipContentProps & { config: CustomChartConfig 
 function formatCompactValue(value: number, unit: KpiUnit): string {
   if (!Number.isFinite(value)) return "";
   if (unit === "percent") return `${Math.round(value)}%`;
+  if (unit === "percent_ratio") return `${Math.round(value * 100)}%`;
   if (unit === "days") return `${Math.round(value)}j`;
   if (unit === "ratio" || unit === "score") return value.toFixed(1);
   const abs = Math.abs(value);
@@ -335,6 +336,7 @@ function formatTooltipValue(value: number | null, unit: KpiUnit): string {
   if (value === null || !Number.isFinite(value)) return INSUFFICIENT_DATA_LABEL;
   if (unit === "currency") return formatCurrency(value);
   if (unit === "percent") return formatPercent(value);
+  if (unit === "percent_ratio") return formatPercent(value, 1, "ratio");
   if (unit === "days") return `${formatNumber(value, 1)} j`;
   if (unit === "ratio" || unit === "score") return formatNumber(value, 2);
   return formatNumber(value);

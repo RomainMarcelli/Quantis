@@ -42,6 +42,26 @@ export async function createFirm(input: CreateFirmInput): Promise<FirmRecord> {
   return { ...record, firmId: docRef.id };
 }
 
+/**
+ * Met à jour la raison sociale (name) d'une Firm. Utilisé par la page profil
+ * cabinet (PATCH /api/cabinet/firm). L'autorisation (owner du cabinet) est
+ * faite par le caller (route).
+ */
+export async function updateFirm(
+  firmId: string,
+  patch: { name: string }
+): Promise<void> {
+  const name = patch.name.trim();
+  if (!name) {
+    throw new Error("Firm name requis.");
+  }
+  const db = getFirebaseAdminFirestore();
+  await db.collection(COLLECTION).doc(firmId).update({
+    name,
+    updatedAt: Timestamp.now(),
+  });
+}
+
 export async function getFirm(firmId: string): Promise<FirmRecord | null> {
   const db = getFirebaseAdminFirestore();
   const snap = await db.collection(COLLECTION).doc(firmId).get();

@@ -85,6 +85,25 @@ describe("KPI_REGISTRY — couverture", () => {
       }
     }
   });
+
+  // ROE/ROCE/effet de levier sont STOCKÉS en ratio (0–1) par kpiEngine mais
+  // doivent s'AFFICHER en pourcentage. C'est `unit:"percent_ratio"` qui pilote
+  // cette conversion (×100) dans tous les formateurs — sans ça ils ressortent
+  // en ratio brut « 0,12 » au lieu de « 12,0 % » sur les cartes Rentabilité.
+  it("ROE/ROCE/effet_levier ont unit 'percent_ratio' (ratio stocké, % affiché)", () => {
+    expect(KPI_REGISTRY.roe.unit).toBe("percent_ratio");
+    expect(KPI_REGISTRY.roce.unit).toBe("percent_ratio");
+    expect(KPI_REGISTRY.effet_levier.unit).toBe("percent_ratio");
+  });
+
+  // Garde-fou anti-régression : les ratios qui s'affichent BIEN en brut
+  // (solvabilité « 0,35 », gearing « 2,5 », liquidité…) ne doivent PAS basculer
+  // en percent_ratio — ce serait afficher « 35 % » / « 250 % » par erreur.
+  it("solvabilité / gearing / ratio_immo restent en unit 'ratio'", () => {
+    expect(KPI_REGISTRY.solvabilite.unit).toBe("ratio");
+    expect(KPI_REGISTRY.gearing.unit).toBe("ratio");
+    expect(KPI_REGISTRY.ratio_immo.unit).toBe("ratio");
+  });
 });
 
 describe("KPI_REGISTRY — helpers", () => {

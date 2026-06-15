@@ -373,7 +373,7 @@ function formatVariation(
   if (effectiveMode === "percent") {
     isFlat = deltaPct !== null && Math.abs(deltaPct) < 0.05;
   } else {
-    const epsilon = unit === "ratio" ? 0.005 : 0.5;
+    const epsilon = unit === "ratio" || unit === "percent_ratio" ? 0.005 : 0.5;
     isFlat = Math.abs(deltaAbs) < epsilon;
   }
 
@@ -410,6 +410,8 @@ function formatByUnit(value: number, unit: KpiUnit): string {
       return formatCurrency(value);
     case "percent":
       return formatPercent(value);
+    case "percent_ratio":
+      return formatPercent(value, 1, "ratio");
     case "days":
       return `${formatNumber(value, 1)} j`;
     case "ratio":

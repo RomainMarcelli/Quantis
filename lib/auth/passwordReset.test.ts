@@ -91,8 +91,8 @@ describe("validateResetPasswordInput", () => {
   it("returns no errors with valid input", () => {
     const errors = validateResetPasswordInput({
       oobCode: "token",
-      password: "Abcdef1!",
-      confirmPassword: "Abcdef1!"
+      password: "Abcdef1!2345",
+      confirmPassword: "Abcdef1!2345"
     });
 
     expect(errors).toEqual({});
@@ -123,8 +123,8 @@ describe("reset password flow", () => {
 
     const result = await confirmPasswordResetFlow(gateway, {
       oobCode: "token",
-      password: "Abcdef1!",
-      confirmPassword: "Abcdef1!"
+      password: "Abcdef1!2345",
+      confirmPassword: "Abcdef1!2345"
     });
 
     expect(result).toEqual({
@@ -143,14 +143,14 @@ describe("reset password flow", () => {
 
     const result = await confirmPasswordResetFlow(gateway, {
       oobCode: "token",
-      password: "Abcdef1!",
-      confirmPassword: "Abcdef1!"
+      password: "Abcdef1!2345",
+      confirmPassword: "Abcdef1!2345"
     });
 
     expect(result).toEqual({
       success: true,
       message: "Mot de passe mis à jour avec succès. Vous pouvez vous connecter."
     });
-    expect(confirmPasswordReset).toHaveBeenCalledWith("token", "Abcdef1!");
+    expect(confirmPasswordReset).toHaveBeenCalledWith("token", "Abcdef1!2345");
   });
 });

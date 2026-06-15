@@ -6,6 +6,7 @@
 import { buildVerificationEmailTemplate } from "@/lib/email/templates/verificationEmailTemplate";
 import { buildPasswordResetEmailTemplate } from "@/lib/email/templates/passwordResetEmailTemplate";
 import { getResendClient, getResendFromEmail } from "@/lib/server/resendClient";
+import { getEmailLogoAttachment } from "@/lib/server/emailLogoAttachment";
 
 /** Envoie l'email de vérification d'email pointant vers /verify-email?token=. */
 export async function sendVerifyEmail(input: {
@@ -17,12 +18,14 @@ export async function sendVerifyEmail(input: {
     firstName: input.firstName,
     verificationUrl: input.verifyUrl,
   });
+  const logo = getEmailLogoAttachment();
   await getResendClient().emails.send({
     from: getResendFromEmail(),
     to: input.to.trim().toLowerCase(),
     subject: template.subject,
     html: template.html,
     text: template.text,
+    ...(logo ? { attachments: [logo] } : {}),
   });
 }
 
@@ -36,11 +39,13 @@ export async function sendResetEmail(input: {
     firstName: input.firstName,
     resetUrl: input.resetUrl,
   });
+  const logo = getEmailLogoAttachment();
   await getResendClient().emails.send({
     from: getResendFromEmail(),
     to: input.to.trim().toLowerCase(),
     subject: template.subject,
     html: template.html,
     text: template.text,
+    ...(logo ? { attachments: [logo] } : {}),
   });
 }

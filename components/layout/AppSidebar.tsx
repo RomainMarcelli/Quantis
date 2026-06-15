@@ -382,7 +382,10 @@ export function AppSidebar({
             active && !allowNavWhenActive ? undefined : () => navigateAndClose(item.href);
 
           return (
-            <div key={item.id}>
+            // `nav-<route>` = ancre du guide interactif (ProductTour) : chaque
+            // étape « présentation de page » met en surbrillance l'entrée de
+            // menu correspondante (robuste même quand le contenu est vide).
+            <div key={item.id} data-tour-id={`nav-${item.id}`}>
               {/* Rangée avec sous-menu : 2 boutons FRÈRES (jamais imbriqués,
                   sinon HTML invalide → écran noir sous React 19). Clic
                   zone principale = navigation ; clic flèche = toggle. */}

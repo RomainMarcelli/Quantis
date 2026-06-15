@@ -25,6 +25,10 @@ type KpiBenchmarkIndicatorProps = {
   invertSentiment?: boolean;
   // Libellé du KPI utilisé dans le tooltip (ex: "Chiffre d'affaires").
   kpiLabel?: string;
+  // Échelle d'affichage pour le format "percent" : ROE/ROCE sont mappés
+  // `format:"percent"` mais leurs valeurs/percentiles arrivent en ratio 0–1
+  // (registre `unit:"percent_ratio"`) → "ratio" pour convertir (×100).
+  percentScale?: "percent" | "ratio";
 };
 
 const TOOLTIP_WIDTH_PX = 240;
@@ -34,7 +38,8 @@ export function KpiBenchmarkIndicator({
   benchmark,
   format,
   invertSentiment = false,
-  kpiLabel
+  kpiLabel,
+  percentScale = "percent"
 }: KpiBenchmarkIndicatorProps) {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const [open, setOpen] = useState(false);
@@ -95,7 +100,7 @@ export function KpiBenchmarkIndicator({
   const positionLabel = slotToLabel(activeSlot);
   const positionTone = slotToTone(activeSlot);
   const message = buildMessage(benchmark, format, invertSentiment);
-  const p50Label = `P50 marché : ${formatBenchmarkValue(benchmark.percentiles.p50, format)}`;
+  const p50Label = `P50 marché : ${formatBenchmarkValue(benchmark.percentiles.p50, format, percentScale)}`;
 
   return (
     <span
@@ -265,12 +270,16 @@ function buildMessage(
   return `Vous êtes ${rounded}% ${direction} de la médiane marché${sentimentNote}.`;
 }
 
-function formatBenchmarkValue(value: number, format: BenchmarkValueFormat): string {
+function formatBenchmarkValue(
+  value: number,
+  format: BenchmarkValueFormat,
+  percentScale: "percent" | "ratio" = "percent"
+): string {
   switch (format) {
     case "currency":
       return formatCurrency(value);
     case "percent":
-      return formatPercent(value);
+      return formatPercent(value, 1, percentScale);
     case "days":
       return `${formatNumber(value, 1)} j`;
     case "ratio":

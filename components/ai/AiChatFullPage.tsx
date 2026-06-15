@@ -951,6 +951,8 @@ function formatKpiValueByUnit(unit: string, value: number): string {
       return formatCurrency(value);
     case "percent":
       return formatPercent(value);
+    case "percent_ratio":
+      return formatPercent(value, 1, "ratio");
     case "days":
       return `${Math.round(value)} j`;
     case "ratio":

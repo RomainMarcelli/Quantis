@@ -9,8 +9,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { doc, getDoc } from "firebase/firestore";
-import { AlertCircle, Eye, EyeOff, Lock, Mail, MailCheck } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock, Mail, MailCheck, X } from "lucide-react";
 import { consumePendingVerification } from "@/lib/auth/signupVerification";
+import { consumeAccountDeleted } from "@/lib/account/accountDeletedSignal";
 import { resendVerificationWithCredentials } from "@/lib/auth/resendVerification";
 import { firebaseAuthGateway } from "@/services/auth";
 import { firestoreDb } from "@/lib/firebase";
@@ -108,6 +109,8 @@ export function VyzorLoginPage({
   const [resendCooldown, setResendCooldown] = useState(0);
   // Email à confirmer après un signup (déposé en sessionStorage avant signOut).
   const [verificationEmail, setVerificationEmail] = useState<string | null>(null);
+  // Confirmation one-shot « compte supprimé » (posée par AccountView avant signOut).
+  const [accountDeleted, setAccountDeleted] = useState(false);
 
   // Setters qui synchronisent le brouillon module (survit au remontage).
   function updateEmail(v: string) {
@@ -142,6 +145,19 @@ export function VyzorLoginPage({
     const id = window.setTimeout(() => setResendCooldown((s) => s - 1), 1000);
     return () => window.clearTimeout(id);
   }, [resendCooldown]);
+
+  // Lecture one-shot du signal « compte supprimé » (système externe : sessionStorage).
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- init depuis sessionStorage, pas une cascade de rendus
+    if (consumeAccountDeleted()) setAccountDeleted(true);
+  }, []);
+
+  // Auto-dismiss de la confirmation après quelques secondes (reste fermable).
+  useEffect(() => {
+    if (!accountDeleted) return;
+    const id = window.setTimeout(() => setAccountDeleted(false), 6000);
+    return () => window.clearTimeout(id);
+  }, [accountDeleted]);
 
   // Bannière post-inscription : affichée si on vient du signup (param d'URL
   // déterministe) OU si un email en attente a été récupéré du sessionStorage.
@@ -199,6 +215,21 @@ export function VyzorLoginPage({
         <p className="vy-eyebrow">COCKPIT FINANCIER</p>
         <h1 className="vy-title">Connexion</h1>
         <p className="vy-subtitle">Accédez à votre tableau de bord</p>
+
+        {accountDeleted && (
+          <div className="vy-deleted" role="status">
+            <CheckCircle2 size={18} aria-hidden />
+            <span>Votre compte a bien été supprimé.</span>
+            <button
+              type="button"
+              className="vy-deleted-close"
+              onClick={() => setAccountDeleted(false)}
+              aria-label="Fermer la confirmation"
+            >
+              <X size={15} aria-hidden />
+            </button>
+          </div>
+        )}
 
         {showVerifyBanner && (
           <div className="vy-sent" role="status">
@@ -283,7 +314,7 @@ export function VyzorLoginPage({
             </div>
           )}
 
-          <button type="submit" className="vy-submit" disabled={loading}>
+          <button type="submit" className="vy-submit" data-tour-id="login-submit" disabled={loading}>
             {loading ? <span className="vy-spinner" aria-hidden /> : <>Se connecter</>}
           </button>
         </form>
@@ -298,7 +329,12 @@ export function VyzorLoginPage({
 
         <p className="vy-foot-link">
           Pas encore de compte ?{" "}
-          <button type="button" className="vy-link" onClick={() => router.push(ROUTES.SIGNUP)}>
+          <button
+            type="button"
+            className="vy-link"
+            data-tour-id="login-create-account"
+            onClick={() => router.push(ROUTES.SIGNUP)}
+          >
             Créer un compte
           </button>
         </p>
@@ -326,6 +362,11 @@ export function VyzorLoginPage({
         .vy-sent { display: flex; align-items: flex-start; gap: 11px; margin: 4px 0 24px; padding: 13px 15px; border-radius: 12px; background: rgba(34,197,94,0.08); border: 1px solid rgba(34,197,94,0.28); color: #bbf7d0; font-size: 13px; line-height: 1.55; }
         .vy-sent :global(svg) { flex-shrink: 0; color: #4ade80; margin-top: 1px; }
         .vy-sent strong { color: #fff; font-weight: 600; }
+        .vy-deleted { display: flex; align-items: center; gap: 11px; margin: 4px 0 24px; padding: 13px 15px; border-radius: 12px; background: rgba(34,197,94,0.10); border: 1px solid rgba(34,197,94,0.30); color: #bbf7d0; font-size: 13.5px; line-height: 1.5; }
+        .vy-deleted :global(svg) { flex-shrink: 0; color: #4ade80; }
+        .vy-deleted span { flex: 1; }
+        .vy-deleted-close { display: flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; margin: -10px -6px -10px 0; padding: 0; background: none; border: none; border-radius: 8px; color: #86efac; cursor: pointer; transition: background 0.2s, color 0.2s; }
+        .vy-deleted-close:hover { background: rgba(34,197,94,0.15); color: #dcfce7; }
         .vy-resend { margin-top: 12px; }
         .vy-resend-btn { width: 100%; min-height: 44px; border-radius: 10px; border: 1px solid rgba(197,160,89,0.4); background: rgba(197,160,89,0.08); color: #d4af6a; font-size: 13px; font-weight: 500; font-family: inherit; cursor: pointer; transition: background 0.2s, border-color 0.2s; }
         .vy-resend-btn:hover:not(:disabled) { background: rgba(197,160,89,0.14); border-color: rgba(197,160,89,0.6); }

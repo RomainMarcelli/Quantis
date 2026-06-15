@@ -11,13 +11,13 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, Loader2, Mail, Plus, X } from "lucide-react";
+import { AlertTriangle, Building2, CheckCircle2, Loader2, Mail, Plus, X } from "lucide-react";
 import { AppHeader } from "@/components/layout/AppHeader";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { firebaseAuthGateway } from "@/services/auth";
 import { ROUTES } from "@/lib/config/routes";
 import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
-import { PortfolioTable, type PortfolioCompany } from "@/components/cabinet/PortfolioTable";
+import { PortfolioTable, missingProfileFields, type PortfolioCompany } from "@/components/cabinet/PortfolioTable";
 import { CompanyDrawer, type CompanyPatch } from "@/components/cabinet/CompanyDrawer";
 
 type PortfolioData = {
@@ -174,6 +174,7 @@ export function FirmPortfolioView() {
             type="button"
             onClick={() => router.push(ROUTES.CABINET_ADD_COMPANY)}
             aria-label="Ajouter une entreprise"
+            data-tour-id="portfolio-add-company"
             // Mobile (< sm) : bouton carré 44px (icône seule) aligné avec la
             // cloche / kebab du header. Dès sm : largeur auto + texte complet.
             className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg text-xs font-medium transition sm:h-auto sm:w-auto sm:px-3 sm:py-1.5"
@@ -226,18 +227,25 @@ export function FirmPortfolioView() {
               </p>
             </div>
           ) : data ? (
-            <>
-              <PortfolioTable
-                companies={data.dossiers}
-                onSelect={(c) => setSelected(c)}
-                onInvite={(c) =>
-                  setInviteTarget({
-                    companyId: c.companyId,
-                    companyName: c.externalCompanyName || c.name,
-                  })
-                }
-              />
-            </>
+            data.dossiers.length === 0 ? (
+              // Portefeuille vide → empty state propre (aligné CockpitEmptyState),
+              // avec un bouton d'action SUR LA PAGE (pas seulement dans le header).
+              <PortfolioEmptyState onAdd={() => router.push(ROUTES.CABINET_ADD_COMPANY)} />
+            ) : (
+              <div className="space-y-5">
+                <PortfolioStatsBand companies={data.dossiers} />
+                <PortfolioTable
+                  companies={data.dossiers}
+                  onSelect={(c) => setSelected(c)}
+                  onInvite={(c) =>
+                    setInviteTarget({
+                      companyId: c.companyId,
+                      companyName: c.externalCompanyName || c.name,
+                    })
+                  }
+                />
+              </div>
+            )
           ) : null}
         </section>
       </div>
@@ -265,6 +273,111 @@ export function FirmPortfolioView() {
           onInvited={() => markInvited(inviteTarget.companyId)}
         />
       ) : null}
+    </div>
+  );
+}
+
+// ─── Empty state portefeuille (aligné sur CockpitEmptyState / SyntheseEmptyState) ──
+// Affiché quand le cabinet n'a encore aucun dossier. Icône or, titre,
+// explication, bouton principal SUR LA PAGE. DA --app-* (le dégradé or du bouton
+// reprend la recette de CockpitEmptyState pour la cohérence visuelle).
+function PortfolioEmptyState({ onAdd }: { onAdd: () => void }) {
+  return (
+    <section
+      className="precision-card mx-auto flex w-full flex-col items-center rounded-2xl p-8 text-center md:p-12"
+      style={{ maxWidth: 640 }}
+    >
+      <span
+        className="mb-5 flex h-16 w-16 items-center justify-center rounded-full"
+        style={{
+          backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 10%)",
+          border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 28%)",
+        }}
+      >
+        <Building2 className="h-7 w-7" style={{ color: "var(--app-brand-gold-deep)" }} aria-hidden />
+      </span>
+
+      <h2 className="text-lg font-semibold md:text-xl" style={{ color: "var(--app-text-primary)" }}>
+        Aucune entreprise dans votre portefeuille
+      </h2>
+      <p className="mt-2 max-w-md text-sm leading-relaxed" style={{ color: "var(--app-text-secondary)" }}>
+        Ajoutez votre première entreprise cliente pour commencer à analyser ses données financières.
+      </p>
+
+      <div className="mt-6">
+        <button
+          type="button"
+          onClick={onAdd}
+          className="inline-flex items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition-colors"
+          style={{
+            minHeight: 44,
+            background: "linear-gradient(180deg, #d4af6a 0%, #c5a059 50%, #a8853f 100%)",
+            color: "#1a1505",
+            boxShadow: "0 0 22px rgba(197,160,89,0.22)",
+          }}
+        >
+          <Plus className="h-4 w-4" aria-hidden />
+          Ajouter une entreprise
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// ─── Bandeau de stats du portefeuille ─────────────────────────────────────
+// Synthèse opérationnelle calculée depuis les dossiers (aucune donnée
+// financière) : total, actives, en attente d'invitation, profils à compléter.
+// DA --app-* ; chiffres en mono tabular-nums.
+function PortfolioStatsBand({ companies }: { companies: PortfolioCompany[] }) {
+  const total = companies.length;
+  const active = companies.filter((c) => (c.lifecycleStatus ?? "pending") === "active").length;
+  const awaiting = companies.filter((c) => (c.lifecycleStatus ?? "pending") !== "active").length;
+  const incomplete = companies.filter((c) => missingProfileFields(c).length > 0).length;
+
+  const stats: { icon: typeof Building2; label: string; value: number; tint: string }[] = [
+    { icon: Building2, label: "Dossiers", value: total, tint: "var(--app-brand-gold-deep)" },
+    { icon: CheckCircle2, label: "Actives", value: active, tint: "var(--app-success)" },
+    { icon: Mail, label: "En attente d'invitation", value: awaiting, tint: "var(--app-brand-gold-deep)" },
+    { icon: AlertTriangle, label: "Profils à compléter", value: incomplete, tint: "var(--app-warning)" },
+  ];
+
+  return (
+    <div className="fade-up grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {stats.map(({ icon: Icon, label, value, tint }) => (
+        <div
+          key={label}
+          className="precision-card rounded-2xl p-4"
+          style={{
+            backgroundColor: "rgb(var(--app-card-bg-rgb, 15 15 18) / 85%)",
+            border: "1px solid var(--app-border)",
+          }}
+        >
+          <div className="flex items-center gap-3">
+            <span
+              aria-hidden
+              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl"
+              style={{
+                backgroundColor: `color-mix(in srgb, ${tint} 12%, transparent)`,
+                border: `1px solid color-mix(in srgb, ${tint} 30%, transparent)`,
+                color: tint,
+              }}
+            >
+              <Icon className="h-5 w-5" />
+            </span>
+            <div className="min-w-0">
+              <p
+                className="font-mono text-xl font-semibold tabular-nums"
+                style={{ color: "var(--app-text-primary)" }}
+              >
+                {value}
+              </p>
+              <p className="truncate text-[11px]" style={{ color: "var(--app-text-secondary)" }}>
+                {label}
+              </p>
+            </div>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

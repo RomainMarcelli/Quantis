@@ -31,6 +31,7 @@ import {
   resolveCurrentAnalysisForSource
 } from "@/lib/source/resolveSourceAnalyses";
 import { downloadFinancialReport } from "@/lib/reports/downloadFinancialReport";
+import { describeReportError } from "@/lib/reports/reportErrorMessage";
 import { exportAnalysisDataAsJson } from "@/lib/export/exportAnalysisData";
 import {
   buildSyntheseYearOptions,
@@ -47,7 +48,7 @@ import {
 import { firebaseAuthGateway } from "@/services/auth";
 import { persistPendingAnalysisForUser } from "@/services/pendingAnalysisSync";
 import { getUserProfile } from "@/services/userProfileStore";
-import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
+import { useCockpitReadScopeId, useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import type { AnalysisRecord } from "@/types/analysis";
 import type { AuthenticatedUser } from "@/types/auth";
 import { SyntheseDashboard } from "@/components/synthese/SyntheseDashboard";
@@ -81,6 +82,8 @@ export function SyntheseView() {
   const router = useRouter();
   // Dossier effectif : dirigeant → sa company ; cabinet → dossier actif du store.
   const effectiveCompanyId = useEffectiveCompanyId();
+  // Scope des LECTURES (firm_member sans dossier → aucune donnée). Cf. FIX_FIRM_SCOPE.
+  const readScopeId = useCockpitReadScopeId();
 
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [greetingName, setGreetingName] = useState("Utilisateur");
@@ -148,7 +151,7 @@ export function SyntheseView() {
     // Recharge quand le dossier actif change (mode cabinet — switch dossier
     // dans le dropdown ou depuis le portefeuille).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user, effectiveCompanyId]);
+  }, [user, effectiveCompanyId, readScopeId]);
 
   // Source active : lue depuis Firestore via le hook unifié.
   // Si l'utilisateur n'a rien sélectionné (toggle binaire vert/rouge dans
@@ -311,7 +314,7 @@ export function SyntheseView() {
       }
 
       const [history, profile] = await Promise.all([
-        listUserAnalyses(currentUser.uid, undefined, effectiveCompanyId),
+        listUserAnalyses(currentUser.uid, undefined, readScopeId),
         getUserProfile(currentUser.uid)
       ]);
 
@@ -320,11 +323,8 @@ export function SyntheseView() {
       setSector(profile?.sector ?? null);
       setAllAnalyses(history);
 
-      if (!history.length) {
-        setErrorMessage(
-          "Aucune analyse disponible pour le moment. Importez un fichier pour démarrer votre analyse financière."
-        );
-      }
+      // Pas de bandeau "Aucune analyse…" ici : l'état vide est déjà rendu par
+      // <SyntheseEmptyState> (bloc dédié). Évite le message dupliqué.
     } catch (error) {
       setErrorMessage(
         error instanceof Error ? error.message : "Impossible de charger la synthèse pour le moment."
@@ -400,7 +400,9 @@ export function SyntheseView() {
             effectiveKpis: effective?.kpis ?? null,
             format,
           });
-          if (err) console.warn("[financial-report] download failed", err);
+          // Throw → la modale d'export (ExportLoadingModal) affiche l'erreur
+          // avec un bouton Réessayer au lieu d'un échec silencieux.
+          if (err) throw new Error(describeReportError(err));
         }}
       />
       <button

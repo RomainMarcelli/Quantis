@@ -40,6 +40,8 @@ function formatKpiValue(unit: string, value: number | null | undefined): string 
       return formatCurrency(value);
     case "percent":
       return formatPercent(value);
+    case "percent_ratio":
+      return formatPercent(value, 1, "ratio");
     case "days":
       return `${Math.round(value)} jours`;
     case "ratio":

@@ -34,6 +34,13 @@ function ComparisonWidgetImpl({ kpiId, kpis }: ComparisonWidgetProps) {
   const title = definition?.label ?? kpiId;
   const shortLabel = definition?.shortLabel ?? kpiId;
 
+  // Échelle d'affichage pour le format "percent" : ROE/ROCE sont mappés
+  // `format:"percent"` côté benchmark mais stockés en RATIO (registre `unit:"ratio"`,
+  // valeur ~0.085). Leurs valeur entreprise ET percentiles arrivent donc en ratio 0–1
+  // → on convertit (×100). Les autres KPI en % (marge_ebitda, tcam) sont déjà ×100.
+  const percentScale: "percent" | "ratio" =
+    definition?.unit === "ratio" || definition?.unit === "percent_ratio" ? "ratio" : "percent";
+
   const noData = !mapping || !benchmark;
 
   return (
@@ -57,7 +64,7 @@ function ComparisonWidgetImpl({ kpiId, kpis }: ComparisonWidgetProps) {
           <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
             <p className="text-[10px] font-mono uppercase tracking-wide text-white/45">Votre valeur</p>
             <p className="tnum mt-1 text-2xl font-semibold text-white">
-              {formatBenchmarkValue(benchmark.value, mapping.format)}
+              {formatBenchmarkValue(benchmark.value, mapping.format, percentScale)}
             </p>
             <p className={`mt-1 text-xs ${deltaColorClass(benchmark.deltaVsP50Pct)}`}>
               {formatDeltaMessage(benchmark.deltaVsP50Pct)}
@@ -70,18 +77,21 @@ function ComparisonWidgetImpl({ kpiId, kpis }: ComparisonWidgetProps) {
               label="P25 — Bas"
               value={benchmark.percentiles.p25}
               format={mapping.format}
+              percentScale={percentScale}
               tone="negative"
             />
             <PercentileTile
               label="P50 — Médiane"
               value={benchmark.percentiles.p50}
               format={mapping.format}
+              percentScale={percentScale}
               tone="neutral"
             />
             <PercentileTile
               label="P75 — Haut"
               value={benchmark.percentiles.p75}
               format={mapping.format}
+              percentScale={percentScale}
               tone="positive"
             />
           </div>
@@ -106,11 +116,13 @@ function PercentileTile({
   label,
   value,
   format,
+  percentScale = "percent",
   tone
 }: {
   label: string;
   value: number;
   format: BenchmarkValueFormat;
+  percentScale?: "percent" | "ratio";
   tone: "positive" | "neutral" | "negative";
 }) {
   const toneClass =
@@ -129,7 +141,7 @@ function PercentileTile({
     <div className={`rounded-lg border ${toneClass} p-3 text-center`}>
       <p className={`text-[10px] font-mono uppercase tracking-wide ${labelClass}`}>{label}</p>
       <p className="tnum mt-1 text-sm font-semibold text-white">
-        {formatBenchmarkValue(value, format)}
+        {formatBenchmarkValue(value, format, percentScale)}
       </p>
     </div>
   );
@@ -211,12 +223,16 @@ function readKpiValue(kpis: CalculatedKpis | null | undefined, kpiId: string): n
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-function formatBenchmarkValue(value: number, format: BenchmarkValueFormat): string {
+function formatBenchmarkValue(
+  value: number,
+  format: BenchmarkValueFormat,
+  percentScale: "percent" | "ratio" = "percent"
+): string {
   switch (format) {
     case "currency":
       return formatCurrency(value);
     case "percent":
-      return formatPercent(value);
+      return formatPercent(value, 1, percentScale);
     case "days":
       return `${formatNumber(value, 1)} j`;
     case "ratio":

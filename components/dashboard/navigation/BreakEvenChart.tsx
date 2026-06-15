@@ -82,7 +82,7 @@ function BreakEvenChartComponent({ model, isDark }: BreakEvenChartProps) {
         />
         <SummaryCard
           label="TMSCV retenu"
-          value={model.metrics.tmscv === null ? INSUFFICIENT_DATA_LABEL : formatPercent(model.metrics.tmscv, 1)}
+          value={model.metrics.tmscv === null ? INSUFFICIENT_DATA_LABEL : formatPercent(model.metrics.tmscv, 1, "ratio")}
           hint="Calculé sur les ventes de marchandises + la production vendue."
           isDark={isDark}
           tone={model.metrics.tmscv !== null && model.metrics.tmscv > 0 ? "success" : "danger"}

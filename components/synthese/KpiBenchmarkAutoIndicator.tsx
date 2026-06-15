@@ -14,6 +14,7 @@ import {
   KPI_BENCHMARK_MAPPING,
   type BenchmarkableKpiKey
 } from "@/lib/benchmark/kpiMapping";
+import { getKpiDefinition } from "@/lib/kpi/kpiRegistry";
 
 type KpiBenchmarkAutoIndicatorProps = {
   /** Id du KPI dans le registre central (lib/kpi/kpiRegistry.ts). */
@@ -40,12 +41,19 @@ export function KpiBenchmarkAutoIndicator({ kpiId, value, kpiLabel }: KpiBenchma
     return null;
   }
 
+  // ROE/ROCE sont mappés `format:"percent"` mais stockés en ratio 0–1 (registre
+  // `unit:"percent_ratio"`/"ratio") → on convertit (×100) à l'affichage du P50.
+  const unit = getKpiDefinition(kpiId)?.unit;
+  const percentScale: "percent" | "ratio" =
+    unit === "percent_ratio" || unit === "ratio" ? "ratio" : "percent";
+
   return (
     <KpiBenchmarkIndicator
       benchmark={benchmark}
       format={mapping.format}
       invertSentiment={mapping.invertSentiment}
       kpiLabel={kpiLabel}
+      percentScale={percentScale}
     />
   );
 }

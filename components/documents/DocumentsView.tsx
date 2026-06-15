@@ -44,7 +44,7 @@ import { AccountingDetailsPanel } from "@/components/documents/AccountingDetails
 import { BankingDetailsPanel } from "@/components/documents/BankingDetailsPanel";
 import { ConnectSourceModal } from "@/components/documents/ConnectSourceModal";
 import { SourceSwitchConfirmModal } from "@/components/documents/SourceSwitchConfirmModal";
-import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
+import { useCockpitReadScopeId, useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
 import type { ProviderId } from "@/components/integrations/AccountingConnectionWizard";
 import type { AccountingSource } from "@/types/dataSources";
 import type { ConnectionDto } from "@/app/api/integrations/connections/route";
@@ -92,6 +92,9 @@ export function DocumentsView() {
   const router = useRouter();
   // Dossier effectif : dirigeant → sa company ; cabinet → dossier actif du store.
   const activeCompanyId = useEffectiveCompanyId();
+  // Scope des LECTURES : firm_member sans dossier actif → sentinel = aucune
+  // donnée (pas de fuite inter-dossiers / données fantômes). Cf. FIX_FIRM_SCOPE.
+  const readScopeId = useCockpitReadScopeId();
   // Une entreprise (company_owner), même invitée par un cabinet, peut connecter
   // elle-même ses propres sources (upload Excel/FEC, Pennylane company, etc.).
   const [user, setUser] = useState<AuthenticatedUser | null>(() => firebaseAuthGateway.getCurrentUser());
@@ -199,10 +202,10 @@ export function DocumentsView() {
     setLoading(true);
     try {
       const [allAnalyses, folders, idToken] = await Promise.all([
-        listUserAnalyses(user.uid, undefined, activeCompanyId),
+        listUserAnalyses(user.uid, undefined, readScopeId),
         // Fix C : dossiers scopés par entreprise (partagés cabinet↔dirigeant),
         // avec fallback legacy géré dans listUserFolders.
-        listUserFolders(user.uid, activeCompanyId),
+        listUserFolders(user.uid, readScopeId),
         firebaseAuthGateway.getIdToken(),
       ]);
       setAnalyses(allAnalyses);
@@ -252,7 +255,7 @@ export function DocumentsView() {
       setLoading(false);
     }
     // Recharge quand le dossier actif change (mode cabinet).
-  }, [user, activeCompanyId]);
+  }, [user, activeCompanyId, readScopeId]);
 
   useEffect(() => {
     void loadData();

@@ -6,6 +6,7 @@
 // bien parti.
 import { buildInvitationEmailTemplate } from "@/lib/email/templates/invitationEmailTemplate";
 import { getResendClient, getResendFromEmail } from "@/lib/server/resendClient";
+import { getEmailLogoAttachment } from "@/lib/server/emailLogoAttachment";
 
 type SendInvitationEmailInput = {
   to: string;
@@ -35,12 +36,14 @@ export async function sendInvitationEmail(
   });
 
   try {
+    const logo = getEmailLogoAttachment();
     await getResendClient().emails.send({
       from: getResendFromEmail(),
       to,
       subject: template.subject,
       html: template.html,
       text: template.text,
+      ...(logo ? { attachments: [logo] } : {}),
     });
     return { sent: true };
   } catch (error) {

@@ -14,7 +14,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, ArrowRight, Mail, Search } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Mail, Search } from "lucide-react";
 import { ROUTES } from "@/lib/config/routes";
 import { useActiveCompany } from "@/lib/stores/activeCompanyStore";
 import { Tooltip } from "@/components/ui/Tooltip";
@@ -79,7 +79,7 @@ export function formatSync(iso: string | null | undefined): string {
   return `il y a ${Math.floor(days / 365)} an${days >= 730 ? "s" : ""}`;
 }
 
-const GRID = "2.4fr 1.3fr 0.9fr 0.7fr";
+const GRID = "2.2fr 1fr 1.2fr 0.7fr 0.7fr";
 
 export function PortfolioTable({
   companies,
@@ -183,6 +183,7 @@ export function PortfolioTable({
         >
           <SortHeader label="Entreprise" k="name" current={sortKey} dir={sortDir} onClick={toggleSort} align="left" />
           <ColHeader label="Statut" align="left" />
+          <ColHeader label="Profil" align="left" />
           <SortHeader label="Sync" k="sync" current={sortKey} dir={sortDir} onClick={toggleSort} align="right" />
           <ColHeader label="" align="right" />
         </div>
@@ -215,38 +216,45 @@ export function PortfolioTable({
                       e.currentTarget.style.backgroundColor = "transparent";
                     }}
                   >
-                    {/* ENTREPRISE */}
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="truncate text-sm font-medium" style={{ color: "var(--app-text-primary)" }}>
-                          {c.externalCompanyName || c.name}
-                        </p>
-                        <SourceBadge source={c.source} />
+                    {/* ENTREPRISE (pastille initiale + nom + source + sous-ligne) */}
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span
+                        aria-hidden
+                        className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl text-sm font-semibold"
+                        style={{
+                          backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+                          border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 30%)",
+                          color: "var(--app-brand-gold-deep)",
+                        }}
+                      >
+                        {(c.externalCompanyName || c.name).charAt(0).toUpperCase()}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <p className="truncate text-sm font-medium" style={{ color: "var(--app-text-primary)" }}>
+                            {c.externalCompanyName || c.name}
+                          </p>
+                          <SourceBadge source={c.source} />
+                        </div>
+                        {(() => {
+                          const sub = [c.siren ? `SIREN ${c.siren}` : null, c.sector].filter(Boolean).join(" · ");
+                          return sub ? (
+                            <p className="mt-0.5 truncate text-[11px]" style={{ color: "var(--app-text-tertiary)" }}>
+                              {sub}
+                            </p>
+                          ) : null;
+                        })()}
                       </div>
-                      {c.siren ? (
-                        <p className="mt-0.5 truncate text-[11px]" style={{ color: "var(--app-text-tertiary)" }}>
-                          SIREN {c.siren}
-                        </p>
-                      ) : null}
                     </div>
 
-                    {/* STATUT (+ alerte profil incomplet) */}
-                    <div className="flex items-center gap-2">
+                    {/* STATUT */}
+                    <div className="flex items-center">
                       <StatusBadge status={status} />
-                      {!profileComplete ? (
-                        <Tooltip
-                          content={`Profil incomplet — manque : ${missing.join(", ")}. Cliquez sur la ligne pour compléter.`}
-                        >
-                          <span
-                            className="inline-flex shrink-0"
-                            tabIndex={0}
-                            role="img"
-                            aria-label={`Profil incomplet, manque : ${missing.join(", ")}. Cliquez pour compléter`}
-                          >
-                            <AlertTriangle className="h-3.5 w-3.5" style={{ color: "#F59E0B" }} aria-hidden />
-                          </span>
-                        </Tooltip>
-                      ) : null}
+                    </div>
+
+                    {/* PROFIL (complétude : barre segmentée + libellé, tooltip si incomplet) */}
+                    <div className="flex items-center">
+                      <ProfileCompleteness complete={profileComplete} missing={missing} />
                     </div>
 
                     {/* SYNC */}
@@ -380,6 +388,54 @@ export function StatusBadge({ status }: { status: LifecycleStatus }) {
       <span className="inline-block h-1.5 w-1.5 rounded-full" style={{ backgroundColor: s.color }} />
       {s.label}
     </span>
+  );
+}
+
+// Indicateur de complétude du profil : 4 champs (SIREN, secteur, taille,
+// niveau finance). Barre segmentée + libellé. Complet → check vert ; incomplet
+// → barre orange + "x/4" avec tooltip listant les champs manquants (accessible).
+const PROFILE_FIELD_COUNT = 4;
+
+function ProfileCompleteness({ complete, missing }: { complete: boolean; missing: string[] }) {
+  const filled = PROFILE_FIELD_COUNT - missing.length;
+
+  if (complete) {
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 text-[11px] font-medium"
+        style={{ color: "var(--app-success)" }}
+      >
+        <CheckCircle2 className="h-3.5 w-3.5" aria-hidden />
+        Complet
+      </span>
+    );
+  }
+
+  return (
+    <Tooltip content={`Profil incomplet — manque : ${missing.join(", ")}. Cliquez sur la ligne pour compléter.`}>
+      <span
+        className="inline-flex items-center gap-2"
+        tabIndex={0}
+        role="img"
+        aria-label={`Profil ${filled} sur ${PROFILE_FIELD_COUNT}, manque : ${missing.join(", ")}. Cliquez pour compléter`}
+      >
+        <span className="flex gap-0.5" aria-hidden>
+          {Array.from({ length: PROFILE_FIELD_COUNT }).map((_, i) => (
+            <span
+              key={i}
+              className="h-1.5 w-4 rounded-full"
+              style={{
+                backgroundColor: i < filled ? "var(--app-warning)" : "var(--app-surface-strong)",
+              }}
+            />
+          ))}
+        </span>
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium" style={{ color: "var(--app-warning)" }}>
+          <AlertTriangle className="h-3 w-3" aria-hidden />
+          {filled}/{PROFILE_FIELD_COUNT}
+        </span>
+      </span>
+    </Tooltip>
   );
 }
 

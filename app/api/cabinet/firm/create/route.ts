@@ -17,11 +17,16 @@ import { ACCOUNT_TYPES } from "@/lib/config/account-types";
 import { createAuthActionToken } from "@/lib/server/authActionTokens";
 import { sendVerifyEmail } from "@/lib/server/customAuthEmailService";
 import { resolveAppBaseUrl } from "@/lib/server/appBaseUrl";
+import { validatePassword } from "@/lib/auth/passwordPolicy";
 
 export const runtime = "nodejs";
 
 type CreateFirmBody = {
   name?: unknown;
+  // Transmis par le parcours signup (VyzorSignupPage) pour une validation
+  // serveur de la politique de mot de passe. Optionnel : l'auto-réparation
+  // (user déjà authentifié) ne l'envoie pas.
+  password?: unknown;
 };
 
 export async function POST(request: NextRequest) {
@@ -48,6 +53,22 @@ export async function POST(request: NextRequest) {
   }
   if (name.length > 120) {
     return NextResponse.json({ error: "Nom du cabinet trop long (max 120)." }, { status: 400 });
+  }
+
+  // Defense-in-depth : si le client transmet le mot de passe (parcours signup),
+  // le serveur applique la MÊME politique forte que le client → un mot de passe
+  // faible ne peut pas provisionner le cabinet. Le mot de passe n'est ni
+  // journalisé ni stocké. L'auto-réparation (user déjà authentifié, sans mot de
+  // passe en main) n'en envoie pas → pas de blocage de ce chemin.
+  const password = typeof body.password === "string" ? body.password : null;
+  if (password !== null && !validatePassword(password).valid) {
+    return NextResponse.json(
+      {
+        error:
+          "Mot de passe trop faible : 12 caractères minimum, avec majuscule, minuscule, chiffre et caractère spécial.",
+      },
+      { status: 400 }
+    );
   }
 
   try {

@@ -65,7 +65,13 @@ import { firebaseAuthGateway } from "@/services/auth";
 import { persistPendingAnalysisForUser } from "@/services/pendingAnalysisSync";
 import { getUserProfile } from "@/services/userProfileStore";
 import { useTemporality } from "@/lib/temporality/temporalityContext";
-import { useEffectiveCompanyId } from "@/hooks/useEffectiveCompanyId";
+import {
+  useCockpitReadScopeId,
+  useCompanyScopeReady,
+  useEffectiveCompanyId,
+} from "@/hooks/useEffectiveCompanyId";
+import { VyzorLoader } from "@/components/ui/VyzorLoader";
+import { CockpitEmptyState } from "@/components/analysis/CockpitEmptyState";
 import { recomputeKpisForPeriod } from "@/lib/temporality/recomputeKpisForPeriod";
 import { computePreviousPeriod } from "@/lib/temporality/computePreviousPeriod";
 import { computeAvailableRange, shouldShowTemporalityBar } from "@/lib/temporality/availableRange";
@@ -189,6 +195,12 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
   // useEffect plus bas (loadDashboardData filtre par activeCompanyId).
   // Dossier effectif : dirigeant → sa company ; cabinet → dossier actif du store.
   const activeCompanyId = useEffectiveCompanyId();
+  // Scope des LECTURES (analyses, dossiers) : firm_member sans dossier actif →
+  // sentinel = aucune donnée (pas de fuite inter-dossiers). Cf. FIX_FIRM_SCOPE.
+  const readScopeId = useCockpitReadScopeId();
+  // Contexte « dossier actif » hydraté ? Sinon on affiche un loader (pas un
+  // écran vide/noir) au 1er rendu, le temps de résoudre le dossier.
+  const scopeReady = useCompanyScopeReady();
 
   // L'onglet Trésorerie n'apparaît que si LES TROIS conditions sont vraies :
   //   1. l'utilisateur a activé Bridge via le toggle de /documents
@@ -370,7 +382,7 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
     // (filtrage par provider + folder dans le matcher).
     void loadDashboardData(user, analysisId ?? undefined);
     // Recharge quand le dossier cabinet actif change (mode firm_member).
-  }, [user, analysisId, activeAccountingSource, activeFecFolderName, activeCompanyId]);
+  }, [user, analysisId, activeAccountingSource, activeFecFolderName, activeCompanyId, readScopeId]);
 
   useEffect(() => {
     if (currentFolder.trim()) {
@@ -695,9 +707,9 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
       }
 
       const [history, profile, persistedFolders] = await Promise.all([
-        listUserAnalyses(currentUser.uid, undefined, activeCompanyId),
+        listUserAnalyses(currentUser.uid, undefined, readScopeId),
         getUserProfile(currentUser.uid),
-        listUserFolders(currentUser.uid, activeCompanyId)
+        listUserFolders(currentUser.uid, readScopeId)
       ]);
 
       setAllAnalyses(history);
@@ -709,12 +721,11 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
 
       if (!history.length) {
         // Aucun historique: on retire l'indicateur local d'existence d'analyses.
+        // Pas de bandeau d'erreur rouge ici : l'état vide est rendu par
+        // <CockpitEmptyState> (même bloc que la Synthèse).
         clearLocalAnalysisHint();
         setAnalysis(null);
         setCurrentFolder(persistedFolderNames[0] ?? DEFAULT_FOLDER_NAME);
-        setErrorMessage(
-          "Aucune analyse disponible pour le moment. Importez un fichier pour démarrer votre analyse financière."
-        );
         return;
       }
 
@@ -1071,11 +1082,10 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
       setSelectedSourceFileKeys([]);
 
       if (!remainingAnalyses.length) {
+        // Plus d'analyse : l'état vide est rendu par <CockpitEmptyState>, pas
+        // par un bandeau rouge.
         clearLocalAnalysisHint();
         setAnalysis(null);
-        setErrorMessage(
-          "Aucune analyse disponible pour le moment. Importez un fichier pour démarrer votre analyse financière."
-        );
       } else {
         setLocalAnalysisHint(true);
       }
@@ -1161,11 +1171,14 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
     await loadDashboardData(user, analysis?.id);
   }
 
-  if (loadingAuth) {
+  // Loader tant que la session OU le dossier actif (firm_member) ne sont pas
+  // résolus. Évite l'écran vide/noir au 1er rendu (activeCompanyId hydraté
+  // après le mount → on attend avant de décider quoi afficher).
+  if (loadingAuth || !scopeReady) {
     return (
-      <section className="precision-card rounded-2xl p-8 text-center">
-        <p className="text-sm text-white/70">Chargement de la session...</p>
-      </section>
+      <div className="grid min-h-[70vh] w-full place-items-center">
+        <VyzorLoader variant="inline" size={48} message="Chargement du tableau de bord…" />
+      </div>
     );
   }
 
@@ -1654,13 +1667,12 @@ export function AnalysisDetailView({ analysisId, viewMode = "analysis" }: Analys
               />
             </>
           ) : (
-            <section className="precision-card rounded-2xl p-5">
-              <p className="text-sm text-white/70">
-                {hasNoAnalysisForSelectedYear
-                  ? "Aucune analyse disponible pour l'année sélectionnée."
-                  : "Aucune analyse disponible pour le moment. Importez un fichier pour démarrer votre analyse financière."}
-              </p>
-            </section>
+            <CockpitEmptyState
+              hasAnyAnalysis={hasNoAnalysisForSelectedYear || allAnalyses.length > 0}
+              onImport={() => router.push("/upload")}
+              onConnect={() => router.push("/documents")}
+              onManualEntry={() => router.push("/upload/manual")}
+            />
           )}
         </div>
       </div>

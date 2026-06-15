@@ -31,6 +31,7 @@ import {
   type QueryDocumentSnapshot
 } from "firebase/firestore";
 import { firestoreDb } from "@/lib/firebase";
+import { FIRM_NO_COMPANY_SCOPE } from "@/lib/scope/companyReadScope";
 
 const COLLECTION = "folders";
 
@@ -55,6 +56,13 @@ export async function listUserFolders(
   companyId?: string | null
 ): Promise<FolderRecord[]> {
   const collectionRef = collection(firestoreDb, COLLECTION);
+
+  // firm_member sans dossier actif (sentinel) → aucun dossier. On NE fait PAS
+  // l'union legacy (companyId null) : un cabinet ne doit voir AUCUN dossier
+  // tant qu'aucun dossier client n'est sélectionné. Cf. lib/scope/companyReadScope.
+  if (companyId === FIRM_NO_COMPANY_SCOPE) {
+    return [];
+  }
 
   if (typeof companyId === "string" && companyId.length > 0) {
     const [byCompanySnap, byUserSnap] = await Promise.all([

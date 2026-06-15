@@ -23,14 +23,34 @@ export function formatCurrency(value: number | null): string {
   }).format(value);
 }
 
-// Helper pour les pourcentages; accepte les ratios (0.12) ou les valeurs deja en %.
-export function formatPercent(value: number | null, digits: number = 1): string {
+/** Échelle de la valeur passée à `formatPercent` (jamais devinée). */
+export type PercentInputScale = "percent" | "ratio";
+
+/**
+ * Formate un pourcentage. L'ÉCHELLE de la valeur est EXPLICITE, jamais devinée.
+ *
+ * L'ancienne heuristique « si |valeur| ≤ 1 alors ×100 » affichait au centuple
+ * les valeurs DÉJÀ en pourcentage mais inférieures à 1 : une marge EBITDA réelle
+ * de 0,8 % (stockée `0.8` par kpiEngine via `percent()`) devenait « 80,0 % ».
+ *
+ *   - "percent" (défaut) : la valeur est DÉJÀ un pourcentage (6.5 → « 6,5 % » ;
+ *     0.8 → « 0,8 % »). C'est le cas de tous les KPI `unit:"percent"` du registre
+ *     (stockés ×100) et de tous les formateurs qui dispatchent sur `unit`.
+ *   - "ratio" : la valeur est un ratio 0–1 à convertir (0.085 → « 8,5 % »).
+ *     Réservé aux rares appelants qui passent un ratio brut (TMSCV, solvabilité,
+ *     ROE/ROCE via le benchmark) — ils l'indiquent EXPLICITEMENT.
+ */
+export function formatPercent(
+  value: number | null,
+  digits: number = 1,
+  scale: PercentInputScale = "percent"
+): string {
   if (value === null) {
     return INSUFFICIENT_DATA_LABEL;
   }
 
-  const normalized = Math.abs(value) <= 1 ? value * 100 : value;
-  return `${normalized.toFixed(digits)}%`;
+  const asPercent = scale === "ratio" ? value * 100 : value;
+  return `${asPercent.toFixed(digits)}%`;
 }
 
 // Helper compact pour les nombres simples avec separateur FR.

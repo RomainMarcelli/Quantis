@@ -564,6 +564,8 @@ function formatKpiByUnit(kpiId: string, value: number | null): string | null {
     ]);
     return fmtPercent(fractionKeys.has(kpiId) ? value * 100 : value);
   }
+  // Stocké en ratio (ROE/ROCE ≈ 0.085) mais affiché en % (×100).
+  if (unit === "percent_ratio") return fmtPercent(value * 100);
   if (unit === "days") return fmtDays(value);
   if (unit === "ratio" || unit === "score") return fmtRatio(value);
   return fmtMoney(value);

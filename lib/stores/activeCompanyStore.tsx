@@ -23,6 +23,10 @@ export const ACTIVE_COMPANY_STORAGE_KEY = "vyzor:activeCompanyId";
 interface ActiveCompanyContextValue {
   activeCompanyId: string | null;
   setActiveCompanyId: (id: string | null) => void;
+  /** Passe à true après l'hydratation localStorage au mount. Permet aux pages
+   *  cockpit d'afficher un loader tant que le dossier actif n'est pas résolu
+   *  (au lieu d'un écran vide/noir au 1er rendu). */
+  hydrated: boolean;
 }
 
 const ActiveCompanyContext = createContext<ActiveCompanyContextValue | null>(null);
@@ -49,11 +53,13 @@ export function writeActiveCompanyToStorage(value: string | null): void {
 
 export function ActiveCompanyProvider({ children }: { children: ReactNode }) {
   const [activeCompanyId, setActiveCompanyIdState] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
 
   // Hydratation depuis localStorage au mount (évite mismatch SSR/CSR).
   useEffect(() => {
     const persisted = readActiveCompanyFromStorage();
     if (persisted) setActiveCompanyIdState(persisted);
+    setHydrated(true);
   }, []);
 
   function setActiveCompanyId(id: string | null): void {
@@ -62,8 +68,8 @@ export function ActiveCompanyProvider({ children }: { children: ReactNode }) {
   }
 
   const value = useMemo(
-    () => ({ activeCompanyId, setActiveCompanyId }),
-    [activeCompanyId]
+    () => ({ activeCompanyId, setActiveCompanyId, hydrated }),
+    [activeCompanyId, hydrated]
   );
 
   return (
@@ -83,10 +89,12 @@ export function useActiveCompany(): ActiveCompanyContextValue {
   if (ctx) return ctx;
   // Fallback no-op : permet aux composants partagés (sidebar) de
   // consommer le store sans crasher sur les routes company_owner.
+  // hydrated=true car hors provider il n'y a rien à hydrater (dirigeant).
   return {
     activeCompanyId: null,
     setActiveCompanyId: () => {
       /* no-op */
     },
+    hydrated: true,
   };
 }

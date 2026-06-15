@@ -379,7 +379,7 @@ export function PennylaneDebugView() {
                 />
                 <KpiCard
                   label="Solvabilité"
-                  value={kpis.solvabilite === null ? "N/D" : formatPercent(kpis.solvabilite, 1)}
+                  value={kpis.solvabilite === null ? "N/D" : formatPercent(kpis.solvabilite, 1, "ratio")}
                   hint="total_cp / total_passif"
                 />
               </div>

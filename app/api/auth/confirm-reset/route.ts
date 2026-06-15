@@ -6,12 +6,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getFirebaseAdminAuth } from "@/lib/server/firebaseAdmin";
 import { consumeAuthActionToken } from "@/lib/server/authActionTokens";
+import { getPasswordValidationError } from "@/lib/auth/passwordPolicy";
 
 export const runtime = "nodejs";
 
 type Body = { token?: unknown; newPassword?: unknown };
-
-const MIN_PASSWORD_LENGTH = 8;
 
 export async function POST(request: NextRequest) {
   let body: Body;
@@ -23,11 +22,12 @@ export async function POST(request: NextRequest) {
   const token = typeof body.token === "string" ? body.token.trim() : "";
   const newPassword = typeof body.newPassword === "string" ? body.newPassword : "";
   if (!token) return NextResponse.json({ error: "Token manquant." }, { status: 400 });
-  if (newPassword.length < MIN_PASSWORD_LENGTH) {
-    return NextResponse.json(
-      { error: `Mot de passe : ${MIN_PASSWORD_LENGTH} caractères minimum.` },
-      { status: 400 }
-    );
+  // Politique PARTAGÉE (12 car. + maj/min/chiffre/spécial) — même règle que
+  // l'inscription cabinet/entreprise et la page reset côté client. Évite qu'un
+  // appel direct passe avec un mot de passe faible de 8 caractères.
+  const passwordError = getPasswordValidationError(newPassword);
+  if (passwordError) {
+    return NextResponse.json({ error: passwordError }, { status: 400 });
   }
 
   const result = await consumeAuthActionToken({ token, expectedType: "reset_password" });

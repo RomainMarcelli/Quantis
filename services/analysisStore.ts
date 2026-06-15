@@ -16,6 +16,7 @@ import {
 } from "firebase/firestore";
 import { firestoreDb } from "@/lib/firebase";
 import { applyHistoricalKpiCorrections } from "@/services/kpiHistoryEngine";
+import { FIRM_NO_COMPANY_SCOPE } from "@/lib/scope/companyReadScope";
 import type { AnalysisDraft, AnalysisRecord, MappedFinancialData } from "@/types/analysis";
 
 const COLLECTION = "analyses";
@@ -175,6 +176,14 @@ export async function listUserAnalyses(
   fiscalYear?: number,
   companyId?: string | null
 ): Promise<AnalysisRecord[]> {
+  // firm_member sans dossier actif (sentinel) → aucune analyse. Évite le
+  // fallback userId qui mélangerait tous les dossiers clients du cabinet (fuite)
+  // et ferait réapparaître les données d'un dossier supprimé. Cf.
+  // lib/scope/companyReadScope.ts.
+  if (companyId === FIRM_NO_COMPANY_SCOPE) {
+    return [];
+  }
+
   const collectionRef = collection(firestoreDb, COLLECTION);
 
   // D3 (Option A) — scope multi-tenant par companyId SEUL quand un dossier est
