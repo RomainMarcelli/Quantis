@@ -1,5 +1,6 @@
 import type { CompanySizeValue } from "@/lib/onboarding/options";
 import type { OnboardingObjectiveValue } from "@/lib/onboarding/objectives";
+import type { NotificationPreferences } from "@/lib/settings/notificationPreferences";
 
 export type UserThemePreference = "dark" | "light";
 
@@ -24,6 +25,8 @@ export type UserProfile = {
   email: string;
   emailVerified: boolean;
   themePreference?: UserThemePreference;
+  /** Préférences de notification (résumé hebdo, alertes, nouveautés). */
+  notificationPreferences?: NotificationPreferences;
   onboardingTourCompleted?: boolean;
   /** Sprint C : type de compte (company_owner ou firm_member). */
   accountType?: UserAccountType;

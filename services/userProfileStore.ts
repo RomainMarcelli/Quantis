@@ -17,6 +17,10 @@ import type {
   UserProfileUpdateInput,
   UserThemePreference
 } from "@/types/profile";
+import {
+  sanitizeNotificationPreferences,
+  type NotificationPreferences
+} from "@/lib/settings/notificationPreferences";
 
 export async function saveUserProfile(userId: string, profile: RegisterProfilePayload): Promise<void> {
   const ref = doc(firestoreDb, "users", userId);
@@ -63,6 +67,15 @@ export async function getUserProfile(userId: string): Promise<UserProfile | null
     email: String(data.email ?? ""),
     emailVerified: Boolean(data.emailVerified),
     ...(themePreference ? { themePreference } : {}),
+    // notificationPreferences renvoyé UNIQUEMENT s'il existe en base, afin que
+    // l'UI distingue « jamais réglé » (→ garde le miroir localStorage) de « réglé ».
+    ...(data.notificationPreferences
+      ? {
+          notificationPreferences: sanitizeNotificationPreferences(
+            data.notificationPreferences as Partial<NotificationPreferences>
+          )
+        }
+      : {}),
     onboardingTourCompleted: Boolean(data.onboardingTourCompleted),
     createdAt: toIsoString(data.createdAt),
     updatedAt: toIsoString(data.updatedAt)
@@ -93,6 +106,21 @@ export async function saveUserThemePreference(
     ref,
     {
       themePreference,
+      updatedAt: serverTimestamp()
+    },
+    { merge: true }
+  );
+}
+
+export async function saveUserNotificationPreferences(
+  userId: string,
+  notificationPreferences: NotificationPreferences
+): Promise<void> {
+  const ref = doc(firestoreDb, "users", userId);
+  await setDoc(
+    ref,
+    {
+      notificationPreferences: sanitizeNotificationPreferences(notificationPreferences),
       updatedAt: serverTimestamp()
     },
     { merge: true }
