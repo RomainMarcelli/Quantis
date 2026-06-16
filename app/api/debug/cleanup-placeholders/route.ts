@@ -23,6 +23,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
+import { blockDebugRouteInProduction } from "@/lib/server/debugRouteGuard";
 import { Timestamp } from "firebase-admin/firestore";
 
 export const runtime = "nodejs";
@@ -30,6 +31,9 @@ export const runtime = "nodejs";
 const PLACEHOLDER_EXTERNAL_ID = /^firm-[A-Za-z0-9_-]{6}$/;
 
 export async function POST(request: NextRequest) {
+  const blocked = blockDebugRouteInProduction();
+  if (blocked) return blocked;
+
   let userId: string;
   try {
     userId = await requireAuthenticatedUser(request);

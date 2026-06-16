@@ -18,10 +18,14 @@ import {
   listLedgerAccountsByConnection,
 } from "@/services/integrations/storage/entityStore";
 import { buildPennylaneClassReport } from "@/lib/debug/pennylaneClasses";
+import { blockDebugRouteInProduction } from "@/lib/server/debugRouteGuard";
 
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
+  const blocked = blockDebugRouteInProduction();
+  if (blocked) return blocked;
+
   let userId: string;
   try {
     userId = await requireAuthenticatedUser(request);

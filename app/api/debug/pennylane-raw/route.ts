@@ -23,11 +23,16 @@ import {
   pennylaneRequest,
 } from "@/services/integrations/adapters/pennylane/client";
 
+import { blockDebugRouteInProduction } from "@/lib/server/debugRouteGuard";
+
 export const runtime = "nodejs";
 
 const DEFAULT_BASE_URL = "https://app.pennylane.com/api/external/v2";
 
 export async function GET(request: NextRequest) {
+  const blocked = blockDebugRouteInProduction();
+  if (blocked) return blocked;
+
   let userId: string;
   try {
     userId = await requireAuthenticatedUser(request);

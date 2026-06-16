@@ -10,6 +10,7 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
+import { blockDebugRouteInProduction } from "@/lib/server/debugRouteGuard";
 import { getUserConnectionById } from "@/services/integrations/storage/connectionStore";
 import { listMappingsForConnection } from "@/services/companies/connectionCompanyStore";
 import {
@@ -31,6 +32,9 @@ export const maxDuration = 300;
 
 // GET = liste mes connections Firm + leurs mappings (sans rien syncer).
 export async function GET(request: NextRequest) {
+  const blocked = blockDebugRouteInProduction();
+  if (blocked) return blocked;
+
   let userId: string;
   try {
     userId = await requireAuthenticatedUser(request);
@@ -92,6 +96,9 @@ type PerCompanyReport = {
 };
 
 export async function POST(request: NextRequest) {
+  const blocked = blockDebugRouteInProduction();
+  if (blocked) return blocked;
+
   let userId: string;
   try {
     userId = await requireAuthenticatedUser(request);

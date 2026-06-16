@@ -4,10 +4,14 @@
 // ENABLE_ENV_DEBUG === "true". À désactiver en prod après diagnostic.
 
 import { NextResponse } from "next/server";
+import { blockDebugRouteInProduction } from "@/lib/server/debugRouteGuard";
 
 export const runtime = "nodejs";
 
 export async function GET() {
+  const blocked = blockDebugRouteInProduction();
+  if (blocked) return blocked;
+
   const DEBUG_ENABLED = process.env.ENABLE_ENV_DEBUG === "true";
 
   if (!DEBUG_ENABLED) {
