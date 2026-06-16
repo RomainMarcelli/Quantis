@@ -35,4 +35,12 @@ export type ProductTourStep = {
   section?: SearchSection | "investissements";
   preferredPlacement?: TourTooltipPlacement;
   advanceOnTargetClick?: boolean;
+  /**
+   * Validation BLOQUANTE avant de passer à l'étape suivante. Exécutée au clic
+   * sur « Suivant » (côté client, lit le DOM du champ ciblé). Retourne `null`
+   * si l'étape est valide, sinon un message d'erreur affiché dans l'infobulle
+   * (le tour reste sur l'étape). Sert à forcer un email/mot de passe valides et
+   * l'acceptation des CGU pendant le guide d'inscription.
+   */
+  validate?: () => string | null;
 };

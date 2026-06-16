@@ -64,6 +64,31 @@ describe("productTour — flux anonyme (inscription → connexion)", () => {
     expect(login?.route).toBe("/login");
     expect(login?.targetId).toBe("login-submit");
   });
+
+  it("inclut les étapes email, mot de passe et CGU, ancrées sur les bons champs", () => {
+    const ids = ANONYMOUS_TOUR_STEPS.map((s) => s.id);
+    expect(ids).toContain("tour-signup-email");
+    expect(ids).toContain("tour-signup-password");
+    expect(ids).toContain("tour-signup-cgu");
+
+    const email = ANONYMOUS_TOUR_STEPS.find((s) => s.id === "tour-signup-email");
+    const password = ANONYMOUS_TOUR_STEPS.find((s) => s.id === "tour-signup-password");
+    const cgu = ANONYMOUS_TOUR_STEPS.find((s) => s.id === "tour-signup-cgu");
+    expect(email?.targetId).toBe("signup-email");
+    expect(password?.targetId).toBe("signup-password");
+    expect(cgu?.targetId).toBe("signup-cgu");
+  });
+
+  it("bloque email/mot de passe invalides via validate() (message non vide)", () => {
+    // En env node (sans DOM), le champ lu est vide → la validation doit refuser
+    // l'avancement en renvoyant un message (preuve du câblage bloquant).
+    const email = ANONYMOUS_TOUR_STEPS.find((s) => s.id === "tour-signup-email");
+    const password = ANONYMOUS_TOUR_STEPS.find((s) => s.id === "tour-signup-password");
+    expect(typeof email?.validate).toBe("function");
+    expect(typeof password?.validate).toBe("function");
+    expect(email?.validate?.()).toMatch(/email/i);
+    expect(password?.validate?.()).toMatch(/mot de passe/i);
+  });
 });
 
 describe("productTour — résolution par type de compte", () => {

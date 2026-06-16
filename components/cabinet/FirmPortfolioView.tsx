@@ -571,25 +571,37 @@ function InviteDirigeantModal({
   const [result, setResult] = useState<{ url: string; emailSent: boolean } | null>(null);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Avertissement réutilisation : l'email appartient à une entreprise désactivée
+  // (cabinet précédent supprimé). On demande confirmation avant de réinviter.
+  const [reuseWarning, setReuseWarning] = useState<string | null>(null);
 
-  async function send() {
+  async function send(allowClosedReuse = false) {
     if (!email || busy) return;
     setBusy(true);
     setError(null);
+    if (!allowClosedReuse) setReuseWarning(null);
     try {
       const idToken = await firebaseAuthGateway.getIdToken();
       if (!idToken) throw new Error("Session expirée.");
       const res = await fetch(ROUTES.API_CABINET_INVITE, {
         method: "POST",
         headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ companyId, email }),
+        body: JSON.stringify({ companyId, email, allowClosedReuse }),
       });
       const payload = (await res.json().catch(() => ({}))) as {
         inviteUrl?: string;
         emailSent?: boolean;
         error?: string;
         message?: string;
+        reusable?: boolean;
       };
+      // Email d'une entreprise DÉSACTIVÉE (cabinet supprimé) → pas une erreur :
+      // on affiche un avertissement + un bouton « Continuer quand même » qui
+      // relance l'envoi avec allowClosedReuse=true (réinitialise l'ancien compte).
+      if (res.status === 409 && payload.error === "email_closed_account") {
+        setReuseWarning(payload.message || "Cette adresse appartient à une entreprise désactivée.");
+        return;
+      }
       // Erreurs "métier" claires (sans throw) : doublon d'email / dirigeant déjà
       // actif (409) ou limite anti-spam atteinte (429). On affiche le message
       // serveur et on laisse l'utilisateur corriger / réessayer plus tard.
@@ -603,6 +615,7 @@ function InviteDirigeantModal({
       if (!res.ok || !payload.inviteUrl) {
         throw new Error(payload.error || "Envoi de l'invitation échoué.");
       }
+      setReuseWarning(null);
       setResult({ url: payload.inviteUrl, emailSent: Boolean(payload.emailSent) });
       onInvited?.();
     } catch (err) {
@@ -720,7 +733,11 @@ function InviteDirigeantModal({
             <input
               type="email"
               value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                // Changer d'email invalide l'avertissement précédent.
+                if (reuseWarning) setReuseWarning(null);
+              }}
               placeholder="dirigeant@entreprise.fr"
               autoFocus
               disabled={busy}
@@ -732,6 +749,38 @@ function InviteDirigeantModal({
                 minHeight: 44,
               }}
             />
+            {reuseWarning ? (
+              <div
+                className="space-y-2.5 rounded-lg p-3"
+                role="alert"
+                style={{
+                  backgroundColor: "rgb(var(--app-warning-rgb, 245 158 11) / 10%)",
+                  border: "1px solid rgb(var(--app-warning-rgb, 245 158 11) / 30%)",
+                }}
+              >
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--app-warning, #F59E0B)" }} />
+                  <p className="text-xs leading-relaxed" style={{ color: "var(--app-text-secondary)" }}>
+                    {reuseWarning}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void send(true)}
+                  disabled={busy}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition disabled:opacity-50"
+                  style={{
+                    border: "1px solid rgb(var(--app-warning-rgb, 245 158 11) / 45%)",
+                    color: "var(--app-warning, #F59E0B)",
+                    backgroundColor: "rgb(var(--app-warning-rgb, 245 158 11) / 12%)",
+                    minHeight: 40,
+                  }}
+                >
+                  {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+                  Continuer quand même
+                </button>
+              </div>
+            ) : null}
             {error ? (
               <div
                 className="flex items-start gap-2.5 rounded-lg p-3"
@@ -747,21 +796,23 @@ function InviteDirigeantModal({
                 </p>
               </div>
             ) : null}
-            <button
-              type="button"
-              onClick={() => void send()}
-              disabled={busy || !email}
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2.5 text-xs font-medium transition disabled:opacity-50"
-              style={{
-                border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
-                color: "var(--app-brand-gold-deep)",
-                backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
-                minHeight: 44,
-              }}
-            >
-              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
-              {busy ? "Envoi…" : "Envoyer l'invitation"}
-            </button>
+            {reuseWarning ? null : (
+              <button
+                type="button"
+                onClick={() => void send()}
+                disabled={busy || !email}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2.5 text-xs font-medium transition disabled:opacity-50"
+                style={{
+                  border: "1px solid rgb(var(--app-brand-gold-deep-rgb) / 40%)",
+                  color: "var(--app-brand-gold-deep)",
+                  backgroundColor: "rgb(var(--app-brand-gold-deep-rgb) / 12%)",
+                  minHeight: 44,
+                }}
+              >
+                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mail className="h-3.5 w-3.5" />}
+                {busy ? "Envoi…" : "Envoyer l'invitation"}
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
