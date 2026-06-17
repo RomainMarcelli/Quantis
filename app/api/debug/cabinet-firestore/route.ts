@@ -13,10 +13,14 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
+import { blockDebugRouteInProduction } from "@/lib/server/debugRouteGuard";
 
 export const runtime = "nodejs";
 
 export async function GET(request: NextRequest) {
+  const blocked = blockDebugRouteInProduction();
+  if (blocked) return blocked;
+
   let userId: string;
   try {
     userId = await requireAuthenticatedUser(request);

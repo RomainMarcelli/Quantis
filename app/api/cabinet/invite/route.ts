@@ -37,6 +37,9 @@ export const runtime = "nodejs";
 type Body = {
   companyId?: unknown;
   email?: unknown;
+  // Confirmation explicite du cabinet pour réutiliser l'email d'un ancien
+  // compte ENTREPRISE désactivé (cabinet précédent supprimé) — cf. plus bas.
+  allowClosedReuse?: unknown;
 };
 
 const INVITE_TTL_DAYS = 7;
@@ -73,6 +76,7 @@ export async function POST(request: NextRequest) {
 
   const companyId = typeof body.companyId === "string" ? body.companyId.trim() : "";
   const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const allowClosedReuse = body.allowClosedReuse === true;
   if (!companyId) return NextResponse.json({ error: "companyId requis." }, { status: 400 });
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return NextResponse.json({ error: "Email invalide." }, { status: 400 });
@@ -185,16 +189,9 @@ export async function POST(request: NextRequest) {
   // Blocage doublon : si l'email correspond DÉJÀ à un compte Firebase Auth
   // (encore existant), l'invité ne pourrait pas s'inscrire avec cette adresse.
   // (Après suppression d'un dirigeant fantôme, son email est libéré → OK.)
+  let existingUid: string | null = null;
   try {
-    await getFirebaseAdminAuth().getUserByEmail(email);
-    return NextResponse.json(
-      {
-        error: "email_already_exists",
-        message:
-          "Cette adresse email correspond déjà à un compte existant. Contactez directement cette personne pour qu'elle se connecte, ou utilisez une autre adresse.",
-      },
-      { status: 409 }
-    );
+    existingUid = (await getFirebaseAdminAuth().getUserByEmail(email)).uid;
   } catch (err) {
     const code = (err as { code?: string }).code ?? "";
     if (code !== "auth/user-not-found") {
@@ -204,6 +201,72 @@ export async function POST(request: NextRequest) {
       );
     }
     // auth/user-not-found → aucun compte : on poursuit le flux normal.
+  }
+
+  if (existingUid) {
+    // CAS PARTICULIER — compte ENTREPRISE DÉSACTIVÉ (cabinet précédent supprimé).
+    // Quand un cabinet supprime son compte, l'accès de ses entreprises passe en
+    // `closed` (firm_deleted) mais leur compte Auth est CONSERVÉ (popup de
+    // fermeture). Résultat : leur email reste "pris". On veut qu'un NOUVEAU
+    // cabinet puisse réutiliser cette adresse — avec un avertissement.
+    //
+    // On qualifie le compte de "dormant" s'il possède au moins une entreprise
+    // `closed` et AUCUNE entreprise vivante (active/suspendue). Sinon (compte
+    // réellement utilisé, ou non lié à une entreprise fermée) → blocage ferme.
+    const ownedSnap = await db
+      .collection("companies")
+      .where("ownerUserId", "==", existingUid)
+      .get();
+    let hasLive = false;
+    const closedCompanyIds: string[] = [];
+    for (const d of ownedSnap.docs) {
+      const st = typeof d.data().status === "string" ? (d.data().status as string) : "active";
+      if (st === "closed") closedCompanyIds.push(d.id);
+      else if (st === "active" || st === "suspended") hasLive = true;
+    }
+    const isDormantClosed = closedCompanyIds.length > 0 && !hasLive;
+
+    if (!isDormantClosed) {
+      return NextResponse.json(
+        {
+          error: "email_already_exists",
+          message:
+            "Cette adresse email correspond déjà à un compte existant. Contactez directement cette personne pour qu'elle se connecte, ou utilisez une autre adresse.",
+        },
+        { status: 409 }
+      );
+    }
+
+    // Compte entreprise désactivé → réutilisation possible, mais SEULEMENT après
+    // confirmation explicite du cabinet (warning côté UI).
+    if (!allowClosedReuse) {
+      return NextResponse.json(
+        {
+          error: "email_closed_account",
+          reusable: true,
+          message:
+            "Cette adresse appartient à une entreprise dont l'accès a été désactivé (son cabinet précédent a supprimé son compte). Vous pouvez l'inviter à nouveau : son ancien compte sera réinitialisé.",
+        },
+        { status: 409 }
+      );
+    }
+
+    // Confirmé → on LIBÈRE l'email : suppression de l'ancien compte Auth + de son
+    // doc users/{uid} + des anciennes entreprises fermées (orphelines, données
+    // déjà purgées). L'invité pourra alors se réinscrire avec cette adresse.
+    try {
+      for (const cid of closedCompanyIds) {
+        await db.collection("companies").doc(cid).delete();
+      }
+      await db.collection("users").doc(existingUid).delete().catch(() => {});
+      await getFirebaseAdminAuth().deleteUser(existingUid);
+    } catch (err) {
+      console.warn("[invite] réinitialisation ancien compte entreprise échouée:", err);
+      return NextResponse.json(
+        { error: "Réinitialisation de l'ancien compte impossible. Réessayez." },
+        { status: 502 }
+      );
+    }
   }
 
   const token = randomUUID();

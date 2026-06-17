@@ -1,24 +1,31 @@
 // File: lib/settings/appPreferences.ts
-// Role: centralise les preferences applicatives cote client (stockage local, lecture, ecriture, reset).
+// Role: centralise les préférences métier côté client (localStorage : lecture,
+// écriture, reset, sanitize).
+//
+// MAJ 16/06/2026 (redesign /settings) :
+//   - `preferredExportFormat` : "xlsx" | "csv" | "pdf"  →  "pdf" | "docx".
+//     L'app exporte en PDF et Word (docx) — jamais Excel/CSV. Les anciennes
+//     valeurs stockées retombent proprement sur "pdf" via sanitize.
+//   - suppression de `confirmDestructiveActions` (préférence jamais consommée
+//     ailleurs → inerte ; retirée du modèle et de l'UID redesignée). Les valeurs
+//     éventuellement présentes dans le localStorage sont simplement ignorées.
 
-export type ExportFormat = "xlsx" | "csv" | "pdf";
+export type ExportFormat = "pdf" | "docx";
 
 export type AppPreferences = {
   defaultFiscalYear: number | null;
   preferredExportFormat: ExportFormat;
   showDebugSection: boolean;
   autoOpenAnalysisAfterUpload: boolean;
-  confirmDestructiveActions: boolean;
 };
 
 const APP_PREFERENCES_STORAGE_KEY = "quantis.appPreferences";
 
 export const DEFAULT_APP_PREFERENCES: AppPreferences = {
   defaultFiscalYear: null,
-  preferredExportFormat: "xlsx",
+  preferredExportFormat: "pdf",
   showDebugSection: false,
-  autoOpenAnalysisAfterUpload: true,
-  confirmDestructiveActions: true
+  autoOpenAnalysisAfterUpload: true
 };
 
 export function loadAppPreferences(): AppPreferences {
@@ -68,9 +75,7 @@ function sanitizeAppPreferences(candidate: Partial<AppPreferences>): AppPreferen
       : null;
 
   const preferredExportFormat: ExportFormat =
-    candidate.preferredExportFormat === "csv" || candidate.preferredExportFormat === "pdf"
-      ? candidate.preferredExportFormat
-      : "xlsx";
+    candidate.preferredExportFormat === "docx" ? "docx" : "pdf";
 
   return {
     defaultFiscalYear,
@@ -79,10 +84,6 @@ function sanitizeAppPreferences(candidate: Partial<AppPreferences>): AppPreferen
     autoOpenAnalysisAfterUpload:
       candidate.autoOpenAnalysisAfterUpload === undefined
         ? DEFAULT_APP_PREFERENCES.autoOpenAnalysisAfterUpload
-        : Boolean(candidate.autoOpenAnalysisAfterUpload),
-    confirmDestructiveActions:
-      candidate.confirmDestructiveActions === undefined
-        ? DEFAULT_APP_PREFERENCES.confirmDestructiveActions
-        : Boolean(candidate.confirmDestructiveActions)
+        : Boolean(candidate.autoOpenAnalysisAfterUpload)
   };
 }

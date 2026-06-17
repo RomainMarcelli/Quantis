@@ -20,8 +20,13 @@ let getUserImpl: (uid: string) => Promise<unknown> = async (uid) => ({ uid });
 let companyOwnerUserId: string | null = null;
 // memberUserIds du cabinet (le cabinet est "cabinet-uid").
 let firmMemberIds: string[] = ["cabinet-uid"];
+// Entreprises possédées par le compte trouvé via getUserByEmail (pour le cas
+// "compte entreprise désactivé" : companies where ownerUserId == existingUid).
+let ownedCompanies: Array<{ id: string; status: string }> = [];
 
 const setInvitation = vi.fn();
+const deletedUsers: string[] = [];
+const deletedCompanies: string[] = [];
 
 vi.mock("@/lib/server/requireAuth", () => ({
   AuthenticationError: class extends Error {
@@ -53,17 +58,32 @@ vi.mock("@/lib/server/firebaseAdmin", () => {
     set: async (data: Record<string, unknown>) => {
       if (name === "invitations") setInvitation(data);
     },
+    delete: async () => {
+      if (name === "users") deletedUsers.push(id ?? "");
+      if (name === "companies") deletedCompanies.push(id ?? "");
+    },
   });
   return {
     getFirebaseAdminAuth: () => ({
       getUserByEmail: (email: string) => getUserByEmailImpl(email),
       getUser: (uid: string) => getUserImpl(uid),
+      deleteUser: async (uid: string) => {
+        deletedUsers.push(uid);
+      },
     }),
     getFirebaseAdminFirestore: () => ({
       collection: (name: string) => ({
         doc: (id?: string) => makeDocRef(name, id),
-        // where().get() → invitations (rate-limit durable + supersede). Vide par défaut.
-        where: () => ({ get: async () => ({ docs: [] }) }),
+        // where().get() → invitations (rate-limit durable + supersede) : vide.
+        // companies (ownerUserId == existingUid) : entreprises possédées (mock).
+        where: () => ({
+          get: async () => ({
+            docs:
+              name === "companies"
+                ? ownedCompanies.map((c) => ({ id: c.id, data: () => ({ status: c.status }) }))
+                : [],
+          }),
+        }),
       }),
       batch: () => ({
         set: (ref: { __collection?: string }, data: Record<string, unknown>) => {
@@ -117,6 +137,9 @@ describe("POST /api/cabinet/invite — blocage doublon d'email", () => {
     getUserImpl = async (uid: string) => ({ uid });
     companyOwnerUserId = null;
     firmMemberIds = ["cabinet-uid"];
+    ownedCompanies = [];
+    deletedUsers.length = 0;
+    deletedCompanies.length = 0;
   });
 
   it("email déjà existant → 409 + message, aucune invitation, aucun email", async () => {
@@ -174,5 +197,46 @@ describe("POST /api/cabinet/invite — blocage doublon d'email", () => {
     const payload = (await res.json()) as { error?: string };
     expect(payload.error).toBe("already_active_owner");
     expect(setInvitation).not.toHaveBeenCalled();
+  });
+
+  it("email d'une entreprise DÉSACTIVÉE (company closed) → 409 email_closed_account (warning), rien supprimé", async () => {
+    getUserByEmailImpl = async () => ({ uid: "old-dirigeant" });
+    ownedCompanies = [{ id: "old-co", status: "closed" }]; // dormante, aucune vivante
+    const res = await POST(makeRequest({ companyId: "c1", email: "dormant@mail.com" }));
+    expect(res.status).toBe(409);
+    const payload = (await res.json()) as { error?: string; reusable?: boolean };
+    expect(payload.error).toBe("email_closed_account");
+    expect(payload.reusable).toBe(true);
+    // Avertissement seul : aucune suppression tant que non confirmé.
+    expect(deletedUsers).toHaveLength(0);
+    expect(deletedCompanies).toHaveLength(0);
+    expect(setInvitation).not.toHaveBeenCalled();
+  });
+
+  it("entreprise désactivée + allowClosedReuse=true → libère l'email puis crée l'invitation", async () => {
+    getUserByEmailImpl = async () => ({ uid: "old-dirigeant" });
+    ownedCompanies = [{ id: "old-co", status: "closed" }];
+    const res = await POST(
+      makeRequest({ companyId: "c1", email: "dormant@mail.com", allowClosedReuse: true })
+    );
+    expect(res.status).toBe(200);
+    // Ancien compte Auth + doc users + company fermée orpheline supprimés.
+    expect(deletedUsers).toContain("old-dirigeant");
+    expect(deletedCompanies).toContain("old-co");
+    expect(setInvitation).toHaveBeenCalledTimes(1);
+    expect(sendInvitationEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it("email d'un compte avec une entreprise VIVANTE → reste bloqué (email_already_exists)", async () => {
+    getUserByEmailImpl = async () => ({ uid: "actif-dirigeant" });
+    ownedCompanies = [
+      { id: "live-co", status: "active" },
+      { id: "old-co", status: "closed" },
+    ];
+    const res = await POST(makeRequest({ companyId: "c1", email: "actif@mail.com" }));
+    expect(res.status).toBe(409);
+    const payload = (await res.json()) as { error?: string };
+    expect(payload.error).toBe("email_already_exists");
+    expect(deletedUsers).toHaveLength(0);
   });
 });

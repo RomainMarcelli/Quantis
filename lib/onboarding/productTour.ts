@@ -27,6 +27,42 @@ import type {
   ProductTourAudience,
   ProductTourStep,
 } from "@/types/onboarding";
+import { isPasswordCompliant } from "@/lib/auth/passwordPolicy";
+
+// ─── Validation BLOQUANTE du guide d'inscription ─────────────────────────────
+// Exécutées au clic « Suivant » (côté client). Elles lisent la valeur réelle du
+// champ ciblé dans le DOM (par son id) et retournent null si l'étape est valide,
+// sinon le message d'erreur affiché dans l'infobulle (le guide reste sur place).
+function readInputValue(id: string): string {
+  if (typeof document === "undefined") return "";
+  const el = document.getElementById(id);
+  return el instanceof HTMLInputElement ? el.value : "";
+}
+
+function validateSignupFirm(): string | null {
+  return readInputValue("vy-firm").trim()
+    ? null
+    : "Renseignez d'abord le nom de votre cabinet pour continuer.";
+}
+
+function validateSignupEmail(): string | null {
+  const value = readInputValue("vy-email").trim();
+  const ok = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  return ok ? null : "Cette adresse email n'est pas valide. Corrigez-la pour continuer.";
+}
+
+function validateSignupPassword(): string | null {
+  return isPasswordCompliant(readInputValue("vy-password"))
+    ? null
+    : "Mot de passe trop court ou incomplet : 12 caractères minimum, avec majuscule, minuscule, chiffre et caractère spécial.";
+}
+
+function validateSignupCgu(): string | null {
+  if (typeof document === "undefined") return null;
+  const el = document.getElementById("vy-cgu");
+  const ok = el instanceof HTMLInputElement && el.checked;
+  return ok ? null : "Cochez l'acceptation des conditions générales pour créer votre compte.";
+}
 
 // ─── Flux ANONYME : de la première inscription jusqu'à la connexion ──────────
 // Auto-démarre sur "/" (où EntryRedirect rend VyzorLoginPage pour un visiteur).
@@ -55,27 +91,49 @@ export const ANONYMOUS_TOUR_STEPS: ProductTourStep[] = [
   },
   {
     id: "tour-signup-firm",
-    title: "Le nom de votre cabinet",
+    title: "1. Le nom de votre cabinet",
     description:
-      "Donnez un nom à votre cabinet : il identifiera votre espace de travail et vos dossiers clients.",
+      "Saisissez le nom de votre cabinet : il identifie votre espace de travail et apparaîtra sur vos dossiers clients. Vous pourrez le modifier plus tard dans les réglages. Renseignez-le, puis cliquez sur « Suivant ».",
     route: "/register",
     targetId: "signup-firm",
     preferredPlacement: "bottom",
+    validate: validateSignupFirm,
   },
   {
-    id: "tour-signup-credentials",
-    title: "Vos identifiants",
+    id: "tour-signup-email",
+    title: "2. Votre email professionnel",
     description:
-      "Renseignez votre email professionnel et un mot de passe d'au moins 12 caractères.",
+      "Indiquez l'adresse email qui servira à vous connecter et à recevoir le lien de confirmation. Utilisez de préférence une adresse professionnelle valide. Tant que l'email n'est pas correct, le guide ne vous laissera pas continuer.",
     route: "/register",
     targetId: "signup-email",
     preferredPlacement: "bottom",
+    validate: validateSignupEmail,
+  },
+  {
+    id: "tour-signup-password",
+    title: "3. Votre mot de passe",
+    description:
+      "Choisissez un mot de passe d'au moins 12 caractères, avec une majuscule, une minuscule, un chiffre et un caractère spécial. La jauge et la liste de critères se mettent à jour en direct ; il faut tous les valider pour passer à l'étape suivante.",
+    route: "/register",
+    targetId: "signup-password",
+    preferredPlacement: "bottom",
+    validate: validateSignupPassword,
+  },
+  {
+    id: "tour-signup-cgu",
+    title: "4. Accepter les conditions",
+    description:
+      "Cochez cette case pour accepter les conditions d'utilisation et la politique de confidentialité. C'est obligatoire pour créer le compte : sans elle, le bouton de création reste inactif.",
+    route: "/register",
+    targetId: "signup-cgu",
+    preferredPlacement: "top",
+    validate: validateSignupCgu,
   },
   {
     id: "tour-signup-submit",
-    title: "Valider l'inscription",
+    title: "5. Créer votre compte",
     description:
-      "Cliquez ici pour créer le compte. Un email de confirmation vous est envoyé : ouvrez-le (pensez aux spams) et cliquez le lien pour activer votre accès.",
+      "Tout est prêt : cliquez sur « Créer mon compte ». Un email de confirmation vous est envoyé — ouvrez-le (pensez à vérifier les spams) et cliquez sur le lien pour activer votre accès, puis revenez vous connecter.",
     route: "/register",
     targetId: "signup-submit",
     preferredPlacement: "top",
@@ -148,7 +206,7 @@ export const CABINET_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-cabinet-sidebar",
     title: "Votre navigation",
     description:
-      "Ce menu vous accompagne partout : portefeuille, dashboards, documents, assistant IA et états financiers.",
+      "Ce menu reste visible sur toutes les pages et vous accompagne partout. Il donne accès à votre Portefeuille de dossiers, à la Synthèse, au Tableau de bord, aux Documents, à l'Assistant IA, aux États financiers et à la Trésorerie. Vous basculez d'un espace à l'autre en un clic, toujours dans le contexte du dossier sélectionné.",
     route: "/cabinet/portefeuille",
     targetId: "app-sidebar-nav",
     preferredPlacement: "right",
@@ -157,7 +215,7 @@ export const CABINET_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-cabinet-portfolio",
     title: "Votre portefeuille",
     description:
-      "Le portefeuille regroupe vos dossiers clients. Commencez par « Ajouter une entreprise ».",
+      "Le portefeuille regroupe tous vos dossiers clients, avec leur statut (actif, invité, à inviter) et la complétude de leur profil. C'est votre point de départ : commencez par « Ajouter une entreprise » pour créer votre premier dossier.",
     route: "/cabinet/portefeuille",
     targetId: "portfolio-add-company",
     advanceOnTargetClick: true,
@@ -167,7 +225,7 @@ export const CABINET_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-cabinet-add-company",
     title: "Importer les données",
     description:
-      "Choisissez la source des données comptables : Pennylane, FEC, Excel/PDF… C'est ici que les analyses prennent vie.",
+      "Choisissez la source des données comptables de votre client : connexion automatique Pennylane, ou import d'un fichier (FEC, Excel, PDF). C'est cette source qui alimente toutes les analyses — une fois connectée, les indicateurs et états financiers se construisent automatiquement.",
     route: "/cabinet/entreprises/ajouter",
     targetId: "add-company-sources",
     preferredPlacement: "top",
@@ -176,7 +234,7 @@ export const CABINET_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-cabinet-synthese",
     title: "La Synthèse",
     description:
-      "Une fois un dossier ouvert, la Synthèse réunit les indicateurs clés (CA, EBE, trésorerie) et le Vyzor Score.",
+      "Une fois un dossier ouvert, la Synthèse offre une vue d'ensemble : les indicateurs clés (chiffre d'affaires, EBE, trésorerie), le Vyzor Score de santé financière et les points d'attention. C'est l'écran idéal pour un point rapide avec votre client.",
     route: "/synthese",
     navId: "nav-synthese",
   }),
@@ -184,7 +242,7 @@ export const CABINET_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-cabinet-analysis",
     title: "Le Tableau de bord",
     description:
-      "Votre performance sous tous les angles : création de valeur, investissement, financement et rentabilité.",
+      "Le Tableau de bord détaille la performance sous tous les angles : création de valeur, investissement et BFR, financement, rentabilité. Chaque onglet regroupe les ratios et graphiques utiles pour conseiller et prendre des décisions.",
     route: "/analysis",
     navId: "nav-analysis",
   }),
@@ -192,7 +250,7 @@ export const CABINET_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-cabinet-documents",
     title: "Les Documents",
     description:
-      "Tous les fichiers et imports comptables d'un dossier sont centralisés et sécurisés ici.",
+      "Tous les fichiers et imports comptables d'un dossier sont centralisés et sécurisés ici. Vous y déposez de nouveaux bilans, consultez l'historique des imports et vérifiez les données qui alimentent les analyses.",
     route: "/documents",
     navId: "nav-documents",
   }),
@@ -200,7 +258,7 @@ export const CABINET_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-cabinet-assistant",
     title: "L'Assistant IA",
     description:
-      "Posez vos questions financières en langage naturel : l'assistant s'appuie sur les données du dossier actif.",
+      "Posez vos questions financières en langage naturel — « Quelle est l'évolution de la marge ? », « Explique-moi le BFR ». L'assistant s'appuie sur les données réelles du dossier actif pour répondre et vous faire gagner du temps d'analyse.",
     route: "/assistant-ia",
     navId: "nav-assistant-ia",
   }),
@@ -208,7 +266,7 @@ export const CABINET_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-cabinet-etats",
     title: "Les États financiers",
     description:
-      "Bilan, compte de résultat et flux de trésorerie (TFT), prêts à consulter et à exporter.",
+      "Retrouvez le bilan, le compte de résultat et le tableau de flux de trésorerie (TFT), reconstitués à partir des données importées. Ils sont prêts à consulter et à exporter pour vos rendez-vous et vos livrables.",
     route: "/etats-financiers",
     navId: "nav-etats-financiers",
   }),
@@ -216,7 +274,7 @@ export const CABINET_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-cabinet-tresorerie",
     title: "La Trésorerie",
     description:
-      "Suivez les comptes et flux bancaires en temps réel via la connexion Open Banking (Bridge).",
+      "Suivez les comptes et flux bancaires de votre client en temps réel grâce à la connexion bancaire sécurisée (Open Banking / Bridge). Idéal pour anticiper les tensions de trésorerie et suivre les encaissements.",
     route: "/tresorerie",
     navId: "nav-tresorerie",
   }),
@@ -236,7 +294,7 @@ export const COMPANY_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-company-sidebar",
     title: "Votre navigation",
     description:
-      "Ce menu permet de passer entre la synthèse, le tableau de bord, les documents, l'assistant IA et les états financiers.",
+      "Ce menu reste visible sur toutes les pages. Il donne accès à la Synthèse, au Tableau de bord, aux Documents, à l'Assistant IA, aux États financiers et à la Trésorerie. Vous passez d'un espace à l'autre en un clic, sans jamais perdre le fil.",
     route: "/synthese",
     targetId: "app-sidebar-nav",
     preferredPlacement: "right",
@@ -312,7 +370,7 @@ export const COMPANY_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-company-documents",
     title: "Les Documents",
     description:
-      "Vos documents comptables et imports sont centralisés ici. Ajoutez un bilan pour actualiser vos analyses.",
+      "Vos documents comptables et imports sont centralisés et sécurisés ici. Déposez un nouveau bilan ou un FEC pour actualiser automatiquement vos analyses et vos états financiers.",
     route: "/documents",
     navId: "nav-documents",
   }),
@@ -320,7 +378,7 @@ export const COMPANY_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-company-assistant",
     title: "L'Assistant IA",
     description:
-      "Posez vos questions financières en langage naturel : l'assistant s'appuie sur vos données.",
+      "Posez vos questions financières en langage naturel — « Ma trésorerie est-elle saine ? », « Pourquoi ma marge baisse-t-elle ? ». L'assistant s'appuie sur vos données réelles pour vous répondre clairement.",
     route: "/assistant-ia",
     navId: "nav-assistant-ia",
   }),
@@ -328,7 +386,7 @@ export const COMPANY_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-company-etats",
     title: "Les États financiers",
     description:
-      "Bilan, compte de résultat et flux de trésorerie (TFT), prêts à consulter et à exporter.",
+      "Retrouvez votre bilan, votre compte de résultat et votre tableau de flux de trésorerie (TFT), reconstitués à partir de vos données. Ils sont prêts à consulter et à exporter pour vos échanges avec la banque ou votre expert-comptable.",
     route: "/etats-financiers",
     navId: "nav-etats-financiers",
   }),
@@ -336,7 +394,7 @@ export const COMPANY_TOUR_STEPS: ProductTourStep[] = [
     id: "tour-company-tresorerie",
     title: "La Trésorerie",
     description:
-      "Suivez vos comptes et flux bancaires en temps réel via la connexion Open Banking (Bridge).",
+      "Suivez vos comptes et flux bancaires en temps réel grâce à la connexion bancaire sécurisée (Open Banking / Bridge). Anticipez les tensions de trésorerie et gardez un œil sur vos encaissements et décaissements.",
     route: "/tresorerie",
     navId: "nav-tresorerie",
   }),

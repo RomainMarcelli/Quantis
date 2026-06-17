@@ -186,7 +186,7 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
           </div>
 
           <label className="vy-label vy-mt" htmlFor="vy-password">Mot de passe</label>
-          <div className="vy-field">
+          <div className="vy-field" data-tour-id="signup-password">
             <Lock className="vy-field-icon" size={18} aria-hidden />
             <input id="vy-password" type={showPassword ? "text" : "password"} value={password}
               onChange={(e) => setPassword(e.target.value)} placeholder="12 caractères minimum"
@@ -223,8 +223,8 @@ export function VyzorSignupPage({ next = "" }: { next?: string }) {
             </div>
           )}
 
-          <label className="vy-cgu">
-            <input type="checkbox" checked={acceptedCgu} onChange={(e) => setAcceptedCgu(e.target.checked)} />
+          <label className="vy-cgu" data-tour-id="signup-cgu">
+            <input id="vy-cgu" type="checkbox" checked={acceptedCgu} onChange={(e) => setAcceptedCgu(e.target.checked)} />
             <span>
               J&apos;accepte les{" "}
               <a href="/cgu" target="_blank" rel="noreferrer">conditions d&apos;utilisation</a> et la{" "}

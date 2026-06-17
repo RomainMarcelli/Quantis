@@ -1,6 +1,7 @@
 "use client";
 
-import { X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { AlertCircle, X } from "lucide-react";
 import type { ProductTourStep } from "@/types/onboarding";
 
 type SpotlightRect = {
@@ -37,6 +38,27 @@ export function ProductTourOverlay({
   onSkip,
   onMinimize
 }: ProductTourOverlayProps) {
+  // Erreur de validation BLOQUANTE de l'étape courante (ex. email/mot de passe
+  // invalide pendant l'inscription). Réinitialisée à chaque changement d'étape.
+  const [validationError, setValidationError] = useState<string | null>(null);
+  useEffect(() => {
+    setValidationError(null);
+  }, [step.id]);
+
+  // « Suivant » : si l'étape déclare une validation, on l'exécute. Tant qu'elle
+  // échoue, on affiche le message et on NE passe PAS à l'étape suivante.
+  const handleNext = () => {
+    if (step.validate) {
+      const message = step.validate();
+      if (message) {
+        setValidationError(message);
+        return;
+      }
+    }
+    setValidationError(null);
+    onNext();
+  };
+
   if (!isOpen) {
     return null;
   }
@@ -98,6 +120,20 @@ export function ProductTourOverlay({
           </p>
         ) : null}
 
+        {validationError ? (
+          <div
+            role="alert"
+            className={`mt-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-relaxed ${
+              isDark
+                ? "border-rose-400/35 bg-rose-500/10 text-rose-100"
+                : "border-rose-300 bg-rose-50 text-rose-700"
+            }`}
+          >
+            <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden />
+            <span>{validationError}</span>
+          </div>
+        ) : null}
+
         {isWelcomeStep ? (
           <div className="mt-4 grid grid-cols-2 gap-2">
             <button
@@ -148,7 +184,7 @@ export function ProductTourOverlay({
               </button>
               <button
                 type="button"
-                onClick={onNext}
+                onClick={handleNext}
                 className="btn-gold-premium rounded-lg px-3 py-1.5 text-xs font-semibold"
               >
                 {stepIndex + 1 >= totalSteps ? "Terminer" : "Suivant"}

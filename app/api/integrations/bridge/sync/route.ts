@@ -64,9 +64,25 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const db = getFirebaseAdminFirestore();
+
+  // S-H1 : si une analyse cible est fournie, on vérifie l'OWNERSHIP AVANT toute
+  // chose (fail-fast, pas de sync ni d'appel Bridge gaspillé). Sans ce contrôle,
+  // un utilisateur pouvait écraser le `bankingSummary` de l'analyse d'un autre
+  // tenant (IDOR en écriture cross-tenant). Les analyses portent un champ
+  // `userId` (cf. collection `analyses`).
+  if (body.analysisId) {
+    const targetSnap = await db.collection(ANALYSES_COLLECTION).doc(body.analysisId).get();
+    if (!targetSnap.exists) {
+      return NextResponse.json({ error: "Analyse introuvable." }, { status: 404 });
+    }
+    if (targetSnap.data()?.userId !== userId) {
+      return NextResponse.json({ error: "Accès refusé à cette analyse." }, { status: 403 });
+    }
+  }
+
   // Récupère le token user en clair via le record brut (listUserConnections
   // retourne déjà du chiffré). On lit le doc directement pour décrypter.
-  const db = getFirebaseAdminFirestore();
   const connDoc = await db.collection("connections").doc(active.id).get();
   const connRecord = connDoc.data() as { encryptedAccessToken?: string } | undefined;
   if (!connRecord?.encryptedAccessToken) {

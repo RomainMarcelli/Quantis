@@ -19,6 +19,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { Timestamp } from "firebase-admin/firestore";
 import { getFirebaseAdminFirestore } from "@/lib/server/firebaseAdmin";
 import { encryptToken } from "@/lib/server/tokenCrypto";
+import { AuthenticationError, requireAuthenticatedUser } from "@/lib/server/requireAuth";
 
 export const runtime = "nodejs";
 
@@ -29,14 +30,31 @@ const MOCK_COMPANIES = [
 ];
 
 export async function GET(req: NextRequest) {
+  // S-C1 : garde DUR — cette route mock ne doit JAMAIS être disponible en
+  // production, même si MOCK_OAUTH_FIRM_ENABLED fuit accidentellement à true.
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json({ error: "Not available" }, { status: 404 });
+  }
   if (process.env.MOCK_OAUTH_FIRM_ENABLED !== "true") {
     return NextResponse.json({ error: "Mock disabled" }, { status: 403 });
   }
 
-  const uid = req.nextUrl.searchParams.get("uid");
+  // S-C1 : l'identité provient EXCLUSIVEMENT du token Firebase vérifié — on ne
+  // lit JAMAIS l'uid depuis la query (sinon n'importe qui pourrait cibler un
+  // autre compte). Le firmName, lui, n'est pas une identité → query OK.
+  let uid: string;
+  try {
+    uid = await requireAuthenticatedUser(req);
+  } catch (error) {
+    if (error instanceof AuthenticationError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    throw error;
+  }
+
   const firmName = req.nextUrl.searchParams.get("firmName");
-  if (!uid || !firmName) {
-    return NextResponse.json({ error: "Missing uid or firmName" }, { status: 400 });
+  if (!firmName) {
+    return NextResponse.json({ error: "Missing firmName" }, { status: 400 });
   }
 
   try {
